@@ -34,7 +34,12 @@ required-features = ["macos-webkit-automation"]
 
 [features]
 default = []
-macos-webkit-automation = ["macos-webkit"]
+macos-webkit-automation = [
+    "macos-webkit",
+    "objc2-web-kit/WKUserContentController",
+    "objc2-web-kit/WKScriptMessage",
+    "objc2-web-kit/WKScriptMessageHandler",
+]
 macos-system-webview = ["servo", "macos-webkit"]
 macos-webkit = [
     "dep:objc2-core-foundation",

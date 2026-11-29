@@ -1,7 +1,8 @@
 use cocoa::{
     appkit::{
-        NSApp, NSApplication, NSApplicationActivationPolicyRegular, NSBackingStoreBuffered,
-        NSEventMask, NSView, NSWindow, NSWindowStyleMask,
+        NSApp, NSApplication, NSApplicationActivationPolicyProhibited,
+        NSApplicationActivationPolicyRegular, NSBackingStoreBuffered, NSEventMask, NSView,
+        NSWindow, NSWindowStyleMask,
     },
     base::{id, nil, NO, YES},
     foundation::{
@@ -14,9 +15,13 @@ use explorerkit::{
         SurfaceTarget,
     },
     webview::macos::{
-        automation::{WebKitAutomation, WebKitAutomationNewViewRequestId, WebKitAutomationStatus},
+        automation::{
+            WebKitAutomation, WebKitAutomationNewViewRequestId, WebKitAutomationStatus,
+            WebKitScriptMessageSubscription,
+        },
         AppKitNewWebViewDestination, AppKitViewDelegate, MacOsViewHost, MacOsViewHostOptions,
         MacOsWebViewKind, MacOsWebViewOptions, WebKitDataStoreIdentifier,
+        WebKitInactiveSchedulingPolicy,
     },
     HostEvent, HostSurface, Runtime, SessionHandle, SurfaceSize, SurfaceViewport, WebViewHandle,
 };
@@ -107,6 +112,13 @@ struct Page {
 }
 type PopupSlots = Rc<RefCell<HashMap<String, (HostSurface, Rc<PopupSlot>)>>>;
 
+#[derive(Default)]
+struct CueWakes(std::sync::atomic::AtomicUsize);
+impl std::task::Wake for CueWakes {
+    fn wake(self: Arc<Self>) {
+        self.0.fetch_add(1, Ordering::Relaxed);
+    }
+}
 struct App {
     runtime: Option<NativeRuntime>,
     automation: WebKitAutomation,
@@ -123,6 +135,9 @@ struct App {
     wake: Arc<AtomicBool>,
     popup_slots: PopupSlots,
     background_pending: bool,
+    offscreen: bool,
+    cue_subscriptions: HashMap<String, WebKitScriptMessageSubscription>,
+    cue_wakes: Arc<CueWakes>,
 }
 // Public AppKit inspection is diagnostic only. Never retain another native owner
 // in the host's view table: SDK retirement must release the last WKWebView owner.
@@ -165,7 +180,7 @@ fn emit(value: Value) {
     std::io::stdout().flush().unwrap();
 }
 impl App {
-    fn new(window: id) -> Self {
+    fn new(window: id, offscreen: bool) -> Self {
         let slots = Slots::default();
         let selected = Rc::new(Cell::new(None));
         let selection_slots = Rc::new(RefCell::new(HashMap::<u64, id>::new()));
@@ -186,7 +201,7 @@ impl App {
                     .to_be_bytes(),
             ),
         );
-        if std::env::var_os("EXPLORERKIT_SELECTION_HOOK").is_some() {
+        if !offscreen && std::env::var_os("EXPLORERKIT_SELECTION_HOOK").is_some() {
             let selected = selected.clone();
             let slots = selection_slots.clone();
             options = options.with_webkit_automation_view_selection_handler(Rc::new(move |view| {
@@ -250,6 +265,9 @@ impl App {
             wake,
             popup_slots,
             background_pending: false,
+            offscreen,
+            cue_subscriptions: HashMap::new(),
+            cue_wakes: Arc::new(CueWakes::default()),
         }
     }
     fn runtime(&mut self) -> &mut NativeRuntime {
@@ -269,6 +287,11 @@ impl App {
         }
         let options = MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView)
             .with_webkit_automation(command["eligible"].as_bool().unwrap_or(true));
+        let options = if self.offscreen {
+            options.with_webkit_inactive_scheduling_policy(WebKitInactiveSchedulingPolicy::None)
+        } else {
+            options
+        };
         let session = self.session;
         let handle = self
             .runtime()
@@ -662,19 +685,68 @@ impl App {
                 }
                 Ok(json!({}))
             }
-            "background" => {
+            "background" if !self.offscreen => {
                 self.background_pending = true;
                 unsafe {
                     (&*NSApp().cast::<objc2_app_kit::NSApplication>()).hide(None);
                 }
                 Ok(json!({}))
             }
-            "foreground" => {
+            "foreground" if !self.offscreen => {
                 unsafe {
                     NSApp().activateIgnoringOtherApps_(YES);
                     self.window.makeKeyAndOrderFront_(nil);
                 }
                 Ok(json!({}))
+            }
+            "cueWakes" => Ok(json!(self.cue_wakes.0.load(Ordering::Relaxed))),
+            "subscribeCue" => {
+                let key = command["key"].as_str().ok_or("missing key")?;
+                if self.cue_subscriptions.contains_key(key) {
+                    return Err("fixture cue key already in use".into());
+                }
+                let listener = command["listener"].as_str().ok_or("missing listener")?;
+                let subscription = self
+                    .automation
+                    .subscribe_script_messages(self.handle(name)?, listener)
+                    .map_err(|error| error.to_string())?;
+                self.cue_subscriptions.insert(key.into(), subscription);
+                Ok(json!({}))
+            }
+            "cancelCue" | "dropCue" | "readCue" => {
+                let key = command["key"].as_str().ok_or("missing key")?;
+                if command["command"] == "dropCue" {
+                    self.cue_subscriptions
+                        .remove(key)
+                        .ok_or("unknown cue key")?;
+                    return Ok(json!({}));
+                }
+                let subscription = self
+                    .cue_subscriptions
+                    .get_mut(key)
+                    .ok_or("unknown cue key")?;
+                if command["command"] == "cancelCue" {
+                    subscription.cancel();
+                    Ok(json!({}))
+                } else {
+                    use std::{
+                        future::Future,
+                        task::{Context, Poll, Waker},
+                    };
+                    let waker = Waker::from(self.cue_wakes.clone());
+                    let mut context = Context::from_waker(&waker);
+                    let ready = subscription.is_ready();
+                    let mut messages = Vec::new();
+                    let ended = loop {
+                        match std::pin::pin!(subscription.next()).poll(&mut context) {
+                            Poll::Ready(Ok(message)) => messages.push(message),
+                            Poll::Ready(Err(error)) => break Some(error.to_string()),
+                            Poll::Pending => break None,
+                        }
+                    };
+                    Ok(json!({"messages":messages,"ready":ready,"ended":ended,
+                        "wakes":self.cue_wakes.0.load(Ordering::Relaxed)}))
+                }
             }
             "shutdownRuntime" => {
                 let runtime = self.runtime.take().ok_or("Runtime already ended")?;
@@ -703,7 +775,12 @@ pub fn run() {
     unsafe {
         let pool = NSAutoreleasePool::new(nil);
         let app = NSApp();
-        app.setActivationPolicy_(NSApplicationActivationPolicyRegular);
+        let offscreen = std::env::args().any(|arg| arg == "--offscreen");
+        app.setActivationPolicy_(if offscreen {
+            NSApplicationActivationPolicyProhibited
+        } else {
+            NSApplicationActivationPolicyRegular
+        });
         let window = NSWindow::alloc(nil).initWithContentRect_styleMask_backing_defer_(
             NSRect::new(NSPoint::new(100., 100.), NSSize::new(1020., 760.)),
             NSWindowStyleMask::NSTitledWindowMask
@@ -713,9 +790,11 @@ pub fn run() {
             NO,
         );
         window.setTitle_(NSString::alloc(nil).init_str("ExplorerKit automation example"));
-        window.orderFront_(nil);
+        if !offscreen {
+            window.orderFront_(nil);
+        }
         app.finishLaunching();
-        let mut host = App::new(window);
+        let mut host = App::new(window, offscreen);
         let (sender, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines() {

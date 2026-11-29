@@ -83,6 +83,8 @@ prove automation support on its installed WebKit.
 | New views | Host prepares an ordinary attached SDK view for Classic New Window or BiDi `browsingContext.create`; native popup children inherit enrollment. |
 | Classic commands | Native script reads, element click, pointer actions, successful release state, screenshots and shared JavaScript dialogs. |
 | BiDi | Native context tree and load events; partial support, not full conformance. |
+| Local script messages | Host listeners can push ordered strings from an existing enrolled macOS WebKit view to its local Rust consumer. [Usage](macos-webkit-automation.md#receive-script-messages). |
+| BiDi script messages | The tested system WebKit did not supply a callable channel argument or deliver `script.message`. |
 | BiDi tree reliability | Queries have timed out during new-page startup and after ordinary close on the tested runtime. Waiting for initial load does not eliminate all observed timeouts. |
 | Session teardown | Delete Session, stream loss and explicit disconnect preserve existing views; reconnect uses fresh session-local mappings. Explicit Close Window retires its view. |
 | Input after a failed batch | A mouse-down followed by an invalid move can leave release without the expected mouse-up. Successful-batch release does not prove recovery from partial failure. |

@@ -171,6 +171,47 @@ delegates retain their existing behavior.
 Explicit Runtime destruction preserves the terminal `SimpleDialogDismissed`
 receipt while discarding ordinary queued events for the destroyed view.
 
+## Receive script messages
+
+Call `automation.subscribe_script_messages(view, listener)` for an attached,
+enrolled view with a committed document in the active automation session.
+ExplorerKit runs the host-supplied function in a fresh, named main-frame
+`WKContentWorld`. The function installs the listener and synchronously returns
+its cleanup function. Use fixed code that your app owns. Keep selectors, input
+policy, and the reaction to a message in the app.
+
+```rust,ignore
+let mut messages = automation.subscribe_script_messages(view, r#"(emit) => {
+    const button = document.querySelector("#drum");
+    if (!button) throw new Error("Missing drum");
+    function onPointerDown(event) {
+        if (event.isTrusted && event.isPrimary && event.button === 0) {
+            emit(JSON.stringify({ binding: 0, timestamp: event.timeStamp }));
+        }
+    }
+    button.addEventListener("pointerdown", onPointerDown);
+    return () => button.removeEventListener("pointerdown", onPointerDown);
+}"#)?;
+let first = messages.next().await?;
+```
+
+Run the consumer on the AppKit thread with the event loop pumping. Installation
+is asynchronous. `is_ready()` reports a live installation and `next().await`
+waits for data or a terminal error using the consumer's own waker. ExplorerKit
+preserves message order and repeated values. It accepts strings of up to 4096
+UTF-8 bytes and holds at most 32 unread messages. An installation error, invalid
+payload, or overflowing queue terminates the subscription and clears unread
+messages.
+
+Each view can have one live subscription. A new document commit, including a
+same-URL reload, detachment, view retirement, or session teardown ends it.
+Call `cancel()` or drop the handle to end it yourself. ExplorerKit removes the
+native message handler and asks WebKit to run the cleanup in the same content
+world if the document is still available. Register again explicitly for a new
+document or attachment. These messages are delivered to the local Rust consumer
+through WebKit's script-message handler. See the
+[capability matrix](capabilities.md#native-automation) for BiDi wire support.
+
 ## End automation without closing the browser
 
 Delete Session, stream loss and `automation.disconnect()` end the automation

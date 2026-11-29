@@ -65,6 +65,16 @@ reaping. Terminal process-loss callback tests exercise captured native blocks;
 they do not kill a real WebContent process. Known native protocol defects remain
 listed in [capabilities](capabilities.md#native-automation).
 
+Set `EXPLORERKIT_SCRIPT_MESSAGES_PROOF=1` on the integration command above to run
+the offscreen script-message regression. This mode prohibits AppKit activation
+and keeps both views offscreen. It checks ordered duplicates from the selected
+view while the sibling has a standard driver command pending. It also checks
+consumer wakeups, queue limits, and subscription retirement. The fixture uses
+explicit custom events for cue delivery and checks that a synthetic
+`pointerdown` is ignored. Testing genuine user input requires a separate
+consumer run. Rerun this mode when script messages or document, attachment,
+or session lifetime changes.
+
 Changes to helper packaging also need a signed-copy launch, inherited-FD
 handshake and teardown check against system frameworks. Ad-hoc signing proves
 local launch only; it does not prove notarization or release distribution.
