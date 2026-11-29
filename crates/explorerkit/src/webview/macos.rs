@@ -298,6 +298,8 @@ impl SystemCallbacks {
 struct SystemCallbackState {
     #[cfg(feature = "macos-webkit-automation")]
     automation: automation::ViewState,
+    #[cfg(feature = "macos-webkit-automation")]
+    script_messages: std::rc::Weak<automation::script_messages::Registration>,
     observed_url: Option<String>,
     observed_navigation_state: Option<(bool, bool)>,
     events: VecDeque<HostEvent>,
@@ -387,6 +389,8 @@ impl SystemCallbackSink {
     }
 
     fn document_committed(&self) {
+        #[cfg(feature = "macos-webkit-automation")]
+        automation::script_messages::retire(self, "script message document changed");
         let mut pending = Vec::new();
         self.publish(|state| {
             state.document_ready = true;
@@ -411,6 +415,8 @@ impl SystemCallbackSink {
     }
 
     fn process_terminated(&self) {
+        #[cfg(feature = "macos-webkit-automation")]
+        automation::script_messages::retire(self, "script message process terminated");
         #[cfg(feature = "macos-webkit-automation")]
         automation::dialogs::retire(self);
         let mut pending = Vec::new();
@@ -624,6 +630,8 @@ impl SystemCallbackSink {
     }
 
     fn invalidate(&self) {
+        #[cfg(feature = "macos-webkit-automation")]
+        automation::script_messages::retire(self, "script message view retired");
         #[cfg(feature = "macos-webkit-automation")]
         automation::dialogs::retire(self);
         let previous = self.callbacks.borrow_mut().views.remove(&self.target);
@@ -1724,22 +1732,30 @@ where
                 ))
             })?;
             native.set_visible(false).map_err(wry_error)?;
+            #[cfg(feature = "macos-webkit-automation")]
+            {
+                let target = (webview.raw(), state.generation);
+                self.callbacks
+                    .borrow_mut()
+                    .views
+                    .get_mut(&target)
+                    .unwrap()
+                    .automation
+                    .attached = false;
+                automation::script_messages::retire(
+                    &SystemCallbackSink {
+                        target,
+                        callbacks: self.callbacks.clone(),
+                    },
+                    "script message surface detached",
+                );
+            }
             state
                 .container
                 .as_ref()
                 .expect("attached system webview has a container")
                 .detach();
             state.viewport = None;
-            #[cfg(feature = "macos-webkit-automation")]
-            {
-                self.callbacks
-                    .borrow_mut()
-                    .views
-                    .get_mut(&(webview.raw(), state.generation))
-                    .unwrap()
-                    .automation
-                    .attached = false;
-            }
             // The SDK container and native document survive independently of the
             // initial app slot. Release its lease only after leaving the hierarchy.
             let parent = state.destination_parent.take();

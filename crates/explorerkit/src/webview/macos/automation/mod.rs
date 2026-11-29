@@ -25,6 +25,8 @@ use std::{
 };
 
 pub(super) mod dialogs;
+pub(super) mod script_messages;
+pub use script_messages::WebKitScriptMessageSubscription;
 pub(super) mod native;
 mod transport;
 
@@ -123,6 +125,51 @@ impl WebKitAutomation {
     pub fn connect(&self, connection: OwnedFd) -> Result<(), HostError> {
         self.owner()?.connect(connection)
     }
+    /// Receives string messages from an embedder-owned listener in an isolated
+    /// main-frame WebKit content world.
+    ///
+    /// Pass a trusted function expression `(emit) => cleanup`. Keep product
+    /// selectors and event policy inside that function. The function must
+    /// synchronously return a cleanup function. Never pass webpage or model
+    /// supplied code here. The SDK keeps identical messages in arrival order.
+    /// The 32-message queue closes on overflow. Each message is at most 4096
+    /// UTF-8 bytes. Await `next` to wake only the subscription consumer.
+    ///
+    /// Requires a committed, attached, eligible view in this active session.
+    /// The returned handle reports asynchronous installation. A document commit,
+    /// detach, view retirement or session teardown ends the subscription.
+    pub fn subscribe_script_messages(
+        &self,
+        view: WebViewHandle,
+        listener: &str,
+    ) -> Result<WebKitScriptMessageSubscription, HostError> {
+        let owner = self.owner()?;
+        if !matches!(
+            owner.data.borrow().status,
+            WebKitAutomationStatus::Active { .. }
+        ) {
+            return Err(HostError::new(
+                "script messages need an active automation session",
+            ));
+        }
+        let target = owner.target(view)?;
+        let native = owner
+            .callbacks
+            .borrow()
+            .views
+            .get(&target)
+            .and_then(|state| {
+                state.automation.context.as_ref()?;
+                state.automation.native.as_ref()?.load()
+            })
+            .ok_or_else(|| HostError::new("script messages need an enrolled WebKit view"))?;
+        let sink = SystemCallbackSink {
+            target,
+            callbacks: owner.callbacks.clone(),
+        };
+        script_messages::install(&sink, &native, listener)
+    }
+
     /// Ends the connection and invalidates preparation tokens and native mappings.
     /// Existing views and captured dialogs remain owned by the host.
     pub fn disconnect(&self) -> Result<(), HostError> {
@@ -402,6 +449,7 @@ impl State {
                 .unwrap_or(WebKitAutomationStatus::Disconnected);
             (data.transport.take(), data.session.take())
         };
+        script_messages::retire_all(&self.callbacks);
         for view in self.callbacks.borrow_mut().views.values_mut() {
             view.automation.context = None;
         }

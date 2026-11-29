@@ -18,7 +18,13 @@ fn main() {
         };
         let client = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/macos_webkit_automation/client.ts");
-        for mode in ["drop", "shutdown"] {
+        let modes: &[&str] =
+            if std::env::var("EXPLORERKIT_SCRIPT_MESSAGES_PROOF").as_deref() == Ok("1") {
+                &["script-messages"]
+            } else {
+                &["drop", "shutdown"]
+            };
+        for mode in modes {
             let mut command = std::process::Command::new("bun");
             command
                 .arg(&client)

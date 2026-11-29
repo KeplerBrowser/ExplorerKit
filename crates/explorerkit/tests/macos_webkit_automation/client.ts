@@ -17,8 +17,15 @@ function check(condition: unknown, name: string, detail?: unknown): asserts cond
   checks.push(name);
   console.log(`PASS ${name}`);
 }
-const fixture = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch(request) {
+const scriptMessagesOnly = process.env.EXPLORERKIT_SCRIPT_MESSAGES_PROOF === '1';
+const heldNavigation = Promise.withResolvers<void>();
+let heldNavigationRequested = false;
+const fixture = Bun.serve({ hostname: '127.0.0.1', port: 0, async fetch(request) {
   const name = new URL(request.url).pathname.slice(1);
+  if (scriptMessagesOnly && name === 'held') {
+    heldNavigationRequested = true;
+    await heldNavigation.promise;
+  }
   if (!/^[A-Za-z0-9_-]+$/.test(name)) return new Response('Not found', { status: 404 });
   return new Response(`<!doctype html><meta charset="utf-8"><title>Automation ${name}</title>
 <input id="draft" value="draft-${name}"><button id="click" onclick="window.clicks++;window.trusted=event.isTrusted">Click</button>
@@ -30,7 +37,7 @@ for(const type of ['mousedown','mouseup','click','keydown','keyup'])addEventList
 window.readState=()=>({name:pageName,marker,session:sessionStorage.marker,draft:document.querySelector('#draft').value,local:localStorage['automation-'+pageName],history:history.length,cookie:document.cookie.split("; ").find(c=>c.startsWith("automation"+pageName+"="))});
 </script>`, { headers: { 'content-type': 'text/html', 'cache-control': 'no-store' } });
 }});
-const child = spawn(resolve(hostPath), ['--native-host'], { env: { ...process.env, EXPLORERKIT_MINIDRIVER: resolve(helperPath) }, stdio: ['pipe', 'pipe', 'pipe'] });
+const child = spawn(resolve(hostPath), scriptMessagesOnly ? ['--native-host', '--offscreen'] : ['--native-host'], { env: { ...process.env, EXPLORERKIT_MINIDRIVER: resolve(helperPath) }, stdio: ['pipe', 'pipe', 'pipe'] });
 const events: any[] = [];
 const waiters = new Set<() => void>();
 let exited = false;
@@ -219,10 +226,135 @@ async function proveRetirementBarrier() {
     await nativeSet(['A', 'B'], `${label}: cleanup`);
   }
 }
+async function proveScriptMessages() {
+  const url = fixture.url.origin + '/same';
+  for (const name of ['A', 'B']) {
+    const start = events.length;
+    const view = await create(name, { url, eligible: false });
+    await waitHost(event => event.sdk === view.sdk && event.detail === 'LoadStatusChanged { status: Complete }', start);
+    await value('enroll', { name, enabled: true });
+  }
+  await connect();
+  const a = await context('A'), b = await context('B');
+  const original = await value('snapshot');
+  check(a !== b && !original.appActive && original.views.every((view: any) =>
+    view.nativeIdentity && !view.nativeIdentity.visible && !view.nativeIdentity.windowActive
+  ), 'distinct enrolled views are offscreen and the app is inactive', original);
+  check(!(await host('foreground', {}, true)).ok, 'offscreen host refuses the foreground command');
+  for (const context of [a, b]) {
+    const evaluated = await bidi!.send('script.evaluate', { target: { context }, expression: 'location.href', awaitPromise: false });
+    check(evaluated.result.value === url, 'both native contexts load the same URL', evaluated);
+  }
+  const listener = `(emit) => {
+    const control = document.getElementById('click');
+    const pointer = event => {
+      if (event.isTrusted && event.isPrimary && event.button === 0) emit('trusted');
+    };
+    const fixture = () => emit(control.dataset.marker || control.textContent);
+    control.addEventListener('pointerdown', pointer);
+    control.addEventListener('fixture-cue', fixture);
+    return () => {
+      control.removeEventListener('pointerdown', pointer);
+      control.removeEventListener('fixture-cue', fixture);
+      control.dataset.stopped = 'yes';
+    };
+  }`;
+  const subscribe = (key: string, name = 'A', source = listener) =>
+    value('subscribeCue', { key, name, listener: source });
+  const read = (key: string) => value('readCue', { key });
+  const ready = (key: string) => until(() => read(key), state => state.ready || state.ended, key + ' install');
+  async function evaluate(name: string, source: string) {
+    const evaluationId = crypto.randomUUID();
+    const start = events.length;
+    await value('eval', { name, evaluationId, script: source });
+    const { evaluation } = await waitHost(event => event.evaluation?.id === evaluationId, start);
+    check(evaluation.ok, 'SDK evaluation reaches fixture document', evaluation.errorType);
+    return JSON.parse(evaluation.valueJson).value;
+  }
+  const fire = (name: string, marker = '') => evaluate(name, `(() => {
+    const control = document.getElementById('click');
+    control.dataset.marker = ${JSON.stringify(marker)};
+    return control.dispatchEvent(new Event('fixture-cue'));
+  })()`);
+  async function queueUnread(name = 'A') {
+    const before = await value('cueWakes');
+    await fire(name);
+    await until(() => value('cueWakes'), wakes => wakes > before, 'unread native cue entered the queue');
+  }
+  async function verifyEnded(key: string, reason: string) {
+    const state = await read(key);
+    check(state.ended?.includes(reason) && state.messages.length === 0, key + ' retires unread cues', state);
+  }
+  await subscribe('A');
+  const first = await ready('A');
+  check(first.ready && first.messages.length === 0, 'listener is installed and async next is waiting');
+  await evaluate('A', "document.getElementById('click').dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,button:0,isPrimary:true}))");
+  await fire('B', 'B marker');
+  check((await read('A')).messages.length === 0, 'A rejects synthetic pointerdown and B cannot produce A cues');
+
+  let settled = false;
+  const held = settle(bidi!.send('browsingContext.navigate', { context: b, url: fixture.url.origin + '/held', wait: 'complete' }))
+    .finally(() => { settled = true; });
+  try {
+    await until(async () => heldNavigationRequested || settled, Boolean, 'B reaches the pending response');
+    check(heldNavigationRequested && !settled, 'real command B is outstanding');
+    await fire('B', 'B while pending');
+    for (const marker of ['first', '', '', 'last']) await fire('A', marker);
+    const messages: string[] = [];
+    const state = await until(async () => {
+      const result = await read('A');
+      messages.push(...result.messages);
+      return result;
+    }, result => messages.length >= 4 || result.ended, 'native A burst');
+    check(!settled && state.wakes > first.wakes && JSON.stringify(messages) === JSON.stringify(['first', 'Click', 'Click', 'last']),
+      'native A cues are ordered and duplicate text survives while B is pending', { messages, wakes: state.wakes });
+    check(await evaluate('A', "document.getElementById('click').textContent") === 'Click', 'cue burst did not change text');
+  } finally {
+    heldNavigation.resolve();
+    check((await held).ok, 'held B command completes');
+  }
+
+  await queueUnread();
+  await value('cancelCue', { key: 'A' });
+  await verifyEnded('A', 'cancelled');
+  await until(() => evaluate('A', "document.getElementById('click').dataset.stopped || ''"), text => text === 'yes', 'cleanup runs in listener world');
+
+  await subscribe('reload');
+  check((await ready('reload')).ready, 'fresh registration after cancel');
+  await queueUnread();
+  const reloaded = await bidi!.send('browsingContext.navigate', { context: a, url, wait: 'complete' });
+  check(reloaded.url === url, 'same-URL navigation completes');
+  await verifyEnded('reload', 'document changed');
+
+  await subscribe('detach');
+  check((await ready('detach')).ready, 'replacement document registers independently');
+  await queueUnread();
+  await value('detach', { name: 'A' });
+  await verifyEnded('detach', 'detached');
+  await value('attach', { name: 'A' });
+  check(await context('A') === a, 'reattach keeps the native automation context');
+
+  await subscribe('overflow', 'A', "(emit) => { for(let i=0;i<33;i++) emit(String(i)); return () => { document.body.dataset.overflowStopped='yes'; }; }");
+  await until(() => evaluate('A', "document.body.dataset.overflowStopped || ''"), text => text === 'yes', 'overflow cleans up before consumer polls');
+  await verifyEnded('overflow', 'limit');
+
+  await subscribe('session');
+  check((await ready('session')).ready, 'fresh registration after overflow');
+  await queueUnread();
+  await command('DELETE', '');
+  await until(() => value('snapshot'), snapshot => snapshot.status.state === 'disconnected', 'Delete Session');
+  await verifyEnded('session', 'session ended');
+  bidi!.close();
+  await connect();
+  await subscribe('shutdown');
+  check((await ready('shutdown')).ready, 'fresh registration after reconnect');
+  await queueUnread();
+  await value('shutdownRuntime');
+  await verifyEnded('shutdown', 'session ended');
+}
+
 const retirementOnly = process.env.EXPLORERKIT_RETIREMENT_PROOF === '1';
-let failure = '';
-try {
-  await waitHost(event => event.event === 'ready');
+async function proveAutomation() {
   check(!(await host('connect', {}, true)).ok, 'zero eligible views reject connection without a helper');
   await create('A', { url: fixture.url.origin + '/A' });
   await create('B', { url: fixture.url.origin + '/B', eligible: false });
@@ -412,6 +544,12 @@ try {
   check(typeof dropped.weakError === 'string', `${teardown}: weak control reports host destruction`);
   check(!(await down.result).ok, `${teardown}: Runtime destruction ends a queued creation call`);
   check(!(await host('snapshot', {}, true)).value?.status?.state, 'dropped control has no live status');
+}
+let failure = '';
+try {
+  await waitHost(event => event.event === 'ready');
+  if (scriptMessagesOnly) await proveScriptMessages();
+  else await proveAutomation();
   await host('quit');
   await until(async () => exited, x => x, 'normal host exit');
   check(exitCode === 0 && exitSignal === null, 'host exits normally after lifetime checks', { exitCode, exitSignal });
@@ -423,6 +561,7 @@ try {
   failure = error instanceof Error ? error.stack ?? String(error) : String(error);
   console.error(failure);
 } finally {
+  heldNavigation.resolve();
   for (const socket of sockets) socket.close();
   if (!exited) {
     await host('quit').catch(error => record('cleanupError', String(error)));
@@ -432,7 +571,7 @@ try {
   const output = process.env.EXPLORERKIT_AUTOMATION_EVIDENCE;
   if (output) {
     await mkdir(output, { recursive: true });
-    await writeFile(resolve(output, 'client-result.json'), JSON.stringify({ mode: retirementOnly ? 'retirement' : 'full', passed: !failure, failure, checks, observations, hostPid: child.pid, driverPids: [...drivers], exitCode, exitSignal }, null, 2));
+    await writeFile(resolve(output, 'client-result.json'), JSON.stringify({ mode: scriptMessagesOnly ? 'script-messages' : retirementOnly ? 'retirement' : 'full', passed: !failure, failure, checks, observations, hostPid: child.pid, driverPids: [...drivers], exitCode, exitSignal }, null, 2));
     await writeFile(resolve(output, 'client-transcript.json'), JSON.stringify(records, null, 2));
   }
 }
