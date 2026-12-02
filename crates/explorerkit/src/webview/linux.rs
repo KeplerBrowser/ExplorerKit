@@ -2,7 +2,7 @@ use std::{cell::RefCell, collections::HashMap, fmt::Display, num::NonZeroU32, rc
 
 use gtk::{gdk, prelude::*};
 use webkit2gtk::{LoadEvent, WebViewExt};
-use wry_linux::{
+use wry::{
     NewWindowResponse, PermissionResponse, WebView, WebViewBuilder, WebViewBuilderExtUnix,
     WebViewExtUnix,
 };
