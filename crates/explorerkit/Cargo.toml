@@ -35,8 +35,8 @@ required-features = ["macos-webkit-automation"]
 [features]
 default = []
 linux-webkit = [
+    "dep:gdkx11",
     "dep:gtk",
-    "dep:raw-window-handle",
     "dep:webkit2gtk",
     "dep:wry-linux",
     "dep:x11rb",
@@ -106,6 +106,7 @@ servo = { workspace = true, optional = true }
 webrender_api = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gdkx11 = { version = "0.18", optional = true }
 gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2.0", optional = true }
 wry-linux = { workspace = true, optional = true }

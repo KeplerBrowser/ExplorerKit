@@ -136,7 +136,7 @@ runtime.load_url(view, "https://example.com")?;
 
 Here `parent_xid` is a `NonZeroU32`. Pass the viewport origin and dimensions
 in physical pixels relative to the parent. On layout change call
-`update_surface_viewport`. Native X11 input goes to the child window. Call
+`update_surface_viewport`. X11 delivers pointer input to the child window. Call
 `perform_all_updates` regularly on the UI thread to service GTK, even when the
 app has no redraw pending. Call `drain_events` to read URL, title, and load
 events. Detach or destroy the view before closing its parent window.

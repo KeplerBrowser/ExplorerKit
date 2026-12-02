@@ -1,18 +1,15 @@
 use std::{cell::RefCell, collections::HashMap, fmt::Display, num::NonZeroU32, rc::Rc};
 
 use gtk::{gdk, prelude::*};
-use raw_window_handle::{
-    HandleError, HasWindowHandle, RawWindowHandle, WindowHandle, XlibWindowHandle,
-};
 use webkit2gtk::{LoadEvent, WebViewExt};
 use wry_linux::{
-    NewWindowResponse, PermissionResponse, Rect, WebView, WebViewBuilder, WebViewExtUnix,
+    NewWindowResponse, PermissionResponse, WebView, WebViewBuilder, WebViewBuilderExtUnix,
+    WebViewExtUnix,
 };
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{ConfigureWindowAux, ConnectionExt, CreateWindowAux, Window, WindowClass},
+    protocol::xproto::{ConfigureWindowAux, ConnectionExt, Window},
     rust_connection::RustConnection,
-    COPY_DEPTH_FROM_PARENT,
 };
 
 use crate::{
@@ -89,16 +86,15 @@ impl Host for LinuxX11ViewHost {
         _session: SessionHandle,
         webview: WebViewHandle,
     ) -> Result<(), HostError> {
-        let slot = X11Slot::new(self.connection.clone(), self.display.clone(), self.root)?;
+        let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
         let events = Rc::new(RefCell::new(Vec::new()));
 
         let page = WebViewBuilder::new()
-            .with_bounds(page_bounds(1, 1))
             .with_focused(false)
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_permission_handler(|_| PermissionResponse::Deny)
             .with_download_started_handler(|_, _| false)
-            .build_as_child(&slot)
+            .build_gtk(&slot.widget)
             .map_err(host_error)?;
 
         let native = page.webview();
@@ -141,9 +137,10 @@ impl Host for LinuxX11ViewHost {
     }
 
     fn destroy_webview(&mut self, webview: WebViewHandle) -> Result<(), HostError> {
-        self.view(webview)?;
-        self.views.remove(&webview);
-        Ok(())
+        self.views
+            .remove(&webview)
+            .map(drop)
+            .ok_or_else(|| host_error("unknown webview"))
     }
 
     fn attach_surface(
@@ -165,9 +162,10 @@ impl Host for LinuxX11ViewHost {
             .ok_or_else(|| host_error("surface has no X11 parent"))?;
         let view = self.view(webview)?;
         let bounds = X11Bounds::try_from(viewport)?;
-        view.resize(bounds)?;
         view.slot.reparent(parent.get(), bounds.x, bounds.y)?;
-        view.slot.set_mapped(true)?;
+        view.slot.widget.show_all();
+        view.slot.display.sync();
+        view.resize(bounds)?;
         view.viewport = Some(viewport);
         Ok(Vec::new())
     }
@@ -204,7 +202,8 @@ impl Host for LinuxX11ViewHost {
     fn detach_surface(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
         let root = self.root;
         let view = self.view(webview)?;
-        view.slot.set_mapped(false)?;
+        view.slot.widget.hide();
+        view.slot.display.sync();
         view.slot.reparent(root, 0, 0)?;
         view.viewport = None;
         Ok(Vec::new())
@@ -281,7 +280,7 @@ impl Host for LinuxX11ViewHost {
 }
 
 struct NativeView {
-    // Wry must destroy its GTK and X11 child before we destroy its parent slot.
+    // Drop Wry's webview before destroying the GTK window that contains it.
     page: WebView,
     slot: X11Slot,
     events: Rc<RefCell<Vec<HostEvent>>>,
@@ -306,9 +305,6 @@ impl NativeView {
             )
             .map_err(host_error)?
             .check()
-            .map_err(host_error)?;
-        self.page
-            .set_bounds(page_bounds(bounds.width, bounds.height))
             .map_err(host_error)
     }
 }
@@ -341,13 +337,6 @@ impl TryFrom<SurfaceViewport> for X11Bounds {
     }
 }
 
-fn page_bounds(width: u16, height: u16) -> Rect {
-    Rect {
-        position: wry_linux::dpi::PhysicalPosition::new(0, 0).into(),
-        size: wry_linux::dpi::PhysicalSize::new(u32::from(width), u32::from(height)).into(),
-    }
-}
-
 fn pump_gtk() {
     // Give the app's event loop time even when GTK keeps finding more work.
     for _ in 0..32 {
@@ -358,40 +347,26 @@ fn pump_gtk() {
     }
 }
 
-// Wry 0.57 can create an X11 child but cannot reparent it between X11 windows.
-// Reparenting this slot keeps the same WebKit view and page alive across attaches.
+// Keep GTK's own window and frame clock while X11 moves it between app parents.
 struct X11Slot {
+    widget: gtk::Window,
     id: Window,
     connection: Rc<RustConnection>,
     display: gdk::Display,
 }
 
 impl X11Slot {
-    fn new(
-        connection: Rc<RustConnection>,
-        display: gdk::Display,
-        root: Window,
-    ) -> Result<Self, HostError> {
-        let id = connection.generate_id().map_err(host_error)?;
-        connection
-            .create_window(
-                COPY_DEPTH_FROM_PARENT,
-                id,
-                root,
-                0,
-                0,
-                1,
-                1,
-                0,
-                WindowClass::INPUT_OUTPUT,
-                0,
-                // The slot is briefly a child of the root, but is never WM-managed.
-                &CreateWindowAux::new().override_redirect(1),
-            )
-            .map_err(host_error)?
-            .check()
-            .map_err(host_error)?;
+    fn new(connection: Rc<RustConnection>, display: gdk::Display) -> Result<Self, HostError> {
+        let widget = gtk::Window::new(gtk::WindowType::Popup);
+        widget.realize();
+        let native = widget
+            .window()
+            .and_then(|window| window.downcast::<gdkx11::X11Window>().ok())
+            .ok_or_else(|| host_error("could not realize an X11 window"))?;
+        let id = u32::try_from(native.xid()).map_err(host_error)?;
+        display.sync();
         Ok(Self {
+            widget,
             id,
             connection,
             display,
@@ -405,33 +380,13 @@ impl X11Slot {
             .check()
             .map_err(host_error)
     }
-
-    fn set_mapped(&self, mapped: bool) -> Result<(), HostError> {
-        let cookie = if mapped {
-            self.connection.map_window(self.id)
-        } else {
-            self.connection.unmap_window(self.id)
-        };
-        cookie.map_err(host_error)?.check().map_err(host_error)
-    }
-}
-
-impl HasWindowHandle for X11Slot {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        // Wry expects the Xlib form of the XID and gets the display from GTK.
-        let raw = RawWindowHandle::Xlib(XlibWindowHandle::new(self.id.into()));
-        // The slot owns this window for the lifetime of the borrowed handle.
-        Ok(unsafe { WindowHandle::borrow_raw(raw) })
-    }
 }
 
 impl Drop for X11Slot {
     fn drop(&mut self) {
-        // Finish Wry's queued child destruction on GDK's separate X11 connection.
+        // Wry's child has been dropped and no caller can access this widget.
+        unsafe { self.widget.destroy() };
         self.display.sync();
-        if let Ok(cookie) = self.connection.destroy_window(self.id) {
-            let _ = cookie.check();
-        }
     }
 }
 

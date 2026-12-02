@@ -25,6 +25,28 @@ These run in a few minutes on any OS and do not compile Servo.
 > Two of the React Native unit tests exercise macOS build scripts. They fail
 > on Linux and Windows.
 
+## Linux X11 WebKitGTK
+
+Install the [Linux desktop dependencies](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
+Check the compatibility host with its feature enabled:
+
+```sh
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
+  --no-default-features --features linux-webkit --locked -- -D warnings
+```
+
+For native validation, run on X11 or Xvfb with `G_DEBUG=fatal-criticals`.
+Attach a local HTML page to an app-owned XCB window at a nonzero viewport
+origin. Confirm the page paints.
+Enlarge the viewport and click a DOM element in the newly exposed area.
+Confirm that the click is trusted and repaints the page. Detach the view,
+close its first parent, and reattach to a second parent. Verify the page
+retains its state and that destroying the view removes its X11 child.
+
+Keep the X11 window and the GTK loop running during the check. The standalone
+SDK proof covers ExplorerKit's host. To verify a GPUI integration, repeat the
+paint, resize, and click checks in the app's own canvas.
+
 ## macOS WebKit automation
 
 The durable native test exercises the public Rust API and standard driver
