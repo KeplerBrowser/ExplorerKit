@@ -2,6 +2,10 @@
 
 pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewCommand, WebViewHandle};
 
+#[cfg(all(feature = "linux-webkit", target_os = "linux"))]
+/// WebKitGTK child views for app-owned X11 windows.
+pub mod linux;
+
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;

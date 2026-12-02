@@ -34,6 +34,7 @@ flowchart TD
   controller --> runtime
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
+  runtime -. "Linux: X11 host" .-> webkit
   controller -. "iOS: portable controller" .-> webkit
 ```
 
@@ -41,9 +42,9 @@ Servo is the engine. The platform's own web view is a compatibility layer
 for what Servo can't do yet. Native Rust apps on macOS choose which engines
 to compile and, when both are included, choose per view. See
 [macOS build selection](docs/reference/macos-system-webview.md#set-up).
-Android and the other desktop paths use only Servo, and iOS uses only
-`WKWebView`, because Apple requires WebKit for most iOS apps and Servo doesn't
-support iOS yet. On iOS, the same Rust controller logic drives `WKWebView`.
+Linux apps can choose the [X11 WebKitGTK host](docs/platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11)
+when they create a runtime. Android and Windows use Servo. On iOS, the
+portable Rust controller drives `WKWebView`.
 
 ## The layers
 
@@ -52,7 +53,7 @@ support iOS yet. On iOS, the same Rust controller logic drives `WKWebView`.
 | **Your app** | Windows, tabs, menus, toolbars, layout, the event loop, and how prompts look | Your code |
 | **Adapter** | Native views and handles, input translation, threads, presenting UI, native completion objects | `packages/react-native-explorerkit`, `crates/explorerkit-host-android/android`, `crates/explorerkit-host-desktop` |
 | **Core** | Command names and validation, request IDs, pending prompts, answer checking, web view and surface lifetimes | `crates/explorerkit-embedder`, `crates/explorerkit`, `crates/explorerkit-host` |
-| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0). The compatibility layer uses the system web view: WebKit on iOS and macOS. |
+| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, and WebKitGTK on Linux X11 |
 
 ## Principles
 
@@ -149,9 +150,9 @@ accepted design decision first.
 
 ```text
 Native Rust app
-  → explorerkit (Runtime, SurfaceHost or MacOsViewHost)
+  → explorerkit (Runtime, SurfaceHost, MacOsViewHost, or LinuxX11ViewHost)
   → explorerkit-embedder + explorerkit-host
-  → Servo  (or WebKit, for a macOS system view)
+  → Servo or the system WebKit
 
 React Native on Android
   → react-native-explorerkit (ExplorerView.kt)

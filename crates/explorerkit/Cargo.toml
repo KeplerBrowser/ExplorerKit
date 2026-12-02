@@ -34,6 +34,13 @@ required-features = ["macos-webkit-automation"]
 
 [features]
 default = []
+linux-webkit = [
+    "dep:gtk",
+    "dep:raw-window-handle",
+    "dep:webkit2gtk",
+    "dep:wry-linux",
+    "dep:x11rb",
+]
 macos-webkit-automation = [
     "macos-webkit",
     "objc2-web-kit/WKUserContentController",
@@ -97,6 +104,12 @@ dpi = { workspace = true, optional = true }
 raw-window-handle = { workspace = true, optional = true }
 servo = { workspace = true, optional = true }
 webrender_api = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = { version = "0.18", optional = true }
+webkit2gtk = { version = "2.0", optional = true }
+wry-linux = { workspace = true, optional = true }
+x11rb = { version = "0.13", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = { version = "=0.22.1", optional = true }

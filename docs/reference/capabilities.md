@@ -14,6 +14,7 @@ page wins, and the other page should be fixed.
   tested on macOS.
 - Views that a macOS Rust app runs on the system web view have their own
   list in [macOS system web view](macos-system-webview.md).
+- The Linux X11 compatibility host has its own [capability list](#linux-webkitgtk).
 
 The React Native macOS prototype is left out: it uses the same Servo path as
 native Rust, but its React Native wiring is incomplete and not supported.
@@ -51,6 +52,16 @@ native Rust, but its React Native wiring is incomplete and not supported.
 `Runtime` has no method to answer it yet.
 
 ## Details by capability
+
+### Linux WebKitGTK
+
+An app-created WebKitGTK view can load a URL, draw in an X11 child window,
+report URL, title, and load events, and receive native pointer clicks.
+The app can move or resize the surface and detach or reattach the same page.
+See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
+
+Native Wayland, managed page-created views, synthetic input, frame export,
+and other system-WebView control APIs are unsupported on this host.
 
 ### Site-data transfer
 
