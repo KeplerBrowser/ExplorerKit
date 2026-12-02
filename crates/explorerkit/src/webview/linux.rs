@@ -24,9 +24,14 @@ use crate::{
 type SurfaceParent = dyn Fn(&HostSurface) -> Option<NonZeroU32>;
 type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
 
+#[cfg(feature = "linux-system-webview")]
+mod mixed;
+#[cfg(feature = "linux-system-webview")]
+pub use mixed::{LinuxViewHost, LinuxWebViewKind, LinuxWebViewOptions};
+
 /// A WebKitGTK runtime host for app-owned X11 windows.
 pub struct LinuxX11ViewHost {
-    parent_for_surface: Box<SurfaceParent>,
+    parent_for_surface: Rc<SurfaceParent>,
     display: gdk::Display,
     connection: Rc<RustConnection>,
     root: Window,
@@ -48,6 +53,10 @@ impl LinuxX11ViewHost {
     pub fn new(
         parent_for_surface: impl Fn(&HostSurface) -> Option<NonZeroU32> + 'static,
     ) -> Result<Self, HostError> {
+        Self::from_parent_resolver(Rc::new(parent_for_surface))
+    }
+
+    fn from_parent_resolver(parent_for_surface: Rc<SurfaceParent>) -> Result<Self, HostError> {
         if gtk::is_initialized() && !gtk::is_initialized_main_thread() {
             return Err(host_error("the host must run on the GTK UI thread"));
         }
@@ -59,7 +68,7 @@ impl LinuxX11ViewHost {
             x11rb::connect(Some(display.name().as_str())).map_err(host_error)?;
         let root = connection.setup().roots[screen].root;
         Ok(Self {
-            parent_for_surface: Box::new(parent_for_surface),
+            parent_for_surface,
             display,
             connection: Rc::new(connection),
             root,

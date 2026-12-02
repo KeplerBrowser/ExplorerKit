@@ -143,6 +143,51 @@ events. Detach or destroy the view before closing its parent window.
 
 See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk).
 
+## Use Servo and WebKitGTK in one Linux runtime
+
+Enable `linux-system-webview` to compile both `servo` and `linux-webkit`.
+For a cross-platform Cargo manifest, select each platform's WebKit feature
+in its target-specific dependency table.
+
+```toml
+[target.'cfg(target_os = "linux")'.dependencies]
+explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["linux-system-webview"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["macos-system-webview"] }
+```
+
+The mixed host takes a Servo surface delegate and the same X11 parent
+resolver as the standalone WebKitGTK host.
+
+```rust
+use explorerkit::webview::linux::{LinuxViewHost, LinuxWebViewKind, LinuxWebViewOptions};
+use explorerkit::Runtime;
+
+let mut runtime = Runtime::new(LinuxViewHost::new(servo_delegate, servo_options, resolve_xid));
+let session = runtime.create_session();
+let servo = runtime.create_webview(session)?;
+let webkit = runtime.create_webview_with_options(
+    session,
+    LinuxWebViewOptions::new(LinuxWebViewKind::SystemWebView),
+)?;
+```
+
+Use `LinuxWebViewKind::Servo` to select Servo explicitly. Use the returned
+handles for attachment, commands, events, and destruction. Call
+`perform_all_updates` on the UI thread to drive both engines. Servo uses
+the supplied `SurfaceDelegate`. WebKitGTK uses the X11 parent resolver and
+physical viewport bounds described above.
+
+The mixed host initializes GTK on the first WebKitGTK request. If GTK
+cannot initialize or has selected a different display backend, the request
+returns a host error and Servo remains usable. Install the WebKitGTK
+runtime libraries when using the mixed feature.
+
+`SurfaceHostOptions::with_config_directory` configures Servo's process
+profile. WebKitGTK uses its own default storage. The Runtime session and
+Servo directory do not partition WebKitGTK cookies or local storage.
+
 ## Examples
 
 ### `desktop-winit`: a whole window

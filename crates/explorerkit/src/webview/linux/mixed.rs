@@ -1,0 +1,359 @@
+use std::{collections::HashMap, num::NonZeroU32, rc::Rc};
+
+use super::{LinuxX11ViewHost, SurfaceParent, ViewUpdate};
+use crate::{
+    controls::ContextMenuAction,
+    events::PopupRequestPolicy,
+    host::{ConfigurableHost, Host, HostError, WebViewRegistrar},
+    runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
+    surface::{SurfaceDelegate, SurfaceFrame, SurfaceHost, SurfaceHostOptions},
+    webview::{WebViewCommand, WebViewHandle},
+    HostEvent, HostInputEvent, HostSurface, SurfaceSize, SurfaceViewport,
+};
+
+/// Engine selected when creating a view in a [LinuxViewHost].
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum LinuxWebViewKind {
+    /// Create a Servo view using the app's surface delegate.
+    #[default]
+    Servo,
+    /// Create a WebKitGTK view for an app-owned X11 window.
+    SystemWebView,
+}
+
+/// Create-time options for a Linux mixed-engine view.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LinuxWebViewOptions {
+    /// Engine that owns the view for its lifetime.
+    pub kind: LinuxWebViewKind,
+}
+
+impl LinuxWebViewOptions {
+    /// Selects the engine for a new view.
+    pub fn new(kind: LinuxWebViewKind) -> Self {
+        Self { kind }
+    }
+}
+
+/// Hosts Servo and WebKitGTK views in the same Linux runtime.
+pub struct LinuxViewHost<S> {
+    webkit: Option<LinuxX11ViewHost>,
+    servo: SurfaceHost<S>,
+    parent_for_surface: Rc<SurfaceParent>,
+    engines: HashMap<WebViewHandle, LinuxWebViewKind>,
+    registrar: Option<WebViewRegistrar>,
+}
+
+impl<S> LinuxViewHost<S> {
+    /// Creates a host without initializing either engine.
+    ///
+    /// Ordinary view creation selects Servo. A request for a WebKitGTK view
+    /// initializes GTK on the calling UI thread and can return an error if GTK
+    /// or X11 is unavailable. The resolver and native surface contract are the
+    /// same as for [LinuxX11ViewHost].
+    pub fn new(
+        servo_services: S,
+        options: SurfaceHostOptions,
+        parent_for_surface: impl Fn(&HostSurface) -> Option<NonZeroU32> + 'static,
+    ) -> Self {
+        Self {
+            webkit: None,
+            servo: SurfaceHost::new(servo_services, options),
+            parent_for_surface: Rc::new(parent_for_surface),
+            engines: HashMap::new(),
+            registrar: None,
+        }
+    }
+}
+
+impl<S> LinuxViewHost<S>
+where
+    S: for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
+{
+    fn backend(&mut self, view: WebViewHandle) -> Result<&mut dyn Host, HostError> {
+        match self.engines.get(&view) {
+            Some(LinuxWebViewKind::Servo) => Ok(&mut self.servo),
+            Some(LinuxWebViewKind::SystemWebView) => {
+                Ok(self.webkit.as_mut().expect("registered WebKitGTK host"))
+            }
+            None => Err(unknown_webview(view)),
+        }
+    }
+}
+
+impl<S> ConfigurableHost for LinuxViewHost<S>
+where
+    S: for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
+{
+    type WebViewOptions = LinuxWebViewOptions;
+
+    fn create_webview_with_options(
+        &mut self,
+        session: SessionHandle,
+        view: WebViewHandle,
+        options: Self::WebViewOptions,
+    ) -> Result<(), HostError> {
+        if self.engines.contains_key(&view) {
+            return Err(HostError::new(format!(
+                "webview {} is already registered",
+                view.raw()
+            )));
+        }
+        match options.kind {
+            LinuxWebViewKind::Servo => self.servo.create_webview(session, view)?,
+            LinuxWebViewKind::SystemWebView => {
+                if self.webkit.is_none() {
+                    self.webkit = Some(LinuxX11ViewHost::from_parent_resolver(
+                        self.parent_for_surface.clone(),
+                    )?);
+                }
+                self.webkit
+                    .as_mut()
+                    .expect("initialized WebKitGTK host")
+                    .create_webview(session, view)?;
+            }
+        }
+        self.engines.insert(view, options.kind);
+        Ok(())
+    }
+}
+
+impl<S> Host for LinuxViewHost<S>
+where
+    S: for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
+{
+    fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
+        self.servo.set_webview_registrar(registrar.clone());
+        self.registrar = Some(registrar);
+    }
+
+    fn shutdown(&mut self) -> Result<(), HostError> {
+        let webkit = self.webkit.as_mut().map_or(Ok(()), Host::shutdown);
+        let servo = self.servo.shutdown();
+        self.engines.clear();
+        webkit.and(servo)
+    }
+
+    fn create_webview(
+        &mut self,
+        session: SessionHandle,
+        view: WebViewHandle,
+    ) -> Result<(), HostError> {
+        self.create_webview_with_options(session, view, LinuxWebViewOptions::default())
+    }
+
+    fn destroy_webview(&mut self, view: WebViewHandle) -> Result<(), HostError> {
+        self.backend(view)?.destroy_webview(view)?;
+        self.engines.remove(&view);
+        Ok(())
+    }
+
+    fn perform_updates(&mut self, view: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.perform_updates(view)
+    }
+
+    fn perform_all_updates(
+        &mut self,
+        views: &[WebViewHandle],
+    ) -> Result<Vec<ViewUpdate>, HostError> {
+        let (servo_views, webkit_views): (Vec<_>, Vec<_>) = views
+            .iter()
+            .copied()
+            .partition(|view| self.engines.get(view) != Some(&LinuxWebViewKind::SystemWebView));
+
+        let servo = self.servo.perform_all_updates(&servo_views);
+        let webkit = self.webkit.as_mut().map_or_else(
+            || Ok(Vec::new()),
+            |host| host.perform_all_updates(&webkit_views),
+        );
+        let mut results: HashMap<_, _> = match (servo, webkit) {
+            (Ok(servo), Ok(webkit)) => servo.into_iter().chain(webkit).collect(),
+            (Err(error), Ok(sibling)) | (Ok(sibling), Err(error)) => {
+                // Runtime cannot return both a host-wide error and tagged results.
+                // Keep the other engine's successful events on its usual handles.
+                if let Some(registrar) = &self.registrar {
+                    for (view, result) in sibling {
+                        if let Ok(events) = result {
+                            for event in events {
+                                registrar.record_event(view, event);
+                            }
+                        }
+                    }
+                }
+                return Err(error);
+            }
+            (Err(error), Err(_)) => return Err(error),
+        };
+        Ok(views
+            .iter()
+            .map(|&view| {
+                let result = results
+                    .remove(&view)
+                    .unwrap_or_else(|| Err(unknown_webview(view)));
+                (view, result)
+            })
+            .collect())
+    }
+
+    fn attach_surface(
+        &mut self,
+        view: WebViewHandle,
+        surface: &HostSurface,
+        size: SurfaceSize,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.attach_surface(view, surface, size)
+    }
+
+    fn attach_surface_with_viewport(
+        &mut self,
+        view: WebViewHandle,
+        surface: &HostSurface,
+        viewport: SurfaceViewport,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .attach_surface_with_viewport(view, surface, viewport)
+    }
+
+    fn resize_surface(
+        &mut self,
+        view: WebViewHandle,
+        size: SurfaceSize,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.resize_surface(view, size)
+    }
+
+    fn set_surface_scale_factor(
+        &mut self,
+        view: WebViewHandle,
+        scale_factor: f32,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .set_surface_scale_factor(view, scale_factor)
+    }
+
+    fn update_surface_viewport(
+        &mut self,
+        view: WebViewHandle,
+        viewport: SurfaceViewport,
+        previous: SurfaceViewport,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .update_surface_viewport(view, viewport, previous)
+    }
+
+    fn detach_surface(&mut self, view: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.detach_surface(view)
+    }
+
+    fn set_popup_policy(
+        &mut self,
+        view: WebViewHandle,
+        policy: PopupRequestPolicy,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.set_popup_policy(view, policy)
+    }
+
+    #[allow(
+        clippy::type_complexity,
+        reason = "Preserve the Host callback signature."
+    )]
+    fn set_new_webview_handler(
+        &mut self,
+        view: WebViewHandle,
+        handler: Option<Rc<dyn Fn(&NewWebViewRequest) -> NewWebViewDecision>>,
+    ) -> Result<(), HostError> {
+        self.backend(view)?.set_new_webview_handler(view, handler)
+    }
+
+    fn attach_managed_child_surface(
+        &mut self,
+        view: WebViewHandle,
+        child: &str,
+        surface: &HostSurface,
+        viewport: SurfaceViewport,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.servo
+            .attach_managed_child_surface(view, child, surface, viewport)
+    }
+
+    fn dispatch_webview_command(
+        &mut self,
+        view: WebViewHandle,
+        command: &WebViewCommand,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.dispatch_webview_command(view, command)
+    }
+
+    fn resolve_navigation_request(
+        &mut self,
+        view: WebViewHandle,
+        navigation_id: &str,
+        allow: bool,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .resolve_navigation_request(view, navigation_id, allow)
+    }
+
+    fn resolve_simple_dialog(
+        &mut self,
+        view: WebViewHandle,
+        dialog_id: &str,
+        confirmed: bool,
+        prompt_value: Option<&str>,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .resolve_simple_dialog(view, dialog_id, confirmed, prompt_value)
+    }
+
+    fn resolve_context_menu(
+        &mut self,
+        view: WebViewHandle,
+        menu_id: &str,
+        action: ContextMenuAction,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .resolve_context_menu(view, menu_id, action)
+    }
+
+    fn dismiss_context_menu(
+        &mut self,
+        view: WebViewHandle,
+        menu_id: &str,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.dismiss_context_menu(view, menu_id)
+    }
+
+    fn evaluate_javascript(
+        &mut self,
+        view: WebViewHandle,
+        evaluation_id: &str,
+        script: &str,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?
+            .evaluate_javascript(view, evaluation_id, script)
+    }
+
+    fn dispatch_input_event(
+        &mut self,
+        view: WebViewHandle,
+        event: &HostInputEvent,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.dispatch_input_event(view, event)
+    }
+
+    fn synthesize_webview_command_events(&self) -> bool {
+        false
+    }
+
+    fn observe_webview_events(
+        &mut self,
+        view: WebViewHandle,
+        events: &[HostEvent],
+    ) -> Result<(), HostError> {
+        self.backend(view)?.observe_webview_events(view, events)
+    }
+}
+
+fn unknown_webview(view: WebViewHandle) -> HostError {
+    HostError::new(format!("webview {} is not registered", view.raw()))
+}

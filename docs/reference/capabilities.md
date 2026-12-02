@@ -60,6 +60,11 @@ report URL, title, and load events, and receive native pointer clicks.
 The app can move or resize the surface and detach or reattach the same page.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
+With `linux-system-webview`, one Runtime and session can own both Servo and
+WebKitGTK views. The app chooses the engine at creation. WebKitGTK receives
+native X11 pointer input. Runtime focus, blur, and synthetic input are
+unsupported on WebKitGTK views.
+
 Native Wayland, managed page-created views, synthetic input, frame export,
 and other system-WebView control APIs are unsupported on this host.
 

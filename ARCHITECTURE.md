@@ -34,7 +34,7 @@ flowchart TD
   controller --> runtime
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
-  runtime -. "Linux: X11 host" .-> webkit
+  runtime -. "Linux: per view on X11" .-> webkit
   controller -. "iOS: portable controller" .-> webkit
 ```
 
@@ -42,8 +42,9 @@ Servo is the engine. The platform's own web view is a compatibility layer
 for what Servo can't do yet. Native Rust apps on macOS choose which engines
 to compile and, when both are included, choose per view. See
 [macOS build selection](docs/reference/macos-system-webview.md#set-up).
-Linux apps can choose the [X11 WebKitGTK host](docs/platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11)
-when they create a runtime. Android and Windows use Servo. On iOS, the
+Linux apps can also [choose per view](docs/platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime)
+when their runtime supports both engines, or use the standalone WebKitGTK
+host. Android and Windows use Servo. On iOS, the
 portable Rust controller drives `WKWebView`.
 
 ## The layers
@@ -66,8 +67,8 @@ accepted design decision first.
 
 2. **Servo first; the system web view is a compatibility layer.** Each web
    view runs on Servo or, where a platform offers the compatibility layer, on
-   the platform's own web view. Where both exist (today, native Rust on
-   macOS), the app chooses, and ExplorerKit never switches on its own. The
+   the platform's own web view. Native Rust apps on macOS and Linux X11
+   choose the engine at view creation, and ExplorerKit never switches on its own. The
    compatibility layer lets apps ship while Servo matures; it is not a second
    engine to design for.
 
