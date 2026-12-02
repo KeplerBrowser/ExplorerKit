@@ -1,16 +1,16 @@
 # Desktop (Rust)
 
-A native Rust app can embed Servo with the `explorerkit` crate. Your app keeps
-its window, event loop, and layout. ExplorerKit draws pages into a window, a
-child view, or an offscreen buffer you provide.
+A native Rust app can embed Servo or use its platform's WebKit compatibility
+host through the `explorerkit` crate. Your app keeps its window, event loop,
+and layout. ExplorerKit draws pages into the surface you provide.
 
 | OS | Status |
 | --- | --- |
 | macOS | Tested: whole windows, child views in a layout, several views, GPU frame export, and system WebKit views |
 | Windows | Should build through `winit`, but not verified: no CI or recorded build yet. |
-| Linux | Should build through `winit`, but not verified. No baseline X11 or Wayland setup chosen yet. |
+| Linux | [WebKitGTK in an app-owned X11 window](#embed-a-webkitgtk-page-on-linux-x11) |
 
-## Add ExplorerKit to your app
+## Add ExplorerKit with Servo
 
 ExplorerKit is not on crates.io yet. Depend on it by path or Git, with the
 `servo` feature:
@@ -36,7 +36,7 @@ If you need a different provider, call
 `explorerkit::runtime::install_rustls_crypto_provider(...)` before creating any
 surface or web view.
 
-## Embed a page in five steps
+## Embed a Servo page in five steps
 
 The [`desktop-winit`](../../examples/desktop-winit) example is the full,
 working version of these steps.
@@ -108,6 +108,40 @@ you destroy windows or logging. Servo cannot restart in the same process.
 
 The rules behind each step are in [Surfaces](../concepts/surfaces.md) and
 [Runtime and views](../concepts/runtime.md).
+
+## Embed a WebKitGTK page on Linux X11
+
+Enable the `linux-webkit` feature on `explorerkit` and choose
+`explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime.
+On Debian, install `pkg-config`, `libgtk-3-dev`, `libx11-dev`, and
+`libwebkit2gtk-4.1-dev` to build. Install `libwebkit2gtk-4.1-0` and its GTK 3
+and X11 dependencies on the runtime system. Run in an X11 session. If GTK
+would select a different backend, launch the app with `GDK_BACKEND=x11`.
+
+Create the host on the app's UI thread. Give it a resolver for the X11 window
+ID of each surface. The visible parent may come from XCB or Xlib and must
+belong to GTK's X11 display and screen. For one canvas, the app can capture
+its parent ID.
+
+```rust
+let host = LinuxX11ViewHost::new(move |surface| {
+    (surface.id() == "canvas").then_some(parent_xid)
+})?;
+let mut runtime = Runtime::new(host);
+let session = runtime.create_session();
+let view = runtime.create_webview(session)?;
+runtime.attach_surface_with_viewport(view, HostSurface::new("canvas"), viewport)?;
+runtime.load_url(view, "https://example.com")?;
+```
+
+Here `parent_xid` is a `NonZeroU32`. Pass the viewport origin and dimensions
+in physical pixels relative to the parent. On layout change call
+`update_surface_viewport`. Native X11 input goes to the child window. Call
+`perform_all_updates` regularly on the UI thread to service GTK, even when the
+app has no redraw pending. Call `drain_events` to read URL, title, and load
+events. Detach or destroy the view before closing its parent window.
+
+See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk).
 
 ## Examples
 
