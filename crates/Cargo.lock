@@ -1901,6 +1901,7 @@ dependencies = [
  "euclid",
  "explorerkit-embedder",
  "explorerkit-host",
+ "gdkx11",
  "gleam",
  "glow",
  "gtk",
@@ -10127,7 +10128,6 @@ dependencies = [
  "dom_query",
  "dpi",
  "dunce",
- "gdkx11",
  "gtk",
  "http",
  "javascriptcore-rs",
@@ -10154,7 +10154,6 @@ dependencies = [
  "windows 0.62.2",
  "windows-core 0.62.2",
  "windows-version",
- "x11-dl",
 ]
 
 [[package]]
