@@ -34,6 +34,7 @@ required-features = ["macos-webkit-automation"]
 
 [features]
 default = []
+linux-system-webview = ["servo", "linux-webkit"]
 linux-webkit = [
     "dep:gdkx11",
     "dep:gtk",

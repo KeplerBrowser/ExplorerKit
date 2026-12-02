@@ -47,6 +47,14 @@ Keep the X11 window and the GTK loop running during the check. The standalone
 SDK proof covers ExplorerKit's host. To verify a GPUI integration, repeat the
 paint, resize, and click checks in the app's own canvas.
 
+For mixed routing, run a Linux consumer with `linux-system-webview`.
+Create both engines in one Runtime session. Navigate each handle to a
+different page and verify title events carry the matching handle. Exercise
+Servo commands and attach, resize, and destroy the WebKitGTK view while
+Servo remains live. Repeat with GTK unable to initialize while X11 remains
+available to Servo. The explicit WebKitGTK request should return an error
+and a subsequent Servo navigation should complete.
+
 ## macOS WebKit automation
 
 The durable native test exercises the public Rust API and standard driver
