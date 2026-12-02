@@ -38,7 +38,7 @@ linux-webkit = [
     "dep:gdkx11",
     "dep:gtk",
     "dep:webkit2gtk",
-    "dep:wry-linux",
+    "dep:wry",
     "dep:x11rb",
 ]
 macos-webkit-automation = [
@@ -109,7 +109,7 @@ webrender_api = { workspace = true, optional = true }
 gdkx11 = { version = "0.18", optional = true }
 gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2.0", optional = true }
-wry-linux = { workspace = true, optional = true }
+wry = { workspace = true, optional = true }
 x11rb = { version = "0.13", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

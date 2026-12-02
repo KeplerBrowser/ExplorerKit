@@ -31,7 +31,6 @@ servo-default-resources = { version = "=0.6.0" }
 surfman = "0.13.0"
 webrender_api = "0.70.0"
 wry = { version = "=0.57.0", default-features = false, features = ["os-webview"] }
-wry-linux = { package = "wry", version = "=0.57.0", default-features = false, features = ["os-webview"] }
 
 [patch.crates-io]
 tikv-jemalloc-sys = { path = "vendor/tikv-jemalloc-sys" }
