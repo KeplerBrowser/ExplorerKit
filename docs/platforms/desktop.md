@@ -152,6 +152,12 @@ in physical pixels relative to the parent. On layout change call
 app has no redraw pending. Call `drain_events` to read URL, title, and load
 events. Detach or destroy the view before closing its parent window.
 
+Ordinary WebKitGTK views in a host share cookies. WebKitGTK saves persistent
+cookies in `$XDG_DATA_HOME/<program>/explorerkit/cookies.sqlite`, using
+`~/.local/share` when `XDG_DATA_HOME` is unset. The program name is GTK's
+program name, normally the executable basename. WebKitGTK keeps using its
+existing default location for local storage and other website data.
+
 See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk).
 
 ## Use Servo and WebKitGTK in one Linux runtime
@@ -196,8 +202,9 @@ returns a host error and Servo remains usable. Install the WebKitGTK
 runtime libraries when using the mixed feature.
 
 `SurfaceHostOptions::with_config_directory` configures Servo's process
-profile. WebKitGTK uses its own default storage. The Runtime session and
-Servo directory do not partition WebKitGTK cookies or local storage.
+profile. The mixed host uses the same WebKitGTK storage as the standalone
+host. The Runtime session and Servo directory do not partition WebKitGTK
+cookies or local storage.
 
 ## Examples
 

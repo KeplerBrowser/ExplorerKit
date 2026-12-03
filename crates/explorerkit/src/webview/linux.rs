@@ -1,10 +1,15 @@
-use std::{cell::RefCell, collections::HashMap, fmt::Display, num::NonZeroU32, rc::Rc};
+use std::{
+    cell::RefCell, collections::HashMap, fmt::Display, fs::DirBuilder, num::NonZeroU32,
+    os::unix::fs::DirBuilderExt, path::Path, rc::Rc,
+};
 
 use gtk::{gdk, prelude::*};
-use webkit2gtk::{LoadEvent, WebViewExt};
+use webkit2gtk::{
+    CookieManagerExt, CookiePersistentStorage, DownloadExt, LoadEvent, WebContextExt, WebViewExt,
+};
 use wry::{
-    NewWindowResponse, PermissionResponse, WebView, WebViewBuilder, WebViewBuilderExtUnix,
-    WebViewExtUnix,
+    NewWindowResponse, PermissionResponse, WebContext, WebView, WebViewBuilder,
+    WebViewBuilderExtUnix, WebViewExtUnix,
 };
 use x11rb::{
     connection::Connection,
@@ -36,6 +41,7 @@ pub struct LinuxX11ViewHost {
     connection: Rc<RustConnection>,
     root: Window,
     views: HashMap<WebViewHandle, NativeView>,
+    web_context: Option<WebContext>,
 }
 
 impl LinuxX11ViewHost {
@@ -50,6 +56,9 @@ impl LinuxX11ViewHost {
     /// `Runtime::perform_all_updates` regularly on the same thread to service
     /// GTK. Pass parent-relative physical pixels in the surface viewport and
     /// let X11 deliver input to the native child.
+    ///
+    /// Ordinary views in the host share a WebKitGTK browsing context.
+    /// Persistent cookies use the program's XDG data directory.
     pub fn new(
         parent_for_surface: impl Fn(&HostSurface) -> Option<NonZeroU32> + 'static,
     ) -> Result<Self, HostError> {
@@ -73,6 +82,7 @@ impl LinuxX11ViewHost {
             connection: Rc::new(connection),
             root,
             views: HashMap::new(),
+            web_context: None,
         })
     }
 
@@ -86,6 +96,7 @@ impl LinuxX11ViewHost {
 impl Host for LinuxX11ViewHost {
     fn shutdown(&mut self) -> Result<(), HostError> {
         self.views.clear();
+        self.web_context = None;
         pump_gtk();
         Ok(())
     }
@@ -98,15 +109,24 @@ impl Host for LinuxX11ViewHost {
         let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
         let events = Rc::new(RefCell::new(Vec::new()));
 
-        let page = WebViewBuilder::new()
+        let mut new_context = self.web_context.is_none().then(WebContext::default);
+        let context = self
+            .web_context
+            .as_mut()
+            .or(new_context.as_mut())
+            .expect("existing or newly created WebKitGTK context");
+        let page = WebViewBuilder::new_with_web_context(context)
             .with_focused(false)
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_permission_handler(|_| PermissionResponse::Deny)
-            .with_download_started_handler(|_, _| false)
             .build_gtk(&slot.widget)
             .map_err(host_error)?;
 
         let native = page.webview();
+        if let Some(context) = new_context {
+            configure_browsing_context(&native)?;
+            self.web_context = Some(context);
+        }
         let load_events = events.clone();
         native.connect_load_changed(move |_, event| {
             let status = match event {
@@ -344,6 +364,35 @@ impl TryFrom<SurfaceViewport> for X11Bounds {
             height,
         })
     }
+}
+
+fn configure_browsing_context(view: &webkit2gtk::WebView) -> Result<(), HostError> {
+    let native_context = view
+        .context()
+        .ok_or_else(|| host_error("missing WebKitGTK context"))?;
+    let cookie_manager = native_context
+        .cookie_manager()
+        .ok_or_else(|| host_error("missing WebKitGTK cookie manager"))?;
+
+    let program = gtk::glib::prgname().ok_or_else(|| host_error("missing GTK program name"))?;
+    let program = Path::new(program.as_str())
+        .file_name()
+        .ok_or_else(|| host_error("invalid GTK program name"))?;
+    let directory = gtk::glib::user_data_dir().join(program).join("explorerkit");
+    DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&directory)
+        .map_err(host_error)?;
+    let cookie_path = directory.join("cookies.sqlite");
+    let cookie_path = cookie_path
+        .to_str()
+        .ok_or_else(|| host_error("WebKitGTK cookie path must be UTF-8"))?;
+
+    // Enable cookies on the native default context without moving its other website data.
+    cookie_manager.set_persistent_storage(cookie_path, CookiePersistentStorage::Sqlite);
+    native_context.connect_download_started(|_, download| download.cancel());
+    Ok(())
 }
 
 fn pump_gtk() {
