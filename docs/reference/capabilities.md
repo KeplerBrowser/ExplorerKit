@@ -230,7 +230,10 @@ The page asks before following a link or loading a frame (Servo's
   changes are events. There is no custom IME API.
 - **iOS:** WebKit and UIKit handle the keyboard. Focus and blur map to the
   web view's first responder.
-- **Native Rust:** send keyboard and IME input as `HostInputEvent`s.
+- **Native Rust:** use `HostInputEvent` for plain keyboard and IME input on
+  Servo views. Forward modifiers and physical key codes through the
+  [native keyboard event API](../platforms/desktop.md#embed-a-servo-page-in-five-steps).
+  System web views receive keyboard input from the OS.
 - Test pages: `smoke/form.html`, `controls/ime-form.html`.
 
 ### Clipboard

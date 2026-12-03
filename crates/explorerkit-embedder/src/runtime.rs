@@ -17,7 +17,7 @@ use crate::site_data::{
 };
 
 use crate::{
-    ContextMenuAction, HostEvent, HostInputEvent, LoadStatusKind, NavigationError,
+    ContextMenuAction, HostEvent, HostInputEvent, KeyboardEvent, LoadStatusKind, NavigationError,
     NavigationRequest, PopupCreated, PopupRequestPolicy, ServoAdapterState,
 };
 use explorerkit_host::{HostSurface, SurfaceSize, SurfaceViewport};
@@ -589,6 +589,19 @@ pub trait Host {
         _event: &HostInputEvent,
     ) -> Result<Vec<HostEvent>, HostError> {
         Ok(Vec::new())
+    }
+
+    /// Deliver a native keyboard event to the engine that owns the view.
+    ///
+    /// Hosts without native event forwarding return an error by default.
+    fn dispatch_keyboard_event(
+        &mut self,
+        _webview: WebViewHandle,
+        _event: KeyboardEvent,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        Err(HostError::new(
+            "native keyboard event forwarding is unsupported by this host",
+        ))
     }
 
     fn synthesize_webview_command_events(&self) -> bool {
@@ -1713,6 +1726,23 @@ impl<H: Host> Runtime<H> {
     ) -> Result<(), RuntimeError> {
         self.webview_state(webview, |_| ())?;
         let events = self.call_host(|host| host.dispatch_input_event(webview, &event))?;
+        self.record_events(webview, events)
+    }
+
+    /// Forward a native keyboard event to the given view.
+    ///
+    /// Include modifier key presses and releases. Set each event’s modifier flags
+    /// to the keys held immediately before its press or release. Servo receives
+    /// the event and handles page default actions.
+    /// Success acknowledges dispatch. A host that cannot forward the event
+    /// returns [`RuntimeError::Host`].
+    pub fn dispatch_keyboard_event(
+        &mut self,
+        webview: WebViewHandle,
+        event: KeyboardEvent,
+    ) -> Result<(), RuntimeError> {
+        self.webview_state(webview, |_| ())?;
+        let events = self.call_host(|host| host.dispatch_keyboard_event(webview, event))?;
         self.record_events(webview, events)
     }
 
@@ -3584,6 +3614,14 @@ mod tests {
             .dispatch_input_event(webview, focus.clone())
             .unwrap();
 
+        let native = KeyboardEvent::key_down(
+            keyboard_types::Key::Character("a".into()),
+            keyboard_types::Code::KeyA,
+        );
+        assert!(matches!(
+            runtime.dispatch_keyboard_event(webview, native),
+            Err(RuntimeError::Host(_))
+        ));
         assert_eq!(
             runtime.host().inputs,
             vec![(webview, pointer), (webview, keyboard), (webview, focus)]

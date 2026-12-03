@@ -46,9 +46,9 @@ use wry::{
 
 #[cfg(feature = "macos-webkit")]
 use crate::surface::SurfaceEventLoopWaker;
-#[cfg(feature = "servo")]
-use crate::surface::SurfaceHost;
 use crate::surface::{SurfaceFrame, SurfaceHostOptions};
+#[cfg(feature = "servo")]
+use crate::{input::KeyboardEvent, surface::SurfaceHost};
 
 #[cfg(feature = "macos-webkit")]
 mod configuration;
@@ -2172,6 +2172,21 @@ where
         {
             Err(system_not_compiled())
         }
+    }
+
+    #[cfg(feature = "servo")]
+    fn dispatch_keyboard_event(
+        &mut self,
+        webview: WebViewHandle,
+        event: KeyboardEvent,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        if self.view_is_servo(webview)? {
+            return with_navigation_state(self.servo.dispatch_keyboard_event(webview, event));
+        }
+        Err(HostError::new(format!(
+            "system webview {} receives native AppKit input",
+            webview.raw()
+        )))
     }
 
     fn synthesize_webview_command_events(&self) -> bool {

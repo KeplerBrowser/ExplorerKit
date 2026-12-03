@@ -7,9 +7,9 @@ use std::rc::Rc;
 
 use dpi::PhysicalSize;
 use explorerkit_embedder::{
-    ContextMenuAction, Host, HostCall, HostError, HostEvent, HostInputEvent, NewWebViewDecision,
-    NewWebViewRequest, PopupCreated, PopupRequestPolicy, ServoRuntime, ServoWebView,
-    ServoWebViewInit, SessionHandle, WebViewCommand, WebViewHandle, WebViewRegistrar,
+    ContextMenuAction, Host, HostCall, HostError, HostEvent, HostInputEvent, KeyboardEvent,
+    NewWebViewDecision, NewWebViewRequest, PopupCreated, PopupRequestPolicy, ServoRuntime,
+    ServoWebView, ServoWebViewInit, SessionHandle, WebViewCommand, WebViewHandle, WebViewRegistrar,
 };
 use explorerkit_host::{
     HostSurface, NativeSurface, OffscreenSurface, SurfaceDelegate, SurfaceError, SurfaceMode,
@@ -277,6 +277,8 @@ trait ServoWebViewDriver {
     fn evaluate_javascript(&mut self, evaluation_id: &str, script: &str) -> Result<(), HostError>;
 
     fn dispatch_input_event(&mut self, event: HostInputEvent) -> Result<(), HostError>;
+
+    fn dispatch_keyboard_event(&mut self, event: KeyboardEvent) -> Result<(), HostError>;
 
     fn perform_updates(
         &mut self,
@@ -1306,6 +1308,22 @@ impl<S: SurfaceHostServices> Host for SurfaceHost<S> {
         self.perform_updates(webview)
     }
 
+    fn dispatch_keyboard_event(
+        &mut self,
+        webview: WebViewHandle,
+        event: KeyboardEvent,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.ensure_created_webview(webview)?;
+        let surface_webview = self.surface_webviews.get_mut(&webview).ok_or_else(|| {
+            HostError::new(format!(
+                "webview {} does not have a Servo webview",
+                webview.raw()
+            ))
+        })?;
+        surface_webview.dispatch_keyboard_event(event)?;
+        self.perform_updates(webview)
+    }
+
     fn perform_updates(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
         self.ensure_created_webview(webview)?;
         let Some(surface_webview) = self.surface_webviews.get_mut(&webview) else {
@@ -1902,6 +1920,12 @@ impl ServoWebViewDriver for SurfaceWebView {
     fn dispatch_input_event(&mut self, event: HostInputEvent) -> Result<(), HostError> {
         self.webview
             .dispatch_host_input_event(event)
+            .map_err(HostError::new)
+    }
+
+    fn dispatch_keyboard_event(&mut self, event: KeyboardEvent) -> Result<(), HostError> {
+        self.webview
+            .dispatch_keyboard_event(event)
             .map_err(HostError::new)
     }
 
@@ -2584,6 +2608,10 @@ mod tests {
         }
 
         fn dispatch_input_event(&mut self, _event: HostInputEvent) -> Result<(), HostError> {
+            Ok(())
+        }
+
+        fn dispatch_keyboard_event(&mut self, _event: KeyboardEvent) -> Result<(), HostError> {
             Ok(())
         }
 

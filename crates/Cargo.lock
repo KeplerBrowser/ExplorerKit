@@ -1936,6 +1936,7 @@ dependencies = [
  "euclid",
  "explorerkit-host",
  "futures-channel",
+ "keyboard-types",
  "rustls",
  "serde_json",
  "servo",
