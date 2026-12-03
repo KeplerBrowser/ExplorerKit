@@ -294,8 +294,10 @@ opens a `target="_blank"` link.
   JSON.
 - **iOS:** `WKWebView.evaluateJavaScript`, with the same tagged JSON and
   WebKit's error categories.
-- **Native Rust:** `Runtime::evaluate_javascript`, for Servo views and macOS
-  system views.
+- **Native Rust:** `Runtime::evaluate_javascript` on Servo views and native
+  system views on macOS and Linux. The Linux host evaluates in the addressed
+  WebKitGTK document and emits a tagged JSON result for that view. Keep
+  servicing the GTK loop while the request is pending.
 
 See [React Native](../platforms/react-native.md#evaluating-javascript) and
 [macOS system web view](macos-system-webview.md#evaluating-javascript).

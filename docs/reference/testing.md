@@ -61,6 +61,12 @@ URL, ordered history, navigation flags, and matching view handle. Hold two
 loopback responses open, stop one view, and verify its loading flag clears and
 the other view keeps loading.
 
+For Linux WebKitGTK JavaScript changes, load the same local URL in two views
+and edit each document differently. Request both values through Runtime,
+overlap requests, and check result IDs, view handles, and tagged values.
+Exercise a pending request as its document or view goes away, then verify
+that later evaluations reach the new document.
+
 For Linux WebKitGTK storage changes, verify the standalone and mixed hosts
 against a local HTTP origin. Set one persistent and one session cookie with
 `HttpOnly` in the first view. Check the second live view's request for both

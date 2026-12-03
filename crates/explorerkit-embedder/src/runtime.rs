@@ -1678,8 +1678,8 @@ impl<H: Host> Runtime<H> {
     ///
     /// The asynchronous result is emitted as `HostEvent::JavaScriptEvaluationResult` with the
     /// caller-provided evaluation identifier. This ExplorerKit-owned operation maps to
-    /// Servo's `WebView::evaluate_javascript` on Servo views and native WKWebView
-    /// evaluation on macOS system views.
+    /// Servo's `WebView::evaluate_javascript` on Servo views and native evaluation
+    /// on macOS and Linux system views.
     ///
     /// On macOS system views, scripts run synchronously in the current main document's
     /// page world; returned Promises are not awaited. Eligibility begins at the first
@@ -1696,8 +1696,19 @@ impl<H: Host> Runtime<H> {
     /// retires it with `InternalError`. WebKit can report an unsupported-result
     /// error before reporting termination; already finalized results are not rewritten.
     ///
-    /// A system result finalized before a commit remains a historical snapshot ordered
-    /// before load-start. Hosts must preserve request provenance, advance their own
+    /// On Linux system views, scripts run in the committed main document's page
+    /// world without awaiting Promises. Callers use distinct IDs per view while
+    /// requests are pending. Results use tagged JSON. JavaScriptCore's JSON
+    /// conversion determines the values of array elements and object properties.
+    /// A commit retires pending work with `DocumentNotFound`. Native process
+    /// termination retires pending work with `InternalError`. When there is no
+    /// committed document, a call queues `WebViewNotReady`.
+    ///
+    /// A macOS system result finalized before a commit remains a historical
+    /// snapshot ordered before load-start. Linux emits load-start during
+    /// provisional navigation. A Linux call during provisional loading can read
+    /// the previous committed document. Wait for the destination to finish loading
+    /// before reading it. Hosts must preserve request provenance, advance their own
     /// per-view generation when processing lifecycle events, and recheck it when
     /// deferred work applies a result. URL equality cannot detect same-URL reloads.
     /// Results may complete out of request order, with no hard deadline. Caller timeout

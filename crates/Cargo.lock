@@ -1907,6 +1907,7 @@ dependencies = [
  "gtk",
  "image",
  "io-surface",
+ "javascriptcore-rs",
  "mime",
  "objc2",
  "objc2-app-kit",
