@@ -19,6 +19,7 @@ servo = [
 [dependencies]
 serde_json = "1"
 explorerkit-host = { path = "../explorerkit-host" }
+keyboard-types = "0.8.3"
 thiserror = "2.0"
 url = "2.5"
 

@@ -101,6 +101,17 @@ Send input that belongs to the page with `runtime.dispatch_input_event(view,
 HostInputEvent::...)`, using coordinates relative to the view. Send a new
 viewport when the window resizes.
 
+For Servo views, use `runtime.dispatch_keyboard_event(view, event)` to
+forward an `explorerkit::input::KeyboardEvent` with the native key, code, and
+modifiers. Forward modifier key presses and releases as well as the keys
+pressed while a modifier is held. Use one dispatch method per key event.
+Your app decides which keystrokes to keep for its own shortcuts. Servo
+delivers forwarded keystrokes to the page and handles their default actions.
+
+System web views receive keyboard input through the OS, including X11 for
+WebKitGTK. The native keyboard forwarding method returns an error on those
+views.
+
 **5. Clean up.** Detach or destroy views before you close their native
 windows. When your app is done with Servo for good, call `runtime.shutdown()`
 on the thread that owns the engine (the main thread in these examples), before

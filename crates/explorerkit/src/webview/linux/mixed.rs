@@ -5,6 +5,7 @@ use crate::{
     controls::ContextMenuAction,
     events::PopupRequestPolicy,
     host::{ConfigurableHost, Host, HostError, WebViewRegistrar},
+    input::KeyboardEvent,
     runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
     surface::{SurfaceDelegate, SurfaceFrame, SurfaceHost, SurfaceHostOptions},
     webview::{WebViewCommand, WebViewHandle},
@@ -339,6 +340,14 @@ where
         event: &HostInputEvent,
     ) -> Result<Vec<HostEvent>, HostError> {
         self.backend(view)?.dispatch_input_event(view, event)
+    }
+
+    fn dispatch_keyboard_event(
+        &mut self,
+        view: WebViewHandle,
+        event: KeyboardEvent,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        self.backend(view)?.dispatch_keyboard_event(view, event)
     }
 
     fn synthesize_webview_command_events(&self) -> bool {

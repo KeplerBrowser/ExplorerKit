@@ -464,17 +464,19 @@ impl ServoWebView {
     }
 
     pub fn dispatch_keyboard_input(&mut self, event: KeyboardInputEvent) -> Result<(), String> {
+        self.dispatch_keyboard_event(crate::KeyboardEvent {
+            state: key_state(event.state),
+            key: keyboard_key(event.key),
+            repeat: event.repeat,
+            is_composing: event.is_composing,
+            ..Default::default()
+        })
+    }
+
+    pub fn dispatch_keyboard_event(&mut self, event: crate::KeyboardEvent) -> Result<(), String> {
         self.adapter
             .native_webview()?
-            .notify_input_event(InputEvent::Keyboard(KeyboardEvent::new_without_event(
-                key_state(event.state),
-                keyboard_key(event.key),
-                Default::default(),
-                Default::default(),
-                Default::default(),
-                event.repeat,
-                event.is_composing,
-            )));
+            .notify_input_event(InputEvent::Keyboard(KeyboardEvent::new(event)));
         Ok(())
     }
 

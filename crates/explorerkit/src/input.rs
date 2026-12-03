@@ -5,3 +5,6 @@ pub use explorerkit_embedder::{
     KeyboardKey, KeyboardNamedKey, PointerButton, PointerButtonAction, PointerInputEvent,
     PointerScrollMode, TouchEventKind,
 };
+
+/// A native keyboard event accepted by Servo, including modifier key transitions.
+pub use explorerkit_embedder::KeyboardEvent;

@@ -64,6 +64,7 @@ pub use host_event_bridge::encode_host_event_bridge;
 pub use javascript_evaluation::{
     host_event_from_javascript_evaluation_result, serialize_javascript_value_json,
 };
+pub use keyboard_types::KeyboardEvent;
 pub use portable_controller::{
     PortableController, PortableControllerError, PortableControllerResult,
 };
