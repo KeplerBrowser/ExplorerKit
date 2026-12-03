@@ -55,6 +55,14 @@ Servo remains live. Repeat with GTK unable to initialize while X11 remains
 available to Servo. The explicit WebKitGTK request should return an error
 and a subsequent Servo navigation should complete.
 
+For Linux WebKitGTK storage changes, verify the standalone and mixed hosts
+against a local HTTP origin. Set one persistent and one session cookie with
+`HttpOnly` in the first view. Check the second live view's request for both
+cookies. After clean shutdown and restart with the same data directory and
+program name, check for the persistent cookie and a local storage marker.
+When a change affects storage locations, first write the marker on the base
+revision and verify it remains readable after updating.
+
 ## macOS WebKit automation
 
 The durable native test exercises the public Rust API and standard driver

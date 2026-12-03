@@ -58,6 +58,8 @@ native Rust, but its React Native wiring is incomplete and not supported.
 An app-created WebKitGTK view can load a URL, draw in an X11 child window,
 report URL, title, and load events, and receive native pointer clicks.
 The app can move or resize the surface and detach or reattach the same page.
+Ordinary tabs in one host share cookies. Persistent cookies and local storage
+survive clean restart in the same environment.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
 With `linux-system-webview`, one Runtime and session can own both Servo and
