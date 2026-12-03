@@ -56,7 +56,10 @@ native Rust, but its React Native wiring is incomplete and not supported.
 ### Linux WebKitGTK
 
 An app-created WebKitGTK view can load a URL, draw in an X11 child window,
-report URL, title, and load events, and receive native pointer clicks.
+report URL, title, history, navigation flags, and load events, and receive
+native pointer clicks. Back, Forward, and Reload use native WebKitGTK history
+and loading. See [Stop loading](#stop-loading) for cancellation and the
+native loading flag.
 The app can move or resize the surface and detach or reattach the same page.
 Ordinary tabs in one host share cookies. Persistent cookies and local storage
 survive clean restart in the same environment.
@@ -144,6 +147,10 @@ See [the macOS event and lifetime rules](macos-system-webview.md#favicons).
   Stop; `Runtime::system_webview_is_loading` reads the current native loading
   flag. Live detached views and registered children are supported. Both reject
   an uninstantiated view. See [semantics and ordering](macos-system-webview.md#stop-loading).
+- **Native Rust Linux WebKitGTK:** the same Runtime calls use native Stop
+  and read WebKitGTK's current content-loading flag. The load cycle can finish
+  after a cancellation or failure. Both standalone and mixed system views
+  support these calls.
 - **Servo, including native Rust and Android:** unavailable in published
   Servo 0.6.0. Stop returns an explicit host/backend error before queueing;
   querying system-WebView loading state also returns an error.

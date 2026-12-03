@@ -5,7 +5,8 @@ use std::{
 
 use gtk::{gdk, prelude::*};
 use webkit2gtk::{
-    CookieManagerExt, CookiePersistentStorage, DownloadExt, LoadEvent, WebContextExt, WebViewExt,
+    BackForwardList, BackForwardListExt, BackForwardListItemExt, CookieManagerExt,
+    CookiePersistentStorage, DownloadExt, LoadEvent, WebContextExt, WebViewExt,
 };
 use wry::{
     NewWindowResponse, PermissionResponse, WebContext, WebView, WebViewBuilder,
@@ -138,6 +139,17 @@ impl Host for LinuxX11ViewHost {
                 .borrow_mut()
                 .push(HostEvent::LoadStatusChanged { status });
         });
+        if let Some(history) = native.back_forward_list() {
+            let history_events = events.clone();
+            // The typed binding omits this signal because the removed-items argument is a pointer.
+            history.connect_local("changed", false, move |args| {
+                let history = args[0]
+                    .get::<BackForwardList>()
+                    .expect("back-forward-list changed signal emitter");
+                record_history(&history, &mut history_events.borrow_mut());
+                None
+            });
+        }
         let url_events = events.clone();
         native.connect_uri_notify(move |view| {
             if let Some(uri) = view.uri() {
@@ -261,13 +273,21 @@ impl Host for LinuxX11ViewHost {
             WebViewCommand::LoadUrl(request) => {
                 view.page.load_url(&request.url).map_err(host_error)?
             }
-            _ => {
+            WebViewCommand::GoBack => view.page.webview().go_back(),
+            WebViewCommand::GoForward => view.page.webview().go_forward(),
+            WebViewCommand::Reload => view.page.webview().reload(),
+            WebViewCommand::StopLoading => view.page.webview().stop_loading(),
+            WebViewCommand::Focus | WebViewCommand::Blur => {
                 return Err(host_error(format!(
                     "{command:?} is unsupported by this host"
                 )))
             }
         }
         Ok(Vec::new())
+    }
+
+    fn system_webview_is_loading(&mut self, webview: WebViewHandle) -> Result<bool, HostError> {
+        Ok(self.view(webview)?.page.webview().is_loading())
     }
 
     fn dispatch_input_event(
@@ -364,6 +384,37 @@ impl TryFrom<SurfaceViewport> for X11Bounds {
             height,
         })
     }
+}
+
+fn record_history(history: &BackForwardList, events: &mut Vec<HostEvent>) {
+    let Some(uri) = history.current_item().and_then(|item| item.uri()) else {
+        return;
+    };
+    let mut entries: Vec<_> = (1..)
+        .map_while(|offset| history.nth_item(-offset))
+        .filter_map(|item| item.uri().map(Into::into))
+        .collect();
+    entries.reverse();
+    let current = entries.len();
+    entries.push(uri.into());
+    entries.extend(
+        (1..)
+            .map_while(|offset| history.nth_item(offset))
+            .filter_map(|item| item.uri().map(String::from)),
+    );
+
+    let can_go_back = history.back_item().is_some();
+    let can_go_forward = history.forward_item().is_some();
+    events.push(HostEvent::HistoryChanged {
+        entries,
+        current,
+        can_go_back,
+        can_go_forward,
+    });
+    events.push(HostEvent::NavigationStateChanged {
+        can_go_back,
+        can_go_forward,
+    });
 }
 
 fn configure_browsing_context(view: &webkit2gtk::WebView) -> Result<(), HostError> {
