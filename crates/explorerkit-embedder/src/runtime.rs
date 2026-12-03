@@ -1519,8 +1519,8 @@ impl<H: Host> Runtime<H> {
 
     /// Submit the native stop-loading operation for a live view.
     ///
-    /// Currently supported by native macOS system WebViews. Success means submission,
-    /// not completed cancellation or successful navigation. Servo returns an error.
+    /// macOS and Linux system WebViews support this operation. Success means the
+    /// native operation was submitted. Servo returns an error.
     /// The native committed document, history and view identity are retained.
     pub fn stop_loading(&mut self, webview: WebViewHandle) -> Result<(), RuntimeError> {
         self.dispatch_webview_command(webview, WebViewCommand::StopLoading)
@@ -1528,10 +1528,12 @@ impl<H: Host> Runtime<H> {
 
     /// Sample the current native system-WebView content-loading flag.
     ///
-    /// Currently maps to macOS `WKWebView::isLoading` on the owning thread. False
-    /// identifies neither a navigation outcome nor cancellation cause or network
-    /// quiescence. Query after processing commands/events; do not reuse a sample
-    /// across a later navigation. Unsupported or uninstantiated views return an error.
+    /// This reads `WKWebView::isLoading` on macOS or `WebKitWebView:is-loading`
+    /// on Linux, on the owning thread. The flag only describes whether content
+    /// is loading. Navigation outcome, cancellation cause and network quiescence
+    /// require separate evidence. Query after processing commands/events and
+    /// sample again after a later navigation. Unsupported or uninstantiated views
+    /// return an error.
     pub fn system_webview_is_loading(
         &mut self,
         webview: WebViewHandle,

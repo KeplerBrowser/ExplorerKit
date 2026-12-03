@@ -285,6 +285,10 @@ where
         self.backend(view)?.dispatch_webview_command(view, command)
     }
 
+    fn system_webview_is_loading(&mut self, view: WebViewHandle) -> Result<bool, HostError> {
+        self.backend(view)?.system_webview_is_loading(view)
+    }
+
     fn resolve_navigation_request(
         &mut self,
         view: WebViewHandle,

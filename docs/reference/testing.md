@@ -55,6 +55,12 @@ Servo remains live. Repeat with GTK unable to initialize while X11 remains
 available to Servo. The explicit WebKitGTK request should return an error
 and a subsequent Servo navigation should complete.
 
+For Linux WebKitGTK navigation changes, run both host configurations. Navigate
+one view from A to B, then use Back, Forward, and Reload. Verify the current
+URL, ordered history, navigation flags, and matching view handle. Hold two
+loopback responses open, stop one view, and verify its loading flag clears and
+the other view keeps loading.
+
 For Linux WebKitGTK storage changes, verify the standalone and mixed hosts
 against a local HTTP origin. Set one persistent and one session cookie with
 `HttpOnly` in the first view. Check the second live view's request for both
