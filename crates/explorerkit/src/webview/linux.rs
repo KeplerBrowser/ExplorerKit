@@ -27,6 +27,8 @@ use crate::{
     HostEvent, HostSurface, LoadStatusKind, SurfaceSize, SurfaceViewport,
 };
 
+mod javascript;
+
 type SurfaceParent = dyn Fn(&HostSurface) -> Option<NonZeroU32>;
 type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
 
@@ -168,6 +170,7 @@ impl Host for LinuxX11ViewHost {
         self.views.insert(
             webview,
             NativeView {
+                evaluations: javascript::Evaluations::new(&native, events.clone()),
                 page,
                 slot,
                 events,
@@ -290,6 +293,18 @@ impl Host for LinuxX11ViewHost {
         Ok(self.view(webview)?.page.webview().is_loading())
     }
 
+    fn evaluate_javascript(
+        &mut self,
+        webview: WebViewHandle,
+        evaluation_id: &str,
+        script: &str,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let view = self.view(webview)?;
+        view.evaluations
+            .submit(&view.page.webview(), evaluation_id, script)?;
+        Ok(Vec::new())
+    }
+
     fn dispatch_input_event(
         &mut self,
         _webview: WebViewHandle,
@@ -329,6 +344,7 @@ impl Host for LinuxX11ViewHost {
 }
 
 struct NativeView {
+    evaluations: javascript::Evaluations,
     // Drop Wry's webview before destroying the GTK window that contains it.
     page: WebView,
     slot: X11Slot,
