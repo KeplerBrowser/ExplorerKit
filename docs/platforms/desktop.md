@@ -206,6 +206,27 @@ profile. The mixed host uses the same WebKitGTK storage as the standalone
 host. The Runtime session and Servo directory do not partition WebKitGTK
 cookies or local storage.
 
+## Accept page-created WebKitGTK views on Linux X11
+
+Use `with_new_webview_destination_handler` when constructing either Linux
+host. For each accepted request, return an
+`X11NewWebViewDestination::new(surface, viewport)`. The host's existing X11
+parent resolver must resolve that surface immediately. Keep the parent
+alive until the child detaches or closes. The destination callback runs on
+the GTK thread and may prepare the slot. It must not reenter Runtime or run
+a nested event loop.
+
+Enable the existing `Runtime::set_new_webview_handler` on each source whose
+requests your app may accept. No handler denies by default. The app owns
+placement. WebKitGTK loads the original request in the related view and
+applies its own opener rules. An ordinary `target="_blank"` link has implicit
+`noopener`, and a permitted `window.open` can retain its opener.
+
+Use the ordinary handle in `ExplorerKitEvent::created_webview` on the
+`PopupCreated` receipt to control the child. A native close emits `Closed` on that handle.
+Keep calling `perform_all_updates` to service GTK and release closed slots.
+The Linux request's `wants_popup` and `window_features` fields are unavailable.
+
 ## Examples
 
 ### `desktop-winit`: a whole window

@@ -67,6 +67,14 @@ overlap requests, and check result IDs, view handles, and tagged values.
 Exercise a pending request as its document or view goes away, then verify
 that later evaluations reach the new document.
 
+For Linux WebKitGTK child creation, use trusted X11 clicks on a loopback page
+with a `target="_blank"` link and a button that calls `window.open`. Verify
+default denial requests no destination. Then accept the requests and check
+that the link opens in its own slot with a null opener. Have the second child
+send one same-origin message to its opener and close. Check the opener and
+sibling handles, the child's single `Closed` event, and removal of its X11 slot.
+Run this through both the standalone and mixed Runtime hosts.
+
 For Linux WebKitGTK storage changes, verify the standalone and mixed hosts
 against a local HTTP origin. Set one persistent and one session cookie with
 `HttpOnly` in the first view. Check the second live view's request for both
