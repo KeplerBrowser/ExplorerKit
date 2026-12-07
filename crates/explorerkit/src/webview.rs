@@ -7,6 +7,10 @@ pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewComman
 /// With `linux-system-webview`, the module also offers a mixed Servo and WebKitGTK host.
 pub mod linux;
 
+#[cfg(all(feature = "windows-webview2", target_os = "windows"))]
+/// WebView2 child views for app-owned Win32 windows.
+pub mod windows;
+
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;

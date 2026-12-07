@@ -120,6 +120,35 @@ you destroy windows or logging. Servo cannot restart in the same process.
 The rules behind each step are in [Surfaces](../concepts/surfaces.md) and
 [Runtime and views](../concepts/runtime.md).
 
+## Open an ordinary Windows page with WebView2
+
+Enable `windows-webview2` in your Windows dependency on `explorerkit`. Install
+the Microsoft Edge WebView2 Runtime on the machine. Construct the host on the
+Win32 UI thread and keep servicing that thread's message queue.
+
+```rust
+use explorerkit::{HostSurface, Runtime, webview::windows::WindowsWebView2Host};
+
+let host = WindowsWebView2Host::new(
+    move |slot| (slot.id() == "page").then_some(parent_hwnd),
+    user_data_directory,
+)?;
+let mut runtime = Runtime::new(host);
+let session = runtime.create_session();
+let page = runtime.create_webview(session)?;
+runtime.attach_surface_with_viewport(page, HostSurface::new("page"), viewport)?;
+runtime.load_url(page, "https://example.com")?;
+```
+
+`parent_hwnd` is a `NonZeroIsize` holding your window's HWND.
+Supply an absolute directory for WebView2 browsing data. Give
+`update_surface_viewport` the slot origin and size in parent-relative physical
+pixels after layout changes. Win32 delivers input to the child. Call
+`perform_all_updates` and drain events to receive document titles.
+To close the page, call `destroy_webview(page)` while the parent is alive.
+To reopen, create and attach a fresh view. Call `shutdown` at application exit.
+See [Windows capabilities](../reference/capabilities.md#windows-webview2).
+
 ## Embed a WebKitGTK page on Linux X11
 
 Enable the `linux-webkit` feature on `explorerkit` and choose

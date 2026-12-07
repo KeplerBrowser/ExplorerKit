@@ -53,6 +53,15 @@ native Rust, but its React Native wiring is incomplete and not supported.
 
 ## Details by capability
 
+### Windows WebView2
+
+The standalone Windows Rust host supports loading a URL, attaching in an
+app-owned HWND, changing physical bounds, native pointer and text input,
+document title events, and destroying and recreating the page. The host
+denies new windows, permission grants, and downloads. Retained detach and
+reattach, history controls, and JavaScript evaluation are unsupported in
+this host. See [Windows desktop embedding](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
+
 ### Linux WebKitGTK
 
 An app-created WebKitGTK view can load a URL, draw in an X11 child window,
