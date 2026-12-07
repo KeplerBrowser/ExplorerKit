@@ -35,6 +35,7 @@ flowchart TD
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
   runtime -. "Linux: per view on X11" .-> webkit
+  runtime -. "Windows: standalone host" .-> webview2((WebView2))
   controller -. "iOS: portable controller" .-> webkit
 ```
 
@@ -44,7 +45,9 @@ to compile and, when both are included, choose per view. See
 [macOS build selection](docs/reference/macos-system-webview.md#set-up).
 Linux apps can also [choose per view](docs/platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime)
 when their runtime supports both engines, or use the standalone WebKitGTK
-host. Android and Windows use Servo. On iOS, the
+host. Windows apps can use Servo or create a standalone
+[WebView2 host](docs/platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
+Android uses Servo. On iOS, the
 portable Rust controller drives `WKWebView`.
 
 ## The layers
@@ -54,7 +57,7 @@ portable Rust controller drives `WKWebView`.
 | **Your app** | Windows, tabs, menus, toolbars, layout, the event loop, and how prompts look | Your code |
 | **Adapter** | Native views and handles, input translation, threads, presenting UI, native completion objects | `packages/react-native-explorerkit`, `crates/explorerkit-host-android/android`, `crates/explorerkit-host-desktop` |
 | **Core** | Command names and validation, request IDs, pending prompts, answer checking, web view and surface lifetimes | `crates/explorerkit-embedder`, `crates/explorerkit`, `crates/explorerkit-host` |
-| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, and WebKitGTK on Linux X11 |
+| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, WebKitGTK on Linux X11, and WebView2 on Windows |
 
 ## Principles
 
@@ -151,9 +154,9 @@ accepted design decision first.
 
 ```text
 Native Rust app
-  → explorerkit (Runtime, SurfaceHost, MacOsViewHost, or LinuxX11ViewHost)
+  → explorerkit (Runtime with a concrete platform host)
   → explorerkit-embedder + explorerkit-host
-  → Servo or the system WebKit
+  → Servo, system WebKit, or Windows WebView2
 
 React Native on Android
   → react-native-explorerkit (ExplorerView.kt)

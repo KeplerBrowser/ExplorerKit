@@ -1924,6 +1924,7 @@ dependencies = [
  "url",
  "webkit2gtk",
  "webrender_api",
+ "windows 0.62.2",
  "wry",
  "x11rb",
 ]

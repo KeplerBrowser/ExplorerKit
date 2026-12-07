@@ -8,6 +8,21 @@ When you run a manual check, write down what you ran in the pull request: the
 platform, the device or OS version, and the test page URL. A manual check that
 was not run should be reported as "not run", not skipped silently.
 
+## Windows WebView2 page
+
+On native Windows with WebView2 installed, run this test after changing the
+Windows host, its dependencies, or Runtime attachment and destruction:
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --test windows-webview2-page
+```
+
+The loopback page reports its dimensions, click and typed text through its
+document title. The fixture destroys each view while attached and reuses the
+app window for a fresh handle. For unattended use, build with `--no-run` and
+launch the resulting test executable on a separate Win32 desktop. Check the
+process exit code as well as the shutdown message.
+
 ## Quick checks
 
 These run in a few minutes on any OS and do not compile Servo.

@@ -33,6 +33,7 @@ path = "examples/webkit-automation/main.rs"
 required-features = ["macos-webkit-automation"]
 
 [features]
+windows-webview2 = ["dep:wry", "dep:raw-window-handle", "dep:windows"]
 default = []
 linux-system-webview = ["servo", "linux-webkit"]
 linux-webkit = [
@@ -116,6 +117,16 @@ serde_json = { version = "1", optional = true }
 webkit2gtk = { version = "2.0", optional = true }
 wry = { workspace = true, optional = true }
 x11rb = { version = "0.13", optional = true }
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wry = { workspace = true, optional = true }
+windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+
+[[test]]
+name = "windows-webview2-page"
+path = "tests/windows_webview2_page.rs"
+harness = false
+required-features = ["windows-webview2"]
 
 [target.'cfg(target_os = "macos")'.dependencies]
 base64 = { version = "=0.22.1", optional = true }
