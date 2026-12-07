@@ -40,7 +40,7 @@ native Rust, but its React Native wiring is incomplete and not supported.
 | Permission prompts | ✅ | ➖ | 🟡 events only |
 | Keyboard input and IME | ✅ | ✅ (WebKit) | ✅ |
 | Clipboard: cut, copy, paste, select all | ✅ | ✅ (WebKit) | 🟡 app-provided clipboard |
-| Popups and new windows | 🟡 reported, never opened | ➖ | ✅ per-request native children on macOS |
+| Popups and new windows | 🟡 reported, never opened | ➖ | ✅ per-request native children on macOS and Linux WebKitGTK |
 | Several views under one runtime | ➖ | ➖ | ✅ |
 | Offscreen rendering with GPU frame export | ➖ | ➖ | ✅ macOS |
 | System WebKit per view | ➖ | n/a | ✅ macOS |
@@ -285,8 +285,12 @@ opens a `target="_blank"` link.
   Native close retires that handle; source and child have independent
   lifetimes. The app supplies the child's attached slot synchronously. See
   [system child destinations](macos-system-webview.md#popups-and-new-windows).
-- **Other hosts:** Windows, Linux, Android, iOS, and React Native child
-  presentation are not validated by the native macOS support.
+- **Linux WebKitGTK:** denied by default. With a per-view creation handler
+  and an app-supplied X11 destination, the original related view becomes an
+  ordinary Runtime child. Native close retires the child's handle. See
+  [X11 child destinations](../platforms/desktop.md#accept-page-created-webkitgtk-views-on-linux-x11).
+- **Other hosts:** Windows and React Native do not expose this native managed
+  child presentation.
 
 ### JavaScript evaluation
 

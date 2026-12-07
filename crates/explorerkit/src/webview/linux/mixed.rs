@@ -1,13 +1,15 @@
 use std::{collections::HashMap, num::NonZeroU32, rc::Rc};
 
-use super::{LinuxX11ViewHost, SurfaceParent, ViewUpdate};
+use super::{
+    DestinationHandler, LinuxX11ViewHost, SurfaceParent, ViewUpdate, X11NewWebViewDestination,
+};
 use crate::{
     controls::ContextMenuAction,
     events::PopupRequestPolicy,
     host::{ConfigurableHost, Host, HostError, WebViewRegistrar},
     input::KeyboardEvent,
     runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
-    surface::{SurfaceDelegate, SurfaceFrame, SurfaceHost, SurfaceHostOptions},
+    surface::{SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceHost, SurfaceHostOptions},
     webview::{WebViewCommand, WebViewHandle},
     HostEvent, HostInputEvent, HostSurface, SurfaceSize, SurfaceViewport,
 };
@@ -43,6 +45,7 @@ pub struct LinuxViewHost<S> {
     parent_for_surface: Rc<SurfaceParent>,
     engines: HashMap<WebViewHandle, LinuxWebViewKind>,
     registrar: Option<WebViewRegistrar>,
+    destination_handler: Option<Rc<DestinationHandler>>,
 }
 
 impl<S> LinuxViewHost<S> {
@@ -63,7 +66,20 @@ impl<S> LinuxViewHost<S> {
             parent_for_surface: Rc::new(parent_for_surface),
             engines: HashMap::new(),
             registrar: None,
+            destination_handler: None,
         }
+    }
+
+    /// Installs the X11 child destination callback for WebKitGTK sources.
+    ///
+    /// See [LinuxX11ViewHost::with_new_webview_destination_handler] for the
+    /// callback and parent lifetime contract.
+    pub fn with_new_webview_destination_handler(
+        mut self,
+        handler: impl Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError> + 'static,
+    ) -> Self {
+        self.destination_handler = Some(Rc::new(handler));
+        self
     }
 }
 
@@ -71,12 +87,21 @@ impl<S> LinuxViewHost<S>
 where
     S: for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
 {
+    fn is_webkit_view(&self, view: WebViewHandle) -> bool {
+        self.engines.get(&view) == Some(&LinuxWebViewKind::SystemWebView)
+            || self
+                .webkit
+                .as_ref()
+                .is_some_and(|host| host.contains_view(view))
+    }
+
     fn backend(&mut self, view: WebViewHandle) -> Result<&mut dyn Host, HostError> {
+        if self.is_webkit_view(view) {
+            return Ok(self.webkit.as_mut().expect("registered WebKitGTK host"));
+        }
         match self.engines.get(&view) {
             Some(LinuxWebViewKind::Servo) => Ok(&mut self.servo),
-            Some(LinuxWebViewKind::SystemWebView) => {
-                Ok(self.webkit.as_mut().expect("registered WebKitGTK host"))
-            }
+            Some(LinuxWebViewKind::SystemWebView) => unreachable!(),
             None => Err(unknown_webview(view)),
         }
     }
@@ -104,9 +129,11 @@ where
             LinuxWebViewKind::Servo => self.servo.create_webview(session, view)?,
             LinuxWebViewKind::SystemWebView => {
                 if self.webkit.is_none() {
-                    self.webkit = Some(LinuxX11ViewHost::from_parent_resolver(
-                        self.parent_for_surface.clone(),
-                    )?);
+                    let mut webkit =
+                        LinuxX11ViewHost::from_parent_resolver(self.parent_for_surface.clone())?;
+                    webkit.registrar = self.registrar.clone();
+                    webkit.destination_handler = self.destination_handler.clone();
+                    self.webkit = Some(webkit);
                 }
                 self.webkit
                     .as_mut()
@@ -125,7 +152,10 @@ where
 {
     fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
         self.servo.set_webview_registrar(registrar.clone());
-        self.registrar = Some(registrar);
+        self.registrar = Some(registrar.clone());
+        if let Some(webkit) = &mut self.webkit {
+            webkit.set_webview_registrar(registrar);
+        }
     }
 
     fn shutdown(&mut self) -> Result<(), HostError> {
@@ -160,7 +190,7 @@ where
         let (servo_views, webkit_views): (Vec<_>, Vec<_>) = views
             .iter()
             .copied()
-            .partition(|view| self.engines.get(view) != Some(&LinuxWebViewKind::SystemWebView));
+            .partition(|view| !self.is_webkit_view(*view));
 
         let servo = self.servo.perform_all_updates(&servo_views);
         let webkit = self.webkit.as_mut().map_or_else(

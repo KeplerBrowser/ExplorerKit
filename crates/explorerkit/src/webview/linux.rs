@@ -1,6 +1,12 @@
 use std::{
-    cell::RefCell, collections::HashMap, fmt::Display, fs::DirBuilder, num::NonZeroU32,
-    os::unix::fs::DirBuilderExt, path::Path, rc::Rc,
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    fmt::Display,
+    fs::DirBuilder,
+    num::NonZeroU32,
+    os::unix::fs::DirBuilderExt,
+    path::Path,
+    rc::Rc,
 };
 
 use gtk::{gdk, prelude::*};
@@ -20,14 +26,19 @@ use x11rb::{
 
 use crate::{
     events::PopupRequestPolicy,
-    host::{Host, HostError},
+    host::{Host, HostError, WebViewRegistrar},
     input::HostInputEvent,
-    runtime::SessionHandle,
+    runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
+    surface::SurfaceError,
     webview::{WebViewCommand, WebViewHandle},
     HostEvent, HostSurface, LoadStatusKind, SurfaceSize, SurfaceViewport,
 };
 
+mod children;
 mod javascript;
+
+pub use children::X11NewWebViewDestination;
+use children::{ChildRequests, DestinationHandler, NewWebViewHandler, PendingChildren};
 
 type SurfaceParent = dyn Fn(&HostSurface) -> Option<NonZeroU32>;
 type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
@@ -45,6 +56,9 @@ pub struct LinuxX11ViewHost {
     root: Window,
     views: HashMap<WebViewHandle, NativeView>,
     web_context: Option<WebContext>,
+    pending_children: Rc<PendingChildren>,
+    registrar: Option<WebViewRegistrar>,
+    destination_handler: Option<Rc<DestinationHandler>>,
 }
 
 impl LinuxX11ViewHost {
@@ -86,18 +100,77 @@ impl LinuxX11ViewHost {
             root,
             views: HashMap::new(),
             web_context: None,
+            pending_children: Rc::default(),
+            registrar: None,
+            destination_handler: None,
         })
     }
 
+    /// Supplies an app-owned X11 surface for each accepted child request.
+    ///
+    /// This runs synchronously on the GTK thread, after the source's Runtime
+    /// handler returns Create. Return a surface whose X11 parent is available
+    /// from the host's resolver. Keep that parent alive until detach or destroy.
+    /// The callback may prepare the destination but must not reenter Runtime
+    /// or run a nested event loop.
+    pub fn with_new_webview_destination_handler(
+        mut self,
+        handler: impl Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError> + 'static,
+    ) -> Self {
+        self.destination_handler = Some(Rc::new(handler));
+        self
+    }
+
+    #[cfg(feature = "linux-system-webview")]
+    fn contains_view(&self, webview: WebViewHandle) -> bool {
+        self.views.contains_key(&webview) || self.pending_children.borrow().contains_key(&webview)
+    }
+
+    fn collect_children(&mut self) {
+        let pending = std::mem::take(&mut *self.pending_children.borrow_mut());
+        self.views.extend(pending);
+        self.views.retain(|_, view| !view.closed.get());
+    }
+
     fn view(&mut self, webview: WebViewHandle) -> Result<&mut NativeView, HostError> {
+        self.collect_children();
         self.views
             .get_mut(&webview)
             .ok_or_else(|| host_error("unknown webview"))
     }
+
+    fn drain_updates(&mut self, webviews: &[WebViewHandle]) -> Vec<ViewUpdate> {
+        // A native close during this GTK iteration has already retired its Runtime handle.
+        let results = webviews
+            .iter()
+            .map(|&handle| {
+                let result = self
+                    .views
+                    .get_mut(&handle)
+                    .map(|view| {
+                        if view.closed.get() {
+                            Vec::new()
+                        } else {
+                            view.drain_events()
+                        }
+                    })
+                    .ok_or_else(|| host_error("unknown webview"));
+                (handle, result)
+            })
+            .collect();
+        self.collect_children();
+        results
+    }
 }
 
 impl Host for LinuxX11ViewHost {
+    fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
+        self.registrar = Some(registrar);
+    }
+
     fn shutdown(&mut self) -> Result<(), HostError> {
+        let pending = std::mem::take(&mut *self.pending_children.borrow_mut());
+        drop(pending);
         self.views.clear();
         self.web_context = None;
         pump_gtk();
@@ -110,77 +183,30 @@ impl Host for LinuxX11ViewHost {
         webview: WebViewHandle,
     ) -> Result<(), HostError> {
         let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
-        let events = Rc::new(RefCell::new(Vec::new()));
-
+        let requests = ChildRequests::new(self, webview);
         let mut new_context = self.web_context.is_none().then(WebContext::default);
         let context = self
             .web_context
             .as_mut()
             .or(new_context.as_mut())
             .expect("existing or newly created WebKitGTK context");
-        let page = WebViewBuilder::new_with_web_context(context)
-            .with_focused(false)
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_permission_handler(|_| PermissionResponse::Deny)
-            .build_gtk(&slot.widget)
-            .map_err(host_error)?;
+        let view = NativeView::new(
+            WebViewBuilder::new_with_web_context(context),
+            slot,
+            requests,
+            false,
+        )?;
 
-        let native = page.webview();
         if let Some(context) = new_context {
-            configure_browsing_context(&native)?;
+            configure_browsing_context(&view.page.webview())?;
             self.web_context = Some(context);
         }
-        let load_events = events.clone();
-        native.connect_load_changed(move |_, event| {
-            let status = match event {
-                LoadEvent::Started => LoadStatusKind::Started,
-                LoadEvent::Finished => LoadStatusKind::Complete,
-                _ => return,
-            };
-            load_events
-                .borrow_mut()
-                .push(HostEvent::LoadStatusChanged { status });
-        });
-        if let Some(history) = native.back_forward_list() {
-            let history_events = events.clone();
-            // The typed binding omits this signal because the removed-items argument is a pointer.
-            history.connect_local("changed", false, move |args| {
-                let history = args[0]
-                    .get::<BackForwardList>()
-                    .expect("back-forward-list changed signal emitter");
-                record_history(&history, &mut history_events.borrow_mut());
-                None
-            });
-        }
-        let url_events = events.clone();
-        native.connect_uri_notify(move |view| {
-            if let Some(uri) = view.uri() {
-                url_events.borrow_mut().push(HostEvent::UrlChanged {
-                    url: uri.to_string(),
-                });
-            }
-        });
-        let title_events = events.clone();
-        native.connect_title_notify(move |view| {
-            title_events.borrow_mut().push(HostEvent::PageTitleChanged {
-                title: view.title().map(|title| title.to_string()),
-            });
-        });
-
-        self.views.insert(
-            webview,
-            NativeView {
-                evaluations: javascript::Evaluations::new(&native, events.clone()),
-                page,
-                slot,
-                events,
-                viewport: None,
-            },
-        );
+        self.views.insert(webview, view);
         Ok(())
     }
 
     fn destroy_webview(&mut self, webview: WebViewHandle) -> Result<(), HostError> {
+        self.collect_children();
         self.views
             .remove(&webview)
             .map(drop)
@@ -205,12 +231,7 @@ impl Host for LinuxX11ViewHost {
         let parent = (self.parent_for_surface)(surface)
             .ok_or_else(|| host_error("surface has no X11 parent"))?;
         let view = self.view(webview)?;
-        let bounds = X11Bounds::try_from(viewport)?;
-        view.slot.reparent(parent.get(), bounds.x, bounds.y)?;
-        view.slot.widget.show_all();
-        view.slot.display.sync();
-        view.resize(bounds)?;
-        view.viewport = Some(viewport);
+        view.attach(parent, viewport)?;
         Ok(Vec::new())
     }
 
@@ -222,10 +243,11 @@ impl Host for LinuxX11ViewHost {
         let view = self.view(webview)?;
         let viewport = view
             .viewport
+            .get()
             .ok_or_else(|| host_error("webview has no attached X11 surface"))?
             .with_size(size);
         view.resize(X11Bounds::try_from(viewport)?)?;
-        view.viewport = Some(viewport);
+        view.viewport.set(Some(viewport));
         Ok(Vec::new())
     }
 
@@ -239,7 +261,7 @@ impl Host for LinuxX11ViewHost {
         if viewport.origin != previous_viewport.origin || viewport.size != previous_viewport.size {
             view.resize(X11Bounds::try_from(viewport)?)?;
         }
-        view.viewport = Some(viewport);
+        view.viewport.set(Some(viewport));
         Ok(Vec::new())
     }
 
@@ -249,21 +271,37 @@ impl Host for LinuxX11ViewHost {
         view.slot.widget.hide();
         view.slot.display.sync();
         view.slot.reparent(root, 0, 0)?;
-        view.viewport = None;
+        view.viewport.set(None);
         Ok(Vec::new())
     }
 
     fn set_popup_policy(
         &mut self,
-        _webview: WebViewHandle,
+        webview: WebViewHandle,
         popup_policy: PopupRequestPolicy,
     ) -> Result<Vec<HostEvent>, HostError> {
         match popup_policy {
-            PopupRequestPolicy::DefaultDeny => Ok(Vec::new()),
+            PopupRequestPolicy::DefaultDeny => {
+                self.set_new_webview_handler(webview, None)?;
+                Ok(Vec::new())
+            }
             PopupRequestPolicy::ManagedChild => Err(host_error(
-                "this host does not support registered native children",
+                "use the per-view new webview handler for WebKitGTK children",
             )),
         }
+    }
+
+    fn set_new_webview_handler(
+        &mut self,
+        webview: WebViewHandle,
+        handler: Option<Rc<NewWebViewHandler>>,
+    ) -> Result<(), HostError> {
+        if handler.is_some() && self.destination_handler.is_none() {
+            return Err(host_error("no X11 child destination handler is installed"));
+        }
+        let previous = self.view(webview)?.handler.replace(handler);
+        drop(previous);
+        Ok(())
     }
 
     fn dispatch_webview_command(
@@ -318,20 +356,28 @@ impl Host for LinuxX11ViewHost {
     }
 
     fn perform_updates(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
-        let view = self.view(webview)?;
+        self.view(webview)?;
         pump_gtk();
-        Ok(view.drain_events())
+        let view = self
+            .views
+            .get_mut(&webview)
+            .expect("view was present before GTK");
+        let events = if view.closed.get() {
+            Vec::new()
+        } else {
+            view.drain_events()
+        };
+        self.collect_children();
+        Ok(events)
     }
 
     fn perform_all_updates(
         &mut self,
         webviews: &[WebViewHandle],
     ) -> Result<Vec<ViewUpdate>, HostError> {
+        self.collect_children();
         pump_gtk();
-        Ok(webviews
-            .iter()
-            .map(|&webview| (webview, self.view(webview).map(|view| view.drain_events())))
-            .collect())
+        Ok(self.drain_updates(webviews))
     }
 
     fn observe_webview_events(
@@ -344,15 +390,136 @@ impl Host for LinuxX11ViewHost {
 }
 
 struct NativeView {
+    closed: Rc<Cell<bool>>,
     evaluations: javascript::Evaluations,
     // Drop Wry's webview before destroying the GTK window that contains it.
     page: WebView,
     slot: X11Slot,
     events: Rc<RefCell<Vec<HostEvent>>>,
-    viewport: Option<SurfaceViewport>,
+    viewport: Rc<Cell<Option<SurfaceViewport>>>,
+    ready: Rc<Cell<bool>>,
+    handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
 }
 
 impl NativeView {
+    fn new(
+        builder: WebViewBuilder<'_>,
+        slot: X11Slot,
+        requests: ChildRequests,
+        child: bool,
+    ) -> Result<Self, HostError> {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let handler = requests.handler.clone();
+        let registrar = requests.registrar.clone();
+        let source = requests.source;
+        let request_events = events.clone();
+        let page = builder
+            .with_visible(!child)
+            .with_focused(false)
+            .with_new_window_req_handler(move |url, features| {
+                requests.request(url, &features.opener.webview, &request_events)
+            })
+            .with_permission_handler(|_| PermissionResponse::Deny)
+            .build_gtk(&slot.widget)
+            .map_err(host_error)?;
+        let native = page.webview();
+        let load_events = events.clone();
+        native.connect_load_changed(move |_, event| {
+            let status = match event {
+                LoadEvent::Started => LoadStatusKind::Started,
+                LoadEvent::Finished => LoadStatusKind::Complete,
+                _ => return,
+            };
+            load_events
+                .borrow_mut()
+                .push(HostEvent::LoadStatusChanged { status });
+        });
+        if let Some(history) = native.back_forward_list() {
+            let history_events = events.clone();
+            // The typed binding omits this signal because the removed-items argument is a pointer.
+            history.connect_local("changed", false, move |args| {
+                let history = args[0]
+                    .get::<BackForwardList>()
+                    .expect("back-forward-list changed signal emitter");
+                record_history(&history, &mut history_events.borrow_mut());
+                None
+            });
+        }
+        let url_events = events.clone();
+        native.connect_uri_notify(move |view| {
+            if let Some(uri) = view.uri() {
+                url_events.borrow_mut().push(HostEvent::UrlChanged {
+                    url: uri.to_string(),
+                });
+            }
+        });
+        let title_events = events.clone();
+        native.connect_title_notify(move |view| {
+            title_events.borrow_mut().push(HostEvent::PageTitleChanged {
+                title: view.title().map(|title| title.to_string()),
+            });
+        });
+
+        let viewport = Rc::new(Cell::new(None::<SurfaceViewport>));
+        let ready = Rc::new(Cell::new(!child));
+        let closed = Rc::new(Cell::new(false));
+        if child {
+            let widget = slot.widget.downgrade();
+            let ready_to_show = ready.clone();
+            let surface = viewport.clone();
+            let live = Rc::downgrade(&closed);
+            native.connect_ready_to_show(move |_| {
+                ready_to_show.set(true);
+                if live.upgrade().is_some_and(|closed| !closed.get()) && surface.get().is_some() {
+                    if let Some(widget) = widget.upgrade() {
+                        widget.show_all();
+                    }
+                }
+            });
+
+            // Wry destroys the widget from WebKit's close signal. Keep the Rust
+            // owner and X11 slot until GTK returns to the host update loop.
+            let live = Rc::downgrade(&closed);
+            let close_events = events.clone();
+            native.connect_destroy(move |_| {
+                let Some(live) = live.upgrade() else { return };
+                if live.replace(true) {
+                    return;
+                }
+                if let Some(registrar) = &registrar {
+                    let events = std::mem::take(&mut *close_events.borrow_mut());
+                    for event in events {
+                        registrar.record_event(source, event);
+                    }
+                    registrar.retire_webview(source);
+                }
+            });
+        }
+
+        Ok(Self {
+            closed,
+            evaluations: javascript::Evaluations::new(&native, events.clone()),
+            page,
+            slot,
+            events,
+            viewport,
+            ready,
+            handler,
+        })
+    }
+
+    fn attach(&mut self, parent: NonZeroU32, viewport: SurfaceViewport) -> Result<(), HostError> {
+        let bounds = X11Bounds::try_from(viewport)?;
+        self.slot.reparent(parent.get(), bounds.x, bounds.y)?;
+        if self.ready.get() {
+            self.slot.widget.show_all();
+            self.slot.display.sync();
+        }
+        self.resize(bounds)?;
+        self.viewport.set(Some(viewport));
+        Ok(())
+    }
+
     fn drain_events(&self) -> Vec<HostEvent> {
         std::mem::take(&mut *self.events.borrow_mut())
     }
