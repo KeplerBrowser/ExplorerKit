@@ -99,6 +99,8 @@ mod page {
     }
 
     fn renderer(parent: HWND) -> Result<HWND, Box<dyn Error>> {
+        /// # Safety
+        /// `data` must point to a uniquely borrowed, live `Vec<HWND>` throughout enumeration.
         unsafe extern "system" fn visit(hwnd: HWND, data: LPARAM) -> BOOL {
             let mut name = [0; 128];
             let len = unsafe { GetClassNameW(hwnd, &mut name) };
