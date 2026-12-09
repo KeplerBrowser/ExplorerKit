@@ -11,6 +11,7 @@ manifest="${root}/crates/Cargo.toml"
 header="${root}/crates/explorerkit-controller-ffi/include/ExplorerKitController.h"
 header_dir="${header%/*}"
 target_dir="${root}/crates/target"
+cargo_home="${CARGO_HOME:-${HOME}/.cargo}"
 output="${root}/packages/react-native-explorerkit/ios/ExplorerKitController.xcframework"
 lock="${output}.lock"
 work="${lock}/work"
@@ -40,8 +41,8 @@ version_at_most() {
 }
 
 [ "$#" -eq 0 ] || fail "Output is fixed at ${output}; no arguments are accepted"
-for tool in awk cargo cat cmp df file find grep mkdir mv plutil rm rustup sort stat tail tr \
-  uniq wc xcodebuild xcrun; do
+for tool in awk cargo cat cmp df file find grep mkdir mv plutil rm rustc rustup sort stat tail \
+  tr uniq wc xcodebuild xcrun; do
   command -v "${tool}" >/dev/null || fail "Missing required tool: ${tool}"
 done
 for tool in ar clang lipo llvm-nm nm otool vtool; do
@@ -153,6 +154,22 @@ int main(void) {
 }
 EOF
 
+# The archives are committed to a public repository, so keep this machine's
+# paths out of them. The last matching prefix wins, so the home directory goes
+# first.
+toolchain="$(rustc --print sysroot)"
+local_paths=("${HOME}" "${cargo_home}" "${toolchain}" "${root}" "${target_dir}")
+rust_remap_flags=(
+  "--remap-path-prefix=${HOME}=/home"
+  "--remap-path-prefix=${cargo_home}=/cargo"
+  "--remap-path-prefix=${toolchain}=/rust"
+  "--remap-path-prefix=${root}=/src/explorerkit"
+  "--remap-path-prefix=${target_dir}=/target"
+)
+printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f' "${rust_remap_flags[@]}"
+CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%$'\x1f'}"
+export CARGO_ENCODED_RUSTFLAGS
+
 disk
 for target in "${targets[@]}"; do
   echo "Building ${target}"
@@ -170,6 +187,11 @@ inspect() {
   local probe version member object metadata kind build_count minos minos_count
   local metadata_count=0 bitcode_count=0 controller_count=0
   [ -f "${archive}" ] || fail "Missing release archive: ${archive}"
+  for local_path in "${local_paths[@]}"; do
+    if grep -aFq -- "${local_path}" "${archive}"; then
+      fail "${tag}: archive contains local path: ${local_path}"
+    fi
+  done
   same "$(xcrun lipo -archs "${archive}")" "${arch}" "${tag} architecture"
 
   mkdir -p "${work}/objects/${tag}"
