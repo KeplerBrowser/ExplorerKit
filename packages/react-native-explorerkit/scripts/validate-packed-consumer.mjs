@@ -1269,7 +1269,7 @@ async function inspectInstalledIosPod(iosRoot, installedPackage) {
     path.join(installedPackage, "package.json"),
     path.join(installedPackage, "react-native.config.js"),
   ];
-  const forbidden = /\b(?:cargo|rustc|rustup|curl|wget)\b|Cargo\.toml|explorerkit-host-android|workspace:|https?:\/\/.*\.(?:zip|xcframework)\b|(?:prepare|preinstall|install|postinstall)_command|script_phase/i;
+  const forbidden = /\b(?:cargo|rustc|rustup|curl|wget)\b|Cargo\.toml|crates\/|:explorerkit-host-android\b|workspace:|https?:\/\/.*\.(?:zip|xcframework)\b|(?:prepare|preinstall|install|postinstall)_command|script_phase/i;
   for (const file of activeFiles) {
     const text = await readFile(file, "utf8");
     assert(!forbidden.test(text), `${path.relative(iosRoot, file)} contains a source/download hook`);
