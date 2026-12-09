@@ -4,11 +4,12 @@
 //! minidriver. It is not Servo automation. The host owns helper launch/reaping,
 //! presentation and the AppKit event loop. Keep pumping Runtime updates while a
 //! standard client runs on another thread. All operations are main-thread only.
-//! Protocol-created views are prepared outside native callbacks. Eligibility also
-//! opts into the existing `SimpleDialogRequested`/`resolve_simple_dialog` contract.
+//! Protocol-created views are prepared outside native callbacks. Page dialogs
+//! follow the `SimpleDialogRequested`/`resolve_simple_dialog` contract on every
+//! system view; eligibility lets the driver see and answer the same dialog.
 
 use super::{
-    HostError, MacOsViewHost, MacOsViewHostOptions, SystemCallbackSink, SystemCallbacks,
+    dialogs, HostError, MacOsViewHost, MacOsViewHostOptions, SystemCallbackSink, SystemCallbacks,
     WebViewHandle,
 };
 use objc2::{
@@ -24,7 +25,6 @@ use std::{
     rc::{Rc, Weak},
 };
 
-pub(super) mod dialogs;
 pub(super) mod script_messages;
 pub use script_messages::WebKitScriptMessageSubscription;
 pub(super) mod native;
@@ -206,7 +206,7 @@ impl WebKitAutomation {
     }
     /// Enables an existing system view in place, or stores eligibility until attach.
     ///
-    /// Opting out requires no connection and no captured dialog. Eligibility is
+    /// Opting out requires no connection. Eligibility is
     /// enumeration policy, not isolation from related native references or storage.
     pub fn set_view_automation(
         &self,
@@ -220,10 +220,8 @@ impl WebKitAutomation {
         let native = {
             let mut registry = owner.callbacks.borrow_mut();
             let view = &mut registry.views.get_mut(&target).unwrap().automation;
-            if !enabled && (connected || view.dialog.is_some()) {
-                return Err(HostError::new(
-                    "cannot disable automation while connected or a dialog is pending",
-                ));
+            if !enabled && connected {
+                return Err(HostError::new("cannot disable automation while connected"));
             }
             view.eligible = enabled;
             view.owner = Rc::downgrade(&owner);
@@ -269,6 +267,15 @@ impl WebKitAutomation {
     }
 }
 
+/// Whether the host opted this view into automation.
+pub(in crate::webview::macos) fn eligible(sink: &SystemCallbackSink) -> bool {
+    sink.callbacks
+        .borrow()
+        .views
+        .get(&sink.target)
+        .is_some_and(|s| s.automation.eligible)
+}
+
 #[derive(Default)]
 pub(super) struct ViewState {
     pub(super) born: u64,
@@ -279,9 +286,6 @@ pub(super) struct ViewState {
     pub(super) native: Option<NativeWeak<WKWebView>>,
     pub(super) context: Option<WebKitAutomationContext>,
     pub(super) owner: Weak<State>,
-    pub(super) dialog: Option<dialogs::PendingDialog>,
-    pub(super) prompts: explorerkit_embedder::ServoAdapterState,
-    pub(super) next_dialog: u64,
 }
 struct PendingCreate {
     original: String,

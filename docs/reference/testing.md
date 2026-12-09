@@ -428,7 +428,9 @@ answer, and a view destroyed with an unanswered request (cancelled). Against
 a local HTTP server it checks that the app's own load, reload, back, forward
 and reload of a POST result are not asked, and that a script `location`
 change, a form submission, a fragment click, a server redirect's target and a
-popup's first load are. Rerun it after changing snapshot admission, navigation policy, WebKit
+popup's first load are. It answers a real `alert`, both `confirm` answers and
+three `prompt` answers (typed, default, cancelled) through the Runtime, and
+destroys a view with a dialog still pending. Rerun it after changing snapshot admission, navigation policy, WebKit
 configuration, pixel conversion, native view ownership, or the WRY or WebKit
 runtime. The fixture needs an interactive macOS desktop.
 

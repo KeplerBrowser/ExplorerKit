@@ -53,6 +53,8 @@ use crate::{input::KeyboardEvent, surface::SurfaceHost};
 #[cfg(feature = "macos-webkit")]
 mod configuration;
 #[cfg(feature = "macos-webkit")]
+mod dialogs;
+#[cfg(feature = "macos-webkit")]
 mod favicon;
 #[cfg(feature = "macos-webkit")]
 mod javascript;
@@ -305,7 +307,10 @@ struct SystemCallbackState {
     observed_url: Option<String>,
     observed_navigation_state: Option<(bool, bool)>,
     observed_history: Option<HistorySnapshot>,
-    navigations: explorerkit_embedder::ServoAdapterState,
+    /// Servo's pending-prompt state: navigation requests and page dialogs.
+    prompts: explorerkit_embedder::ServoAdapterState,
+    dialog: Option<dialogs::PendingDialog>,
+    next_dialog: u64,
     navigation_decisions: HashMap<String, navigation::Decision>,
     next_navigation: u64,
     app_navigations: VecDeque<navigation::AppNavigation>,
@@ -473,8 +478,7 @@ impl SystemCallbackSink {
         navigation::retire(self, true);
         #[cfg(feature = "macos-webkit-automation")]
         automation::script_messages::retire(self, "script message process terminated");
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::dialogs::retire(self);
+        dialogs::retire(self);
         let mut pending = Vec::new();
         self.publish(|state| {
             state.document_ready = false;
@@ -689,8 +693,7 @@ impl SystemCallbackSink {
         navigation::retire(self, false);
         #[cfg(feature = "macos-webkit-automation")]
         automation::script_messages::retire(self, "script message view retired");
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::dialogs::retire(self);
+        dialogs::retire(self);
         let previous = self.callbacks.borrow_mut().views.remove(&self.target);
         if let Some(mut previous) = previous {
             favicon::decline(previous.favicon_selection.retire());
@@ -849,8 +852,7 @@ impl SystemNewWebView {
             return;
         }
         navigation::retire(&self.sink, false);
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::dialogs::retire(&self.sink);
+        dialogs::retire(&self.sink);
         let events = self.sink.drain();
         self.sink.invalidate();
         if let Some(registrar) = &self.registrar {
@@ -1585,13 +1587,12 @@ where
             };
             let sink = self.system_sink(webview, generation);
             navigation::retire(&sink, false);
-            #[cfg(feature = "macos-webkit-automation")]
-            {
-                automation::dialogs::retire(&sink);
-                if let Some(registrar) = &self.registrar {
-                    for event in sink.drain() {
-                        registrar.record_event(webview, event);
-                    }
+            dialogs::retire(&sink);
+            // Runtime keeps terminal receipts, such as a read dialog's
+            // dismissal, across destroy.
+            if let Some(registrar) = &self.registrar {
+                for event in sink.drain() {
+                    registrar.record_event(webview, event);
                 }
             }
             sink.invalidate();
@@ -2106,15 +2107,15 @@ where
         }
         #[cfg(feature = "macos-webkit")]
         {
-            #[cfg(feature = "macos-webkit-automation")]
-            {
-                let generation = system_state_mut(&mut self.views, webview)?.generation;
-                let sink = self.system_sink(webview, generation);
-                automation::dialogs::resolve(&sink, dialog_id, confirmed, prompt_value)?;
-                Ok(sink.drain())
-            }
-            #[cfg(not(feature = "macos-webkit-automation"))]
-            Err(system_unsupported(webview, "Servo dialog resolution"))
+            let generation = system_state_mut(&mut self.views, webview)?.generation;
+            dialogs::resolve(
+                &self.system_sink(webview, generation),
+                dialog_id,
+                confirmed,
+                prompt_value,
+                dialogs::Answerer::App,
+            )?;
+            collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
         #[cfg(not(feature = "macos-webkit"))]
         {
@@ -2543,7 +2544,7 @@ fn build_system_webview(
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
 ) -> Result<WebView, HostError> {
     #[cfg(feature = "macos-webkit-automation")]
-    let eligible = automation::dialogs::enabled(&sink);
+    let eligible = automation::eligible(&sink);
     #[cfg(not(feature = "macos-webkit-automation"))]
     let _ = sink;
     let mut builder = system_webview_builder()

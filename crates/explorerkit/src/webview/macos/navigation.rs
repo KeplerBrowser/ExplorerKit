@@ -288,10 +288,8 @@ fn ask(sink: &SystemCallbackSink, url: String, decision: Decision) {
             "navigation-{}-{}-{}",
             sink.target.0, sink.target.1, state.next_navigation
         );
-        state
-            .navigations
-            .request_navigation_with_id(id.clone(), url);
-        state.events.extend(state.navigations.drain_events());
+        state.prompts.request_navigation_with_id(id.clone(), url);
+        state.events.extend(state.prompts.drain_events());
         state
             .navigation_decisions
             .insert(id, decision.take().unwrap());
@@ -311,7 +309,7 @@ pub(super) fn resolve(sink: &SystemCallbackSink, id: &str, allow: bool) -> Resul
             HostError::new(format!("navigation request {id} is no longer pending"))
         })?;
         state
-            .navigations
+            .prompts
             .resolve_navigation_request(id)
             .map_err(HostError::new)?;
         state
@@ -336,12 +334,12 @@ pub(super) fn retire(sink: &SystemCallbackSink, allow: bool) {
             return;
         };
         state.app_navigations.clear();
-        let navigations = &mut state.navigations;
+        let prompts = &mut state.prompts;
         let decisions: Vec<_> = state
             .navigation_decisions
             .drain()
             .map(|(id, decision)| {
-                let _ = navigations.resolve_navigation_request(&id);
+                let _ = prompts.resolve_navigation_request(&id);
                 (id, decision)
             })
             .collect();

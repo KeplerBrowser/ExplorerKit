@@ -1,9 +1,10 @@
-//! Per-view native child callbacks, retaining Wry's existing UI responsibilities.
+//! Per-view native UI callbacks: new windows, close and page dialogs are
+//! ExplorerKit's; the file open panel and media capture permission still go to
+//! Wry's delegate.
 
 use std::cell::Cell;
 
-#[cfg(feature = "macos-webkit-automation")]
-use super::automation::dialogs;
+use super::dialogs;
 use block2::DynBlock;
 use objc2::{
     define_class, msg_send,
@@ -11,9 +12,9 @@ use objc2::{
     runtime::{ProtocolObject, Sel},
     sel, DefinedClass, MainThreadOnly,
 };
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSURL};
 #[cfg(feature = "macos-webkit-automation")]
-use objc2_foundation::{NSRect, NSString};
+use objc2_foundation::NSRect;
+use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSString, NSURL};
 use objc2_web_kit::{
     WKFrameInfo, WKMediaCaptureType, WKNavigationAction, WKOpenPanelParameters,
     WKPermissionDecision, WKSecurityOrigin, WKUIDelegate, WKWebView, WKWebViewConfiguration,
@@ -88,34 +89,23 @@ define_class!(
             }
         }
 
-        #[cfg(feature = "macos-webkit-automation")]
+        // Page dialogs wait for the app's resolve_simple_dialog, as on Servo views.
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn alert(&self, _: &WKWebView, message: &NSString, _: &WKFrameInfo, completion: &DynBlock<dyn Fn()>) {
             let _callback = self.enter();
-            let sink = &self.ivars().callbacks.sink;
-            if dialogs::enabled(sink) {
-                dialogs::capture(sink, explorerkit_embedder::SimpleDialogKind::Alert, message.to_string(), None, dialogs::Completion::alert(completion));
-            } else { completion.call(()); }
+            dialogs::capture(&self.ivars().callbacks.sink, explorerkit_embedder::SimpleDialogKind::Alert, message.to_string(), None, dialogs::Completion::alert(completion));
         }
 
-        #[cfg(feature = "macos-webkit-automation")]
         #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn confirm(&self, _: &WKWebView, message: &NSString, _: &WKFrameInfo, completion: &DynBlock<dyn Fn(objc2::runtime::Bool)>) {
             let _callback = self.enter();
-            let sink = &self.ivars().callbacks.sink;
-            if dialogs::enabled(sink) {
-                dialogs::capture(sink, explorerkit_embedder::SimpleDialogKind::Confirm, message.to_string(), None, dialogs::Completion::confirm(completion));
-            } else { completion.call((objc2::runtime::Bool::NO,)); }
+            dialogs::capture(&self.ivars().callbacks.sink, explorerkit_embedder::SimpleDialogKind::Confirm, message.to_string(), None, dialogs::Completion::confirm(completion));
         }
 
-        #[cfg(feature = "macos-webkit-automation")]
         #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
         fn prompt(&self, _: &WKWebView, message: &NSString, default_text: Option<&NSString>, _: &WKFrameInfo, completion: &DynBlock<dyn Fn(*mut NSString)>) {
             let _callback = self.enter();
-            let sink = &self.ivars().callbacks.sink;
-            if dialogs::enabled(sink) {
-                dialogs::capture(sink, explorerkit_embedder::SimpleDialogKind::Prompt, message.to_string(), default_text.map(ToString::to_string), dialogs::Completion::prompt(completion));
-            } else { completion.call((std::ptr::null_mut(),)); }
+            dialogs::capture(&self.ivars().callbacks.sink, explorerkit_embedder::SimpleDialogKind::Prompt, message.to_string(), default_text.map(ToString::to_string), dialogs::Completion::prompt(completion));
         }
 
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]

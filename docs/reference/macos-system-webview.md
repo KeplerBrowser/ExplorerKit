@@ -106,9 +106,9 @@ Servo-only; these choices apply to the native Rust facade.
   below. Downloads are denied: ExplorerKit cancels a navigation that WebKit
   would turn into a download.
 - **Automation.** Hosts can opt ordinary views into the experimental
-  [native WebDriver connection](macos-webkit-automation.md). Those views also
-  use the shared SDK simple-dialog flow. The host owns eligibility, helper
-  processes and presentation.
+  [native WebDriver connection](macos-webkit-automation.md). The driver
+  shares each view's pending page dialog with the app. The host owns
+  eligibility, helper processes and presentation.
 - **Storage.** System views use a WebKit data store named by your
   `WebKitDataStoreIdentifier`. Use the same identifier to keep cookies, local
   storage, and IndexedDB across launches; use a different one to isolate
@@ -218,6 +218,41 @@ event queue are withdrawn then, so your app never receives an id it cannot
 answer. When the web content process ends, pending requests are allowed
 instead, as WebKit does for a request nobody handles; the page is gone
 either way.
+
+## Page dialogs
+
+System views ask your app about `alert`, `confirm` and `prompt` the same way
+Servo views do. Each one is reported as `SimpleDialogRequested` and the page
+waits until your app calls `resolve_simple_dialog`. There is no timer and no
+native fallback UI: a page whose dialog nobody answers stays blocked.
+
+```rust
+for event in runtime.drain_events() {
+    if let HostEvent::SimpleDialogRequested { dialog_id, kind, message, default_value } = &event.event {
+        // Show your own UI, then answer. A prompt's value defaults to the
+        // current text when you accept without one.
+        runtime.resolve_simple_dialog(event.webview, dialog_id, true, None)?;
+    }
+}
+```
+
+Answers follow Servo's: `confirmed` accepts an alert, confirm or prompt, and a
+prompt value is used only for a prompt (it is ignored for an alert or
+confirm). Your own answer reports no `SimpleDialogDismissed`. An answer for an
+id that is not pending on that view, including a second answer, returns the
+same error as Servo and changes nothing.
+
+WebKit shows one dialog per page at a time. As before this change, a new
+dialog arriving while one is still pending retires the first with the answer
+below.
+
+A dialog that is never answered gets the answers ExplorerKit's Servo path gives
+a gone view's dialog when its view is destroyed or replaced, a popup closes,
+the host shuts down or the web content process ends: an alert is
+acknowledged, and a confirm or prompt is cancelled. Exactly one
+`SimpleDialogDismissed` follows for a request your app has already received;
+a request still waiting in the event queue is withdrawn instead, so your app
+never sees an id it cannot answer.
 
 ## Control inactive scheduling
 
@@ -354,9 +389,10 @@ the next Runtime update releases its native owner, including when no live
 views remain. Keep pumping AppKit and Runtime during cleanup.
 
 ExplorerKit installs its own UI delegate before the first navigation and on
-each child. It handles creation and close, forwarding WRY's existing file-panel
-and media-permission callbacks with their native arguments and completion
-blocks. WRY continues to own the web view; ExplorerKit owns its navigation
+each child. It handles creation, close and [page dialogs](#page-dialogs), and
+forwards WRY's existing file-panel and media-permission callbacks with their
+native arguments and completion blocks: WRY shows its own `NSOpenPanel`, and
+answers media capture with WebKit's prompt. WRY continues to own the web view; ExplorerKit owns its navigation
 callbacks (see [load status, title, and history](#load-status-title-and-history)).
 Recheck this forwarding list when updating WRY. Because WRY's own navigation
 delegate is not attached, WRY's `evaluate_script` queue for scripts sent

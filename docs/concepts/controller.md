@@ -13,9 +13,8 @@ Apps talk to a web view in three ways:
 ExplorerKit handles all three in Rust, in one place, so every platform behaves
 the same way. Platform adapters carry messages in and out, but don't decide
 what they mean. This holds for Servo views and for the iOS `WKWebView`
-adapter. macOS system views opted into automation also use the shared Rust
-simple-dialog flow. Other system-view prompts use WebKit's defaults; see
-[macOS automation dialogs](../reference/macos-webkit-automation.md#handle-page-dialogs).
+adapter, and for macOS system views' navigations and page dialogs; see
+[macOS system view page dialogs](../reference/macos-system-webview.md#page-dialogs).
 
 ## Who decides what
 
@@ -148,7 +147,7 @@ Some paths still add timers or answer on their own today:
 | iOS (React Native) | Rust allows it after 5 seconds | Rust applies the default answer after 60 seconds |
 | Android (React Native) | JavaScript allows it after 5 seconds. With no handler, the Kotlin adapter allows it at once. | No timeout. With no handler, the adapter shows a native dialog. |
 | Android (Kotlin) and native Rust | Waits until your app answers | Waits until your app answers |
-| macOS system view (native Rust) | Waits until your app answers | WebKit's default, unless the view uses [automation](../reference/macos-webkit-automation.md#handle-page-dialogs) |
+| macOS system view (native Rust) | Waits until your app answers | Waits until your app answers |
 
 > [!WARNING]
 > Known gap: the iOS timers, the JavaScript navigation timer on Android, and
