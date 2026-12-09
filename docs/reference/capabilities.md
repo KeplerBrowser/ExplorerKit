@@ -67,8 +67,9 @@ this host. See [Windows desktop embedding](../platforms/desktop.md#open-an-ordin
 An app-created WebKitGTK view can load a URL, draw in an X11 child window,
 report URL, title, history, navigation flags, and load events, and receive
 native pointer clicks. Back, Forward, and Reload use native WebKitGTK history
-and loading. See [Stop loading](#stop-loading) for cancellation and the
-native loading flag.
+and loading. The mouse's back and forward buttons move through the same
+history; the page receives no event for them. See
+[Stop loading](#stop-loading) for cancellation and the native loading flag.
 The app can move or resize the surface and detach or reattach the same page.
 Ordinary tabs in one host share cookies. Persistent cookies and local storage
 survive clean restart in the same environment.

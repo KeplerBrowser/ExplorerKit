@@ -154,9 +154,10 @@ See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 Enable the `linux-webkit` feature on `explorerkit` and choose
 `explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime.
 On Debian, install `pkg-config`, `libgtk-3-dev`, `libx11-dev`, and
-`libwebkit2gtk-4.1-dev` to build. Install `libwebkit2gtk-4.1-0` and its GTK 3
-and X11 dependencies on the runtime system. Run in an X11 session. If GTK
-would select a different backend, launch the app with `GDK_BACKEND=x11`.
+`libwebkit2gtk-4.1-dev` (2.38 or newer) to build. Install
+`libwebkit2gtk-4.1-0` and its GTK 3 and X11 dependencies on the runtime
+system. Run in an X11 session. If GTK would select a different backend,
+launch the app with `GDK_BACKEND=x11`.
 
 Create the host on the app's UI thread. Give it a resolver for the X11 window
 ID of each surface. The visible parent may come from XCB or Xlib and must

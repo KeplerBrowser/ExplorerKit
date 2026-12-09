@@ -9,14 +9,12 @@ use std::{
     rc::Rc,
 };
 
-use gtk::{gdk, prelude::*};
+use gtk::{gdk, glib::Propagation, prelude::*};
 use webkit2gtk::{
-    BackForwardList, BackForwardListExt, BackForwardListItemExt, CookieManagerExt,
-    CookiePersistentStorage, DownloadExt, LoadEvent, WebContextExt, WebViewExt,
-};
-use wry::{
-    NewWindowResponse, PermissionResponse, WebContext, WebView, WebViewBuilder,
-    WebViewBuilderExtUnix, WebViewExtUnix,
+    AutoplayPolicy, BackForwardList, BackForwardListExt, BackForwardListItemExt, CookieManagerExt,
+    CookiePersistentStorage, DownloadExt, InputMethodContextExt, LoadEvent, PermissionRequestExt,
+    SettingsExt, URIRequestExt, WebContext, WebContextExt, WebView, WebViewBuilder, WebViewExt,
+    WebsitePolicies,
 };
 use x11rb::{
     connection::Connection,
@@ -42,6 +40,10 @@ use children::{ChildRequests, DestinationHandler, NewWebViewHandler, PendingChil
 
 type SurfaceParent = dyn Fn(&HostSurface) -> Option<NonZeroU32>;
 type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
+
+// X11 numbers the extra mouse buttons after the four scroll directions.
+const BACK_BUTTON: u32 = 8;
+const FORWARD_BUTTON: u32 = 9;
 
 #[cfg(feature = "linux-system-webview")]
 mod mixed;
@@ -184,24 +186,14 @@ impl Host for LinuxX11ViewHost {
     ) -> Result<(), HostError> {
         let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
         let requests = ChildRequests::new(self, webview);
-        let mut new_context = self.web_context.is_none().then(WebContext::default);
-        let context = self
-            .web_context
-            .as_mut()
-            .or(new_context.as_mut())
-            .expect("existing or newly created WebKitGTK context");
-        let view = NativeView::new(
-            WebViewBuilder::new_with_web_context(context),
-            slot,
-            requests,
-            false,
-        )?;
-
-        if let Some(context) = new_context {
-            configure_browsing_context(&view.page.webview())?;
-            self.web_context = Some(context);
-        }
-        self.views.insert(webview, view);
+        let context = match self.web_context.take() {
+            Some(context) => context,
+            None => browsing_context()?,
+        };
+        let page = WebView::builder().web_context(&context);
+        self.web_context = Some(context);
+        self.views
+            .insert(webview, NativeView::new(page, slot, requests, false));
         Ok(())
     }
 
@@ -311,13 +303,11 @@ impl Host for LinuxX11ViewHost {
     ) -> Result<Vec<HostEvent>, HostError> {
         let view = self.view(webview)?;
         match command {
-            WebViewCommand::LoadUrl(request) => {
-                view.page.load_url(&request.url).map_err(host_error)?
-            }
-            WebViewCommand::GoBack => view.page.webview().go_back(),
-            WebViewCommand::GoForward => view.page.webview().go_forward(),
-            WebViewCommand::Reload => view.page.webview().reload(),
-            WebViewCommand::StopLoading => view.page.webview().stop_loading(),
+            WebViewCommand::LoadUrl(request) => view.page.load_uri(&request.url),
+            WebViewCommand::GoBack => view.page.go_back(),
+            WebViewCommand::GoForward => view.page.go_forward(),
+            WebViewCommand::Reload => view.page.reload(),
+            WebViewCommand::StopLoading => view.page.stop_loading(),
             WebViewCommand::Focus | WebViewCommand::Blur => {
                 return Err(host_error(format!(
                     "{command:?} is unsupported by this host"
@@ -328,7 +318,7 @@ impl Host for LinuxX11ViewHost {
     }
 
     fn system_webview_is_loading(&mut self, webview: WebViewHandle) -> Result<bool, HostError> {
-        Ok(self.view(webview)?.page.webview().is_loading())
+        Ok(self.view(webview)?.page.is_loading())
     }
 
     fn evaluate_javascript(
@@ -338,8 +328,7 @@ impl Host for LinuxX11ViewHost {
         script: &str,
     ) -> Result<Vec<HostEvent>, HostError> {
         let view = self.view(webview)?;
-        view.evaluations
-            .submit(&view.page.webview(), evaluation_id, script)?;
+        view.evaluations.submit(&view.page, evaluation_id, script)?;
         Ok(Vec::new())
     }
 
@@ -390,9 +379,9 @@ impl Host for LinuxX11ViewHost {
 }
 
 struct NativeView {
+    // Dropped before `slot`, so destroying a page along with its slot reports no close.
     closed: Rc<Cell<bool>>,
     evaluations: javascript::Evaluations,
-    // Drop Wry's webview before destroying the GTK window that contains it.
     page: WebView,
     slot: X11Slot,
     events: Rc<RefCell<Vec<HostEvent>>>,
@@ -402,29 +391,54 @@ struct NativeView {
 }
 
 impl NativeView {
-    fn new(
-        builder: WebViewBuilder<'_>,
-        slot: X11Slot,
-        requests: ChildRequests,
-        child: bool,
-    ) -> Result<Self, HostError> {
+    fn new(builder: WebViewBuilder, slot: X11Slot, requests: ChildRequests, child: bool) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
         let handler = requests.handler.clone();
         let registrar = requests.registrar.clone();
         let source = requests.source;
+        // Media may start without a user gesture.
+        let autoplay = WebsitePolicies::builder()
+            .autoplay(AutoplayPolicy::Allow)
+            .build();
+        let page = builder.website_policies(&autoplay).build();
+        // The input method draws composition text itself instead of sending it to the page.
+        if let Some(input) = page.input_method_context() {
+            input.set_enable_preedit(false);
+        }
+        // Debug builds offer the Web Inspector from the page's context menu.
+        if let Some(settings) = WebViewExt::settings(&page) {
+            settings.set_enable_developer_extras(cfg!(debug_assertions));
+        }
         let request_events = events.clone();
-        let page = builder
-            .with_visible(!child)
-            .with_focused(false)
-            .with_new_window_req_handler(move |url, features| {
-                requests.request(url, &features.opener.webview, &request_events)
-            })
-            .with_permission_handler(|_| PermissionResponse::Deny)
-            .build_gtk(&slot.widget)
-            .map_err(host_error)?;
-        let native = page.webview();
+        page.connect_create(move |opener, action| {
+            let url = action.request().and_then(|request| request.uri())?;
+            requests
+                .request(url.into(), opener, &request_events)
+                .map(Cast::upcast)
+        });
+        page.connect_permission_request(|_, request| {
+            request.deny();
+            true
+        });
+        // WebKit only asks for the page to close. Destroying it retires a child below.
+        page.connect_close(|page| unsafe { page.destroy() });
+        // WebKitGTK hands the page the back and forward mouse buttons as unnamed clicks.
+        // Take them and move through history instead.
+        page.connect_button_press_event(|_, event| match event.button() {
+            BACK_BUTTON | FORWARD_BUTTON => Propagation::Stop,
+            _ => Propagation::Proceed,
+        });
+        page.connect_button_release_event(|page, event| {
+            match event.button() {
+                BACK_BUTTON => page.go_back(),
+                FORWARD_BUTTON => page.go_forward(),
+                _ => return Propagation::Proceed,
+            }
+            Propagation::Stop
+        });
+        slot.widget.add(&page);
         let load_events = events.clone();
-        native.connect_load_changed(move |_, event| {
+        page.connect_load_changed(move |_, event| {
             let status = match event {
                 LoadEvent::Started => LoadStatusKind::Started,
                 LoadEvent::Finished => LoadStatusKind::Complete,
@@ -434,7 +448,7 @@ impl NativeView {
                 .borrow_mut()
                 .push(HostEvent::LoadStatusChanged { status });
         });
-        if let Some(history) = native.back_forward_list() {
+        if let Some(history) = page.back_forward_list() {
             let history_events = events.clone();
             // The typed binding omits this signal because the removed-items argument is a pointer.
             history.connect_local("changed", false, move |args| {
@@ -446,7 +460,7 @@ impl NativeView {
             });
         }
         let url_events = events.clone();
-        native.connect_uri_notify(move |view| {
+        page.connect_uri_notify(move |view| {
             if let Some(uri) = view.uri() {
                 url_events.borrow_mut().push(HostEvent::UrlChanged {
                     url: uri.to_string(),
@@ -454,7 +468,7 @@ impl NativeView {
             }
         });
         let title_events = events.clone();
-        native.connect_title_notify(move |view| {
+        page.connect_title_notify(move |view| {
             title_events.borrow_mut().push(HostEvent::PageTitleChanged {
                 title: view.title().map(|title| title.to_string()),
             });
@@ -468,7 +482,7 @@ impl NativeView {
             let ready_to_show = ready.clone();
             let surface = viewport.clone();
             let live = Rc::downgrade(&closed);
-            native.connect_ready_to_show(move |_| {
+            page.connect_ready_to_show(move |_| {
                 ready_to_show.set(true);
                 if live.upgrade().is_some_and(|closed| !closed.get()) && surface.get().is_some() {
                     if let Some(widget) = widget.upgrade() {
@@ -477,11 +491,11 @@ impl NativeView {
                 }
             });
 
-            // Wry destroys the widget from WebKit's close signal. Keep the Rust
-            // owner and X11 slot until GTK returns to the host update loop.
+            // Keep the Rust owner and X11 slot of a destroyed page until GTK
+            // returns to the host update loop.
             let live = Rc::downgrade(&closed);
             let close_events = events.clone();
-            native.connect_destroy(move |_| {
+            page.connect_destroy(move |_| {
                 let Some(live) = live.upgrade() else { return };
                 if live.replace(true) {
                     return;
@@ -496,16 +510,16 @@ impl NativeView {
             });
         }
 
-        Ok(Self {
+        Self {
             closed,
-            evaluations: javascript::Evaluations::new(&native, events.clone()),
+            evaluations: javascript::Evaluations::new(&page, events.clone()),
             page,
             slot,
             events,
             viewport,
             ready,
             handler,
-        })
+        }
     }
 
     fn attach(&mut self, parent: NonZeroU32, viewport: SurfaceViewport) -> Result<(), HostError> {
@@ -600,11 +614,11 @@ fn record_history(history: &BackForwardList, events: &mut Vec<HostEvent>) {
     });
 }
 
-fn configure_browsing_context(view: &webkit2gtk::WebView) -> Result<(), HostError> {
-    let native_context = view
-        .context()
-        .ok_or_else(|| host_error("missing WebKitGTK context"))?;
-    let cookie_manager = native_context
+fn browsing_context() -> Result<WebContext, HostError> {
+    let context = WebContext::new();
+    // WebKit draws its own scrollbars instead of the GTK theme's.
+    context.set_use_system_appearance_for_scrollbars(false);
+    let cookie_manager = context
         .cookie_manager()
         .ok_or_else(|| host_error("missing WebKitGTK cookie manager"))?;
 
@@ -623,10 +637,10 @@ fn configure_browsing_context(view: &webkit2gtk::WebView) -> Result<(), HostErro
         .to_str()
         .ok_or_else(|| host_error("WebKitGTK cookie path must be UTF-8"))?;
 
-    // Enable cookies on the native default context without moving its other website data.
+    // Persist cookies without moving the context's other website data.
     cookie_manager.set_persistent_storage(cookie_path, CookiePersistentStorage::Sqlite);
-    native_context.connect_download_started(|_, download| download.cancel());
-    Ok(())
+    context.connect_download_started(|_, download| download.cancel());
+    Ok(context)
 }
 
 fn pump_gtk() {
@@ -676,7 +690,7 @@ impl X11Slot {
 
 impl Drop for X11Slot {
     fn drop(&mut self) {
-        // Wry's child has been dropped and no caller can access this widget.
+        // The slot owns this window and the page inside it.
         unsafe { self.widget.destroy() };
         self.display.sync();
     }
