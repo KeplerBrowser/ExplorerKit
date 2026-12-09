@@ -29,7 +29,7 @@ These run in a few minutes on any OS and do not compile Servo.
 
 | Area | Command |
 | --- | --- |
-| Servo-free Rust crates | `cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p servokit-controller-ffi -p explorerkit --locked` |
+| Servo-free Rust crates | `cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit-controller-ffi -p explorerkit --locked` |
 | React Native types | `bun run --cwd packages/react-native-explorerkit typecheck` |
 | React Native package build | `bun run --cwd packages/react-native-explorerkit prepare` |
 | React Native unit tests | `bun test packages/react-native-explorerkit/src/__tests__` |
@@ -197,7 +197,7 @@ deferred queues, preserved pending loads and lifetimes, portable rejection, and
 current state independent of queued completion events.
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p servokit-controller-ffi --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-controller-ffi --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features macos-system-webview --lib --locked -- --test-threads=1
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-host-desktop --lib --locked
 ```

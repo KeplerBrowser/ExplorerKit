@@ -2,7 +2,7 @@
 
 A React Native web view backed by [Servo](https://servo.org) on Android and
 by WebKit on iOS, with one API on both. Part of
-[ExplorerKit](https://github.com/KeplerBrowser/ServoKit).
+[ExplorerKit](https://github.com/KeplerBrowser/ExplorerKit).
 
 > [!WARNING]
 > Experimental. The API and packaging may change. The package is not published
@@ -11,7 +11,7 @@ by WebKit on iOS, with one API on both. Part of
 ## Install
 
 The package is not on npm yet. Build the Android AAR in an ExplorerKit checkout
-(see [Get started](https://github.com/KeplerBrowser/ServoKit/blob/main/docs/getting-started.md#android-react-native-or-kotlin)),
+(see [Get started](https://github.com/KeplerBrowser/ExplorerKit/blob/main/docs/getting-started.md#android-react-native-or-kotlin)),
 pack the package, and install the archive in your app:
 
 ```sh
@@ -72,7 +72,7 @@ native dialogs, and iOS completes alerts and cancels `confirm` and `prompt`.
 | Platform | Ships | Engine |
 | --- | --- | --- |
 | Android | `android/libs/explorerkit-host-android-release.aar` | Servo. Rust owns the browser logic; Kotlin owns the view and Android integration. |
-| iOS | `ios/ExplorerView.mm`, `ios/ServoKitController.xcframework` | WebKit. The XCFramework holds only the Servo-free Rust controller; Objective-C++ owns `WKWebView`. |
+| iOS | `ios/ExplorerView.mm`, `ios/ExplorerKitController.xcframework` | WebKit. The XCFramework holds only the Servo-free Rust controller; Objective-C++ owns `WKWebView`. |
 
 Apple requires WebKit for most iOS apps, and Servo doesn't support iOS yet, so
 iOS uses WebKit. macOS is a prototype built from source and is not part of
@@ -80,11 +80,11 @@ this package.
 
 ## Learn more
 
-- [Full API guide](https://github.com/KeplerBrowser/ServoKit/blob/main/docs/platforms/react-native.md):
+- [Full API guide](https://github.com/KeplerBrowser/ExplorerKit/blob/main/docs/platforms/react-native.md):
   every prop, event, and method, with platform differences.
-- [What works where](https://github.com/KeplerBrowser/ServoKit/blob/main/docs/reference/capabilities.md):
+- [What works where](https://github.com/KeplerBrowser/ExplorerKit/blob/main/docs/reference/capabilities.md):
   capability support on each platform.
-- [How ExplorerKit works](https://github.com/KeplerBrowser/ServoKit/blob/main/ARCHITECTURE.md).
+- [How ExplorerKit works](https://github.com/KeplerBrowser/ExplorerKit/blob/main/ARCHITECTURE.md).
 
 ## Development
 
@@ -97,7 +97,7 @@ node scripts/validate-packed-consumer.mjs --ios-only
 
 This builds Release only. It does not run the app or publish anything. Other
 checks are in
-[Testing and validation](https://github.com/KeplerBrowser/ServoKit/blob/main/docs/reference/testing.md).
+[Testing and validation](https://github.com/KeplerBrowser/ExplorerKit/blob/main/docs/reference/testing.md).
 
 ## License
 

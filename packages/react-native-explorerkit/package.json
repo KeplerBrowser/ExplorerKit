@@ -23,7 +23,7 @@
     "!lib/typescript/src/__tests__/**",
     "ExplorerKit.podspec",
     "ios/ExplorerView.mm",
-    "ios/ServoKitController.xcframework",
+    "ios/ExplorerKitController.xcframework",
     "android/build.gradle",
     "android/src/main",
     "android/libs/explorerkit-host-android-release.aar",
@@ -52,14 +52,14 @@
   ],
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/KeplerBrowser/ServoKit.git"
+    "url": "git+https://github.com/KeplerBrowser/ExplorerKit.git"
   },
   "author": "nujhong <w.chen-2@hotmail.com> (https://github.com/nujhong)",
   "license": "MIT",
   "bugs": {
-    "url": "https://github.com/KeplerBrowser/ServoKit/issues"
+    "url": "https://github.com/KeplerBrowser/ExplorerKit/issues"
   },
-  "homepage": "https://github.com/KeplerBrowser/ServoKit/tree/main/packages/react-native-explorerkit#readme",
+  "homepage": "https://github.com/KeplerBrowser/ExplorerKit/tree/main/packages/react-native-explorerkit#readme",
   "publishConfig": {
     "registry": "https://registry.npmjs.org/"
   },

@@ -4,7 +4,7 @@
 #include <vector>
 
 #import <Foundation/Foundation.h>
-#import <ServoKitController.h>
+#import <ExplorerKitController.h>
 #import <UIKit/UIKit.h>
 #import <WebKit/WebKit.h>
 
@@ -140,7 +140,7 @@ static NSString *ExplorerKitJavaScriptValueJson(id value)
 }
 
 static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
-    ServoKitControllerResult result,
+    ExplorerKitControllerResult result,
     uint32_t *status,
     uint64_t *handle)
 {
@@ -156,7 +156,7 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
     data = [NSData dataWithBytes:result.bytes length:result.len];
   }
   BOOL validBuffer = (result.bytes == nullptr && result.len == 0) || data != nil;
-  servokit_controller_result_free(result);
+  explorerkit_controller_result_free(result);
   if (!validBuffer || data.length == 0) {
     return nil;
   }
@@ -224,14 +224,14 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
     return NO;
   }
 
-  ServoKitControllerResult result = servokit_controller_create();
-  uint32_t status = SERVOKIT_CONTROLLER_INTERNAL_ERROR;
+  ExplorerKitControllerResult result = explorerkit_controller_create();
+  uint32_t status = EXPLORERKIT_CONTROLLER_INTERNAL_ERROR;
   uint64_t handle = 0;
   NSDictionary *output = ExplorerKitCopyControllerOutput(result, &status, &handle);
   NSNumber *version = [output[@"version"] isKindOfClass:NSNumber.class] ? output[@"version"] : nil;
   NSArray *effects = [output[@"effects"] isKindOfClass:NSArray.class] ? output[@"effects"] : nil;
   NSArray *events = [output[@"events"] isKindOfClass:NSArray.class] ? output[@"events"] : nil;
-  if (status == SERVOKIT_CONTROLLER_OK && handle != 0 && version.integerValue == 1 && effects != nil && events != nil &&
+  if (status == EXPLORERKIT_CONTROLLER_OK && handle != 0 && version.integerValue == 1 && effects != nil && events != nil &&
       effects.count == 0 && events.count == 0) {
     _controllerHandle = handle;
     _controllerGeneration = 1;
@@ -239,7 +239,7 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
   }
 
   if (handle != 0) {
-    ServoKitControllerResult destroyResult = servokit_controller_destroy(handle);
+    ExplorerKitControllerResult destroyResult = explorerkit_controller_destroy(handle);
     ExplorerKitCopyControllerOutput(destroyResult, nullptr, nullptr);
   }
   _controllerGeneration = 0;
@@ -272,14 +272,14 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
 - (void)dealloc
 {
   if (_controllerHandle != 0) {
-    ServoKitControllerResult result = servokit_controller_destroy(_controllerHandle);
+    ExplorerKitControllerResult result = explorerkit_controller_destroy(_controllerHandle);
     _controllerHandle = 0;
-    uint32_t status = SERVOKIT_CONTROLLER_INTERNAL_ERROR;
+    uint32_t status = EXPLORERKIT_CONTROLLER_INTERNAL_ERROR;
     uint64_t returnedHandle = UINT64_MAX;
     NSDictionary *output = ExplorerKitCopyControllerOutput(result, &status, &returnedHandle);
     BOOL retainedNavigation = NO;
     BOOL retainedDialog = NO;
-    if (status != SERVOKIT_CONTROLLER_OK || returnedHandle != 0 || output == nil ||
+    if (status != EXPLORERKIT_CONTROLLER_OK || returnedHandle != 0 || output == nil ||
         ![self applyControllerOutput:output
                 navigationCompletion:nil
                     dialogCompletion:nil
@@ -353,7 +353,7 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
   _controllerHandle = 0;
   _controllerGeneration = 0;
   if (handle != 0) {
-    ServoKitControllerResult result = servokit_controller_destroy(handle);
+    ExplorerKitControllerResult result = explorerkit_controller_destroy(handle);
     ExplorerKitCopyControllerOutput(result, nullptr, nullptr);
   }
   [self createController];
@@ -377,17 +377,17 @@ static NSDictionary<NSString *, id> *ExplorerKitCopyControllerOutput(
   }
 
   uint64_t activeHandle = _controllerHandle;
-  ServoKitControllerResult result = servokit_controller_dispatch(
+  ExplorerKitControllerResult result = explorerkit_controller_dispatch(
       activeHandle,
       static_cast<const uint8_t *>(data.bytes),
       data.length);
-  uint32_t status = SERVOKIT_CONTROLLER_INTERNAL_ERROR;
+  uint32_t status = EXPLORERKIT_CONTROLLER_INTERNAL_ERROR;
   uint64_t returnedHandle = 0;
   NSDictionary *output = ExplorerKitCopyControllerOutput(result, &status, &returnedHandle);
   if (returnedHandle == 0) {
     _controllerHandle = 0;
   }
-  if (status != SERVOKIT_CONTROLLER_OK || returnedHandle != activeHandle || output == nil) {
+  if (status != EXPLORERKIT_CONTROLLER_OK || returnedHandle != activeHandle || output == nil) {
     BOOL controllerRetired = returnedHandle == 0 || returnedHandle != activeHandle || output == nil;
     if (controllerRetired) {
       [self retireControllerAfterFailure:evaluationIdOnError];

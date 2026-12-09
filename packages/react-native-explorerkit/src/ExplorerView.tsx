@@ -203,7 +203,7 @@ export type ExplorerViewContextMenuItemSelectedEvent = Readonly<{
  * Props for the ExplorerView component.
  *
  * Event handlers receive direct events from the platform's native engine adapter.
- * @see https://github.com/KeplerBrowser/ServoKit/blob/main/docs/reference/capabilities.md
+ * @see https://github.com/KeplerBrowser/ExplorerKit/blob/main/docs/reference/capabilities.md
  */
 export interface ExplorerViewProps
   extends Omit<

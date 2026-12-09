@@ -13,13 +13,13 @@ principles every change must respect.
 | Host-neutral surface types and traits | `explorerkit-host` |
 | Android rendering, JNI, and Android platform services | `explorerkit-host-android` |
 | The private desktop C boundary for React Native macOS | `explorerkit-host-desktop` |
-| The iOS controller C boundary | `servokit-controller-ffi` |
+| The iOS controller C boundary | `explorerkit-controller-ffi` |
 
 Dependency rules:
 
 - `explorerkit-host` must not depend on any other ExplorerKit crate.
 - Only desktop hosts and apps may depend on `explorerkit`.
-- Servo code must sit behind the `servo` feature. `servokit-controller-ffi`
+- Servo code must sit behind the `servo` feature. `explorerkit-controller-ffi`
   must never turn it on, and the always-compiled modules of
   `explorerkit-embedder` (`controller_command`, `host_event_bridge`,
   `portable_controller`, `runtime`, `servo_adapter`) must not import Servo
@@ -48,7 +48,7 @@ published `servo` API. See [Dependencies](../docs/reference/dependencies.md#the-
 ## FFI boundaries
 
 - Catch panics at every exported C function, as the `catch_boundary` helpers
-  in `explorerkit-host-desktop` and `servokit-controller-ffi` do. Known gap: the
+  in `explorerkit-host-desktop` and `explorerkit-controller-ffi` do. Known gap: the
   JNI and C exports in `explorerkit-host-android` don't catch panics yet.
 - Check null pointers, lengths, and UTF-8 before use. Never pass Servo types
   across a C boundary.
@@ -65,7 +65,7 @@ restart the engine. Real-Servo tests share one process, so run them with
 
 ```sh
 # Quick: no Servo build
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p servokit-controller-ffi -p explorerkit --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit-controller-ffi -p explorerkit --locked
 cargo fmt --manifest-path crates/Cargo.toml --all --check
 
 # Lints for the crate you changed

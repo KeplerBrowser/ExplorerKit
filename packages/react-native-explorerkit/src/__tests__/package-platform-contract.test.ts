@@ -37,7 +37,7 @@ test('packed platform declarations include Android and iOS only', () => {
   );
   expect(packageJson.files).toContain('ExplorerKit.podspec');
   expect(packageJson.files).toContain('ios/ExplorerView.mm');
-  expect(packageJson.files).toContain('ios/ServoKitController.xcframework');
+  expect(packageJson.files).toContain('ios/ExplorerKitController.xcframework');
   expect(packageJson.files).not.toContain('macos');
   expect(reactNativeConfig).not.toContain('ios: null');
   expect(reactNativeConfig).toContain('macos: null');

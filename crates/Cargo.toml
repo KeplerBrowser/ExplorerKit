@@ -1,7 +1,7 @@
 [workspace]
 members = [
     "explorerkit",
-    "servokit-controller-ffi",
+    "explorerkit-controller-ffi",
     "explorerkit-embedder",
     "explorerkit-host",
     "explorerkit-host-android",

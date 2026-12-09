@@ -14,7 +14,7 @@ flowchart TD
   rnandroid["react-native-explorerkit (Android)"] --> androidmodule["Android Gradle module<br/>crates/explorerkit-host-android/android"]
   kotlin["examples: android-kotlin-browser, android-native-example"] --> androidmodule
   androidmodule --> hostandroid["explorerkit-host-android"]
-  rnios["react-native-explorerkit (iOS)"] --> ffi["servokit-controller-ffi"]
+  rnios["react-native-explorerkit (iOS)"] --> ffi["explorerkit-controller-ffi"]
   explorerkit --> embedder["explorerkit-embedder"]
   explorerkit --> host["explorerkit-host"]
   hostandroid --> embedder
@@ -28,7 +28,7 @@ Rules for this graph:
 
 - `explorerkit-host` depends on no other ExplorerKit crate.
 - Nothing depends back up on `explorerkit` except desktop hosts and apps.
-- Servo is only reachable through the `servo` feature. `servokit-controller-ffi`
+- Servo is only reachable through the `servo` feature. `explorerkit-controller-ffi`
   never turns it on.
 - Do not add crates named `explorerkit-core`, `explorerkit-protocol`, or
   `explorerkit-jni` unless an accepted decision changes this map.
@@ -44,7 +44,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, which shows no UI. | The public Rust API or React Native APIs |
 | `explorerkit-host-desktop` | A private C boundary that lets the React Native macOS adapter create, attach, command, update, drain, and destroy a Rust-owned Servo host | View ownership, React Native APIs, or any stable ABI promise |
-| `servokit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. It keeps its ServoKit name until its checked-in XCFramework is rebuilt on macOS. | Servo, platform views, WebKit objects, or a stable public ABI |
+| `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
 re-export is part of its public contract, so avoid `pub use internal::*`.
@@ -130,7 +130,7 @@ should grow here, not in the React Native package or the examples.
 | --- | --- |
 | `src/ExplorerView.tsx`, `src/ExplorerViewNativeComponent.ts` | The `<ExplorerView>` component and its Fabric Codegen spec |
 | `android/` | The Kotlin Fabric view (`ExplorerView.kt`) above the Android Gradle module, plus the staged AAR in `android/libs/` |
-| `ios/` | The UIKit/WebKit adapter (`ExplorerView.mm`) and the prebuilt `ServoKitController.xcframework` |
+| `ios/` | The UIKit/WebKit adapter (`ExplorerView.mm`) and the prebuilt `ExplorerKitController.xcframework` |
 | `macos/` | The AppKit adapter, used only from source (not in the npm package) |
 | `scripts/` | Packaging and validation scripts |
 
@@ -161,7 +161,7 @@ notice.
 | --- | --- |
 | Android native library | `explorerkit_host_android` (`libexplorerkit_host_android.so`) |
 | Android Gradle project | `:explorerkit-host-android` |
-| iOS binary | `ServoKitController.xcframework` (`libservokit_controller_ffi.a`) |
+| iOS binary | `ExplorerKitController.xcframework` (`libexplorerkit_controller_ffi.a`) |
 | CocoaPods pod (iOS) | `ExplorerKit` |
 | CocoaPods pod (macOS, repository only) | `ExplorerKitMacOS` |
 | npm package | `react-native-explorerkit` |

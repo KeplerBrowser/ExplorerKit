@@ -241,7 +241,7 @@ every platform.
 | Platform | What ships | Who owns what |
 | --- | --- | --- |
 | Android | `android/libs/explorerkit-host-android-release.aar` (`arm64-v8a`, `x86_64`) | Rust owns browser logic. Kotlin owns the view and Android integration. |
-| iOS | `ios/ExplorerView.mm` and `ios/ServoKitController.xcframework` | The XCFramework holds only the Servo-free Rust controller. Objective-C++ owns `WKWebView` and its native objects. |
+| iOS | `ios/ExplorerView.mm` and `ios/ExplorerKitController.xcframework` | The XCFramework holds only the Servo-free Rust controller. Objective-C++ owns `WKWebView` and its native objects. |
 
 To check the exact package builds on iOS, run this from
 `packages/react-native-explorerkit`:

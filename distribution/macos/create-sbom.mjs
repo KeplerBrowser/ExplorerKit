@@ -120,7 +120,7 @@ const document = {
   dataLicense: 'CC0-1.0',
   SPDXID: 'SPDXRef-DOCUMENT',
   name: `ExplorerKit-macOS-${version}`,
-  documentNamespace: `https://github.com/KeplerBrowser/ServoKit/sbom/macos/${version}/${binarySha256}`,
+  documentNamespace: `https://github.com/KeplerBrowser/ExplorerKit/sbom/macos/${version}/${binarySha256}`,
   creationInfo: {
     created,
     creators: ['Tool: ExplorerKit distribution/macos/create-sbom.mjs'],
