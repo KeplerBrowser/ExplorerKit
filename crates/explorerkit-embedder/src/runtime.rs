@@ -1576,10 +1576,13 @@ impl<H: Host> Runtime<H> {
         self.record_events(webview, events)
     }
 
-    /// Resolve a Servo `WebViewDelegate::request_navigation` policy request.
+    /// Resolve a navigation policy request reported as `NavigationRequested`.
     ///
-    /// The `navigation_id` comes from ExplorerKit's `NavigationRequested` host event.
-    /// `allow=true` calls Servo's retained request `allow`; `allow=false` calls `deny`.
+    /// On Servo views this answers Servo's `WebViewDelegate::request_navigation`:
+    /// `allow=true` calls the retained request's `allow`, `allow=false` calls
+    /// `deny`. On macOS system views it calls WebKit's navigation decision
+    /// handler with Allow or Cancel. Either way the navigation waits until this
+    /// is called, and an id that is no longer pending returns an error.
     pub fn resolve_navigation_request(
         &mut self,
         webview: WebViewHandle,

@@ -98,6 +98,10 @@ retained UI state, without calling Runtime, the automation control or a nested
 event loop. Selection does not imply OS application activation. Trusted input
 still needs the native visibility/focus conditions.
 
+WebDriver navigate and refresh on a system view reach your app as
+`NavigationRequested`, like page navigations, so the host must answer them
+for the command to complete.
+
 Classic selection is session-wide. A host running several agent workflows must
 coordinate their selection and commands; the SDK does not add an input scheduler.
 

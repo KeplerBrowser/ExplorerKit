@@ -305,6 +305,10 @@ struct SystemCallbackState {
     observed_url: Option<String>,
     observed_navigation_state: Option<(bool, bool)>,
     observed_history: Option<HistorySnapshot>,
+    navigations: explorerkit_embedder::ServoAdapterState,
+    navigation_decisions: HashMap<String, navigation::Decision>,
+    next_navigation: u64,
+    app_navigations: VecDeque<navigation::AppNavigation>,
     events: VecDeque<HostEvent>,
     document_ready: bool,
     document_navigation_pending: bool,
@@ -466,6 +470,7 @@ impl SystemCallbackSink {
     }
 
     fn process_terminated(&self) {
+        navigation::retire(self, true);
         #[cfg(feature = "macos-webkit-automation")]
         automation::script_messages::retire(self, "script message process terminated");
         #[cfg(feature = "macos-webkit-automation")]
@@ -681,6 +686,7 @@ impl SystemCallbackSink {
     }
 
     fn invalidate(&self) {
+        navigation::retire(self, false);
         #[cfg(feature = "macos-webkit-automation")]
         automation::script_messages::retire(self, "script message view retired");
         #[cfg(feature = "macos-webkit-automation")]
@@ -842,6 +848,7 @@ impl SystemNewWebView {
         if !self.sink.is_live() {
             return;
         }
+        navigation::retire(&self.sink, false);
         #[cfg(feature = "macos-webkit-automation")]
         automation::dialogs::retire(&self.sink);
         let events = self.sink.drain();
@@ -1577,6 +1584,7 @@ where
                 _ => return Err(unknown_webview(webview)),
             };
             let sink = self.system_sink(webview, generation);
+            navigation::retire(&sink, false);
             #[cfg(feature = "macos-webkit-automation")]
             {
                 automation::dialogs::retire(&sink);
@@ -2067,10 +2075,9 @@ where
         }
         #[cfg(feature = "macos-webkit")]
         {
-            Err(system_unsupported(
-                webview,
-                "asynchronous navigation policy resolution",
-            ))
+            let generation = system_state_mut(&mut self.views, webview)?.generation;
+            navigation::resolve(&self.system_sink(webview, generation), navigation_id, allow)?;
+            collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
         #[cfg(not(feature = "macos-webkit"))]
         {
@@ -2413,7 +2420,7 @@ where
             return Err(wry_error(error));
         }
         for command in &pending_commands {
-            match apply_system_command(native, command) {
+            match apply_system_command(native, &sink, command) {
                 Ok(command_events) => events.extend(command_events),
                 Err(error) => {
                     let _ = native.set_visible(false);
@@ -2492,12 +2499,15 @@ where
     let mut events = Vec::new();
     let result = (|| {
         let native = state.webview.as_ref().unwrap();
-        native.load_url(initial_url).map_err(wry_error)?;
+        let initial = WebViewCommand::LoadUrl(explorerkit_embedder::NavigationRequest {
+            url: initial_url.to_owned(),
+        });
+        apply_system_command(native, &sink, &initial)?;
         for command in pending_commands
             .iter()
             .skip(usize::from(promoted_initial_load))
         {
-            events.extend(apply_system_command(native, command)?);
+            events.extend(apply_system_command(native, &sink, command)?);
         }
         Ok::<_, HostError>(())
     })();
@@ -2620,6 +2630,10 @@ fn dispatch_system_command(
         .as_ref()
         .expect("an attached system view has a native webview");
 
+    let sink = SystemCallbackSink {
+        target: (webview.raw(), state.generation),
+        callbacks: callbacks.clone(),
+    };
     if matches!(
         command,
         WebViewCommand::LoadUrl(_)
@@ -2629,13 +2643,9 @@ fn dispatch_system_command(
     ) {
         // goBack/goForward may update currentItem synchronously, before WebKit
         // calls the navigation policy delegate. Preserve the departing identity.
-        SystemCallbackSink {
-            target: (webview.raw(), state.generation),
-            callbacks: callbacks.clone(),
-        }
-        .navigation_requested();
+        sink.navigation_requested();
     }
-    let mut events = apply_system_command(native, command)?;
+    let mut events = apply_system_command(native, &sink, command)?;
     events.extend(collect_system_updates(views, callbacks, webview)?);
     Ok(events)
 }
@@ -2653,14 +2663,23 @@ fn should_queue_system_command(
 #[cfg(feature = "macos-webkit")]
 fn apply_system_command(
     native: &WebView,
+    sink: &SystemCallbackSink,
     command: &WebViewCommand,
 ) -> Result<Vec<HostEvent>, HostError> {
     let event = match command {
         WebViewCommand::LoadUrl(request) => {
+            // WRY loads `NSURL URLWithString:`; WebKit reports that URL's form.
+            let url = objc2_foundation::NSURL::URLWithString(
+                &objc2_foundation::NSString::from_str(&request.url),
+            )
+            .and_then(|url| url.absoluteString())
+            .map_or_else(|| request.url.clone(), |url| url.to_string());
+            navigation::expect_app_navigation(sink, navigation::AppNavigation::Load(url));
             native.load_url(&request.url).map_err(wry_error)?;
             None
         }
         WebViewCommand::Reload => {
+            navigation::expect_app_navigation(sink, navigation::AppNavigation::Reload);
             native.reload().map_err(wry_error)?;
             None
         }

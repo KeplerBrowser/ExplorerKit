@@ -97,11 +97,12 @@ Servo-only; these choices apply to the native Rust facade.
 - **Commands and events.** Load, reload, stop, back, forward, and focus work. The
   view reports URL, load status, load error, title, history, crash, and
   navigation-state events (whether it can go back or forward). See
-  [load status, title, and history](#load-status-title-and-history).
+  [load status, title, and history](#load-status-title-and-history). Page
+  navigations wait for your answer, as on Servo views; see
+  [navigation policy](#navigation-policy).
 - **Input.** AppKit delivers input straight to the view. ExplorerKit rejects
   `HostInputEvent`s forwarded to a system view.
-- **Defaults.** WebKit applies its own defaults for normal navigation and
-  permissions. New windows are denied unless explicitly enabled as described
+- **Defaults.** WebKit applies its own defaults for permissions. New windows are denied unless explicitly enabled as described
   below. Downloads are denied: ExplorerKit cancels a navigation that WebKit
   would turn into a download.
 - **Automation.** Hosts can opt ordinary views into the experimental
@@ -162,9 +163,61 @@ of those values, such as `pushState` to the same URL, reports no
 `HistoryChanged`. `NavigationStateChanged` still follows the same native
 flags.
 
-System views do not report `NavigationRequested`. ExplorerKit allows each
-navigation, as WebKit does when nobody handles the request, and
-`resolve_navigation_request` returns an unsupported error for a system view.
+## Navigation policy
+
+System views ask your app about navigations the page starts, as Servo views
+do. Your app must answer each `NavigationRequested` event with
+`resolve_navigation_request`, or its system views do not navigate. There is
+no timer and no opt-in.
+
+```rust
+for event in runtime.drain_events() {
+    if let HostEvent::NavigationRequested { navigation_id, url } = &event.event {
+        let allow = !url.starts_with("https://blocked.example/");
+        runtime.resolve_navigation_request(event.webview, navigation_id, allow)?;
+    }
+}
+```
+
+Asked:
+
+- a link click, a form submission, or a script changing `location`, in the
+  main frame;
+- a link click or form submission in a frame;
+- a same-document fragment link click;
+- the target of a server redirect, after any navigation. Public WebKit API
+  cannot tell a redirect from a new navigation, so the redirected URL is asked
+  even when the app started the load; Servo does not ask about redirects;
+- a popup's first load, on the popup's own view;
+- WebDriver navigate and refresh on [automation views](macos-webkit-automation.md).
+
+Not asked:
+
+- your app's own `load_url` and `reload`, including the first load at attach
+  and loads queued before attach. ExplorerKit records each one and matches
+  WebKit's request by URL; a reload of a POST result also matches. A
+  mismatch is asked;
+- back and forward, from your app or from the page, including back or
+  forward to a POST result;
+- a navigation that opens a new window, which the popup policy decides;
+- a frame's first load. WebKit reports a frame's first load and a script
+  changing a frame's `location` the same way, so a script `location` change in
+  a frame is not asked, unlike on Servo views.
+
+Downloads are still cancelled without asking.
+
+Each request id names its view and the view's native generation, so ids never
+collide between views or after a view's native WebKit view is replaced. An
+answer for an id that is not pending on that view, including a second answer,
+returns the same error as Servo and changes nothing.
+
+A request that is never answered is cancelled when its view is destroyed or
+replaced, when a popup closes, or when the host shuts down, as ExplorerKit's
+Servo path denies a gone view's requests. Requests still waiting in the
+event queue are withdrawn then, so your app never receives an id it cannot
+answer. When the web content process ends, pending requests are allowed
+instead, as WebKit does for a request nobody handles; the page is gone
+either way.
 
 ## Control inactive scheduling
 

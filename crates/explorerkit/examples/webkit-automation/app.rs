@@ -390,7 +390,11 @@ impl App {
         if let Err(error) = self.runtime().perform_all_updates() {
             emit(json!({"event":"hostError","error":error.to_string()}));
         }
+        let mut navigation_requests = Vec::new();
         for event in self.runtime().drain_events() {
+            if let HostEvent::NavigationRequested { navigation_id, .. } = &event.event {
+                navigation_requests.push((event.webview, navigation_id.clone()));
+            }
             if let (Some(child), HostEvent::PopupCreated { request_id, .. }) =
                 (event.created_webview, &event.event)
             {
@@ -454,6 +458,15 @@ impl App {
                 _ => {}
             }
             emit(value);
+        }
+        // System views navigate only once the app answers, as Servo views do.
+        for (view, navigation_id) in navigation_requests {
+            if let Err(error) =
+                self.runtime()
+                    .resolve_navigation_request(view, &navigation_id, true)
+            {
+                emit(json!({"event":"hostError","error":error.to_string()}));
+            }
         }
         match self.automation.drain_new_view_requests() {
             Ok(requests) => {

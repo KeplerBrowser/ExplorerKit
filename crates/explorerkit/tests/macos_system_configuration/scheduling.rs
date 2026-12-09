@@ -116,24 +116,369 @@ fn wait<T>(label: &str, mut poll: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+thread_local! {
+    /// Navigation requests the fixture answered without waiting for them.
+    static ANSWERED: std::cell::RefCell<Vec<(WebViewHandle, String)>> = Default::default();
+}
+
+/// Takes the URLs of requests for `view` that were answered unasked-for.
+fn answered(view: WebViewHandle) -> Vec<String> {
+    ANSWERED.with(|answered| {
+        let (mine, rest): (Vec<_>, Vec<_>) = answered
+            .borrow_mut()
+            .drain(..)
+            .partition(|(answered, _)| *answered == view);
+        *answered.borrow_mut() = rest;
+        mine.into_iter().map(|(_, url)| url).collect()
+    })
+}
+
+/// One pass over the runtime's events. Requests `extract` does not take are
+/// allowed and recorded: system views navigate only once the app answers.
+fn pump_events<T>(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    mut extract: impl FnMut(ExplorerKitEvent) -> Option<T>,
+) -> Option<T> {
+    runtime.perform_all_updates().unwrap();
+    let mut found = None;
+    for event in runtime.drain_events() {
+        let request = match &event.event {
+            HostEvent::Crashed { reason, .. } => panic!("fixture view crashed: {reason}"),
+            HostEvent::PopupCreationFailed { error_message, .. } => {
+                panic!("fixture popup failed: {error_message}");
+            }
+            HostEvent::NavigationRequested { navigation_id, url } => {
+                Some((event.webview, navigation_id.clone(), url.clone()))
+            }
+            _ => None,
+        };
+        if found.is_none() {
+            found = extract(event);
+            if found.is_some() {
+                continue;
+            }
+        }
+        if let Some((view, navigation_id, url)) = request {
+            ANSWERED.with(|answered| answered.borrow_mut().push((view, url)));
+            runtime
+                .resolve_navigation_request(view, &navigation_id, true)
+                .unwrap();
+        }
+    }
+    found
+}
+
 fn await_event<T>(
     runtime: &mut Runtime<MacOsViewHost<Parent>>,
     label: &str,
     mut extract: impl FnMut(ExplorerKitEvent) -> Option<T>,
 ) -> T {
-    wait(label, || {
-        runtime.perform_all_updates().unwrap();
-        runtime.drain_events().into_iter().find_map(|event| {
-            match &event.event {
-                HostEvent::Crashed { reason, .. } => panic!("fixture view crashed: {reason}"),
-                HostEvent::PopupCreationFailed { error_message, .. } => {
-                    panic!("fixture popup failed: {error_message}");
-                }
-                _ => {}
-            }
-            extract(event)
-        })
+    wait(label, || pump_events(runtime, &mut extract))
+}
+
+/// Pumps events for `duration`, answering requests as `await_event` does.
+fn settle(runtime: &mut Runtime<MacOsViewHost<Parent>>, duration: Duration) {
+    let deadline = Instant::now() + duration;
+    while Instant::now() < deadline {
+        appkit_turn();
+        pump_events(runtime, |_| None::<()>);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn navigation_request(event: ExplorerKitEvent, view: WebViewHandle) -> Option<(String, String)> {
+    match event.event {
+        HostEvent::NavigationRequested { navigation_id, url } if event.webview == view => {
+            Some((navigation_id, url))
+        }
+        _ => None,
+    }
+}
+
+fn await_navigation_request(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    view: WebViewHandle,
+) -> (String, String) {
+    await_event(runtime, "navigation request", |event| {
+        navigation_request(event, view)
     })
+}
+
+/// Waits until `view` reports `url` and then finishes loading.
+fn await_url(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle, url: &str) {
+    let mut arrived = false;
+    await_event(runtime, url, |event| {
+        if event.webview != view {
+            return None;
+        }
+        match &event.event {
+            HostEvent::UrlChanged { url: changed } => arrived = changed == url,
+            HostEvent::LoadStatusChanged {
+                status: LoadStatusKind::Complete,
+            } => return arrived.then_some(()),
+            _ => {}
+        }
+        None
+    });
+}
+
+/// Serves `METHOD PATH` titled pages with a POST form, and `/redirect?to=X`
+/// as a 302 to `X`, so the fixture can see redirects and form resubmission.
+fn serve() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        // One thread per connection: WebKit may open one and send nothing.
+        for mut stream in listener.incoming().flatten() {
+            std::thread::spawn(move || respond(&mut stream));
+        }
+    });
+    base
+}
+
+fn respond(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let mut reader = BufReader::new(stream.try_clone()?);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let mut parts = line.split_whitespace();
+    let method = parts.next().unwrap_or_default().to_owned();
+    let path = parts.next().unwrap_or("/").to_owned();
+    let mut length = 0;
+    loop {
+        let mut header = String::new();
+        reader.read_line(&mut header)?;
+        if header.trim().is_empty() {
+            break;
+        }
+        if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = value.trim().parse().unwrap_or(0);
+        }
+    }
+    reader.read_exact(&mut vec![0; length])?;
+    let response = if let Some(to) = path.strip_prefix("/redirect?to=") {
+        format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+    } else {
+        let page = format!(
+            "<!doctype html><title>{method} {path}</title><form method=post action=/posted><input name=n value=1></form>"
+        );
+        format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+            page.len()
+        )
+    };
+    stream.write_all(response.as_bytes())
+}
+
+fn click(target: &str) -> String {
+    format!("{{ const a = document.createElement('a'); a.href = '{target}'; document.body.append(a); a.click(); }} true")
+}
+
+fn allow(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle, id: &str) {
+    runtime.resolve_navigation_request(view, id, true).unwrap();
+}
+
+/// Which navigations a system view asks about, on a real HTTP page.
+fn exercise_navigation_cases(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    session: explorerkit::SessionHandle,
+    viewport: SurfaceViewport,
+) {
+    let base = serve();
+    let at = |path: &str| format!("{base}{path}");
+    let view = runtime
+        .create_webview_with_options(
+            session,
+            MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+        )
+        .unwrap();
+    runtime.load_url(view, at("/start")).unwrap();
+    runtime
+        .attach_surface_with_viewport(view, HostSurface::new("cases"), viewport)
+        .unwrap();
+    await_load(runtime, view);
+    runtime.reload(view).unwrap();
+    await_load(runtime, view);
+    runtime.load_url(view, at("/second")).unwrap();
+    await_load(runtime, view);
+    runtime.go_back(view).unwrap();
+    await_url(runtime, view, &at("/start"));
+    runtime.go_forward(view).unwrap();
+    await_url(runtime, view, &at("/second"));
+    assert_eq!(
+        answered(view),
+        Vec::<String>::new(),
+        "the app's own load_url, reload, back and forward are not asked"
+    );
+
+    runtime
+        .load_url(view, at("/redirect?to=/app-landed"))
+        .unwrap();
+    await_url(runtime, view, &at("/app-landed"));
+    let app_redirect = answered(view);
+
+    runtime
+        .evaluate_javascript(view, "go", click(&at("/redirect?to=/link-landed")))
+        .unwrap();
+    let (id, url) = await_navigation_request(runtime, view);
+    assert_eq!(url, at("/redirect?to=/link-landed"));
+    allow(runtime, view, &id);
+    await_url(runtime, view, &at("/link-landed"));
+    let link_redirect = answered(view);
+
+    runtime
+        .evaluate_javascript(view, "go", format!("location = '{}'; true", at("/script")))
+        .unwrap();
+    let (id, url) = await_navigation_request(runtime, view);
+    assert_eq!(url, at("/script"), "a script location change is asked");
+    allow(runtime, view, &id);
+    await_url(runtime, view, &at("/script"));
+
+    answered(view);
+    runtime
+        .evaluate_javascript(view, "go", click("#fragment"))
+        .unwrap();
+    let fragment_url = at("/script#fragment");
+    await_event(runtime, "fragment", |event| {
+        (event.webview == view
+            && matches!(&event.event, HostEvent::UrlChanged { url } if *url == fragment_url))
+        .then_some(())
+    });
+    let fragment = answered(view);
+
+    runtime
+        .evaluate_javascript(view, "go", "document.forms[0].submit(); true")
+        .unwrap();
+    let (id, url) = await_navigation_request(runtime, view);
+    assert_eq!(url, at("/posted"), "a form submission is asked");
+    allow(runtime, view, &id);
+    await_load(runtime, view);
+    assert_eq!(evaluate(runtime, view, "document.title"), "POST /posted");
+    answered(view);
+    runtime.reload(view).unwrap();
+    await_load(runtime, view);
+    assert_eq!(evaluate(runtime, view, "document.title"), "POST /posted");
+    assert_eq!(
+        answered(view),
+        Vec::<String>::new(),
+        "the app's reload of a POST result is not asked"
+    );
+
+    runtime.load_url(view, at("/after")).unwrap();
+    await_load(runtime, view);
+    runtime.go_back(view).unwrap();
+    await_url(runtime, view, &at("/posted"));
+    assert_eq!(evaluate(runtime, view, "document.title"), "POST /posted");
+    let back_to_post = answered(view);
+
+    // Public WebKit API cannot tell a server redirect from a new navigation,
+    // so a redirect's target is asked, after an app load and after a link.
+    assert_eq!(app_redirect, [at("/app-landed")]);
+    assert_eq!(link_redirect, [at("/link-landed")]);
+    assert_eq!(
+        fragment,
+        [at("/script#fragment")],
+        "a fragment click is asked"
+    );
+    // WebKit reports back and forward to a POST result as BackForward.
+    assert_eq!(back_to_post, Vec::<String>::new());
+    runtime.destroy_webview(view).unwrap();
+    println!("WebKit navigation cases passed");
+}
+
+/// Page-started navigations wait for the app's answer, as on Servo views.
+fn exercise_navigation_policy(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    session: explorerkit::SessionHandle,
+    viewport: SurfaceViewport,
+    parent: &NSView,
+) {
+    let start = "data:text/html,<title>Start</title>";
+    let views: Vec<_> = ["allowed", "denied"]
+        .into_iter()
+        .map(|name| {
+            let view = runtime
+                .create_webview_with_options(
+                    session,
+                    MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+                )
+                .unwrap();
+            runtime.load_url(view, start).unwrap();
+            runtime
+                .attach_surface_with_viewport(view, HostSurface::new(name), viewport)
+                .unwrap();
+            await_load(runtime, view);
+            view
+        })
+        .collect();
+    let (allowed, denied) = (views[0], views[1]);
+
+    // The app's own load_url above was not asked about; a page link is.
+    let go = click;
+    runtime
+        .evaluate_javascript(allowed, "go", go("about:blank#allowed"))
+        .unwrap();
+    let (allowed_id, url) = await_navigation_request(runtime, allowed);
+    assert_eq!(url, "about:blank#allowed");
+    runtime
+        .evaluate_javascript(denied, "go", go("about:blank#denied"))
+        .unwrap();
+    let (denied_id, _) = await_navigation_request(runtime, denied);
+    assert_ne!(allowed_id, denied_id, "ids are independent per view");
+    assert!(
+        runtime
+            .resolve_navigation_request(denied, &allowed_id, true)
+            .is_err(),
+        "another view's id is not pending here"
+    );
+
+    runtime
+        .resolve_navigation_request(allowed, &allowed_id, true)
+        .unwrap();
+    await_event(runtime, "allowed navigation", |event| {
+        (event.webview == allowed
+            && matches!(&event.event, HostEvent::UrlChanged { url } if url == "about:blank#allowed"))
+        .then_some(())
+    });
+    let stale = runtime
+        .resolve_navigation_request(allowed, &allowed_id, true)
+        .unwrap_err();
+    assert_eq!(
+        stale.to_string(),
+        format!("navigation request {allowed_id} is no longer pending")
+    );
+
+    runtime
+        .resolve_navigation_request(denied, &denied_id, false)
+        .unwrap();
+    // Give a wrongly allowed navigation time to commit before checking.
+    settle(runtime, Duration::from_millis(500));
+    assert_eq!(
+        evaluate(runtime, denied, "location.protocol + document.title"),
+        "data:Start"
+    );
+
+    // An unanswered request is cancelled when its view goes away.
+    let native = last_native(parent);
+    runtime
+        .evaluate_javascript(denied, "go", go("about:blank#unanswered"))
+        .unwrap();
+    let (unanswered, _) = await_navigation_request(runtime, denied);
+    runtime.destroy_webview(denied).unwrap();
+    assert!(runtime
+        .resolve_navigation_request(denied, &unanswered, true)
+        .is_err());
+    settle(runtime, Duration::from_millis(500));
+    // SAFETY: This test retains the released native view on the main thread.
+    let url = unsafe { native.URL() }
+        .and_then(|url| url.absoluteString())
+        .map(|url| url.to_string());
+    assert!(
+        url.as_deref().is_some_and(|url| url.starts_with("data:")),
+        "the destroyed view's request was cancelled: {url:?}"
+    );
+    runtime.destroy_webview(allowed).unwrap();
+    println!("WebKit navigation policy passed");
 }
 
 fn await_load(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle) {
@@ -415,6 +760,8 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
 
     exercise_snapshot(&mut runtime, session, viewport);
     exercise_navigation_delegate(&mut runtime, session, viewport, &parent);
+    exercise_navigation_policy(&mut runtime, session, viewport, &parent);
+    exercise_navigation_cases(&mut runtime, session, viewport);
 
     if NSProcessInfo::processInfo()
         .operatingSystemVersion()
@@ -522,10 +869,22 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
             }
         });
         assert_configuration(&last_native(&parent), store, *expected);
+        settle(&mut runtime, Duration::from_millis(500));
+        let child_first_load = answered(popup);
         runtime
             .load_url(popup, "data:text/html,<title>Child</title>")
             .unwrap();
         await_load(&mut runtime, popup);
+        assert_eq!(
+            answered(popup),
+            Vec::<String>::new(),
+            "the app's load_url is not asked"
+        );
+        assert_eq!(
+            child_first_load,
+            ["about:blank"],
+            "a popup's first load is asked on the child"
+        );
         assert_eq!(
             evaluate(&mut runtime, popup, "window.opener !== null"),
             true
