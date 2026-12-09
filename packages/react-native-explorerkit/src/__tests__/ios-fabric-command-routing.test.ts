@@ -113,6 +113,7 @@ test('iOS Fabric commands use the generated ExplorerView handler', () => {
   );
   expect(source).not.toContain('_pendingJavaScriptEvaluationRequestIds');
   expect(source).not.toContain('ServoKitControllerFallbackSeconds');
+  expect(source).not.toContain('ExplorerKitControllerFallbackSeconds');
 });
 
 test('iOS CocoaPods projection selects WKWebView and the Servo-free controller', () => {
