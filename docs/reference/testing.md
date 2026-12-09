@@ -463,7 +463,8 @@ Servo animation pacing and does not remove the host's own AppKit/input work.
    views while a sibling Servo view keeps responding.
 2. The system view must resize with its slot; accept native pointer, scroll,
    focus, text, and IME composition input; load, reload, go back and forward;
-   report URL, load, title, crash, and navigation-state events; reject forwarded
+   report URL, load (`Started`, `HeadParsed`, `Complete`), provisional-failure
+   `Error`, title, history, crash, and navigation-state events; reject forwarded
    `HostInputEvent`s; and deny new windows by default and downloads.
 3. Recreate the view and restart the app with the same
    `WebKitDataStoreIdentifier`. Cookies, local storage, and IndexedDB must
@@ -483,7 +484,7 @@ Servo animation pacing and does not remove the host's own AppKit/input work.
    detach/reattach and destruction while a load is pending. For Back/Forward,
    verify exact retained pixels with no new icon requests, both retention limits,
    eviction fallback, oversized initial-only images, duplicate URLs, same-document
-   history, stale completions and pruning. Confirm `Started` precedes the commit
+   history, stale completions and pruning. Confirm `HeadParsed` precedes the commit
    favicon event and missing data reports `None`. Confirm cookie-gated
    icons use the view's WebKit data store and a separate store stays isolated.
    Use truthful 16/32-pixel declarations and vary success/failure completion

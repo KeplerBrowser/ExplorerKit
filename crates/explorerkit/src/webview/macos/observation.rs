@@ -56,6 +56,9 @@ define_class!(
             // Reconcile synchronously, before a later commit can change lineage.
             // Publication releases the sink borrow before issuing a deferred wake.
             state.sink.native_state_observed(url, navigation);
+            // Same-document entries (pushState, fragments) change history without
+            // a navigation callback; unchanged readings publish nothing.
+            state.sink.history_observed(super::navigation::history(&view));
         }
     }
 );

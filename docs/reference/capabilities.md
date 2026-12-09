@@ -186,6 +186,10 @@ The page asks before following a link or loading a frame (Servo's
   exposed.
 - **Native Rust:** answer each `NavigationRequested` event with
   `resolve_navigation_request`. Until you do, the navigation waits.
+- **macOS system web view:** not reported. ExplorerKit's navigation delegate
+  allows each navigation, as WebKit does when nobody handles the request, and
+  `resolve_navigation_request` returns an unsupported error. See
+  [load status and history](macos-system-webview.md#load-status-title-and-history).
 - Test page: `smoke/policy.html`.
 
 ### JavaScript dialogs
