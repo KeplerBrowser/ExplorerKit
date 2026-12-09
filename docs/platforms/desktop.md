@@ -17,7 +17,7 @@ ExplorerKit is not on crates.io yet. Depend on it by path or Git, with the
 
 ```toml
 [dependencies]
-explorerkit = { path = "../ServoKit/crates/explorerkit", features = ["servo"] }
+explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["servo"] }
 ```
 
 The examples also apply the repository's `tikv-jemalloc-sys` patch so their

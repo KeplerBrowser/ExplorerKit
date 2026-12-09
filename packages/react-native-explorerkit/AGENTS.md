@@ -47,7 +47,7 @@ What does not belong here:
 - The Android AAR in `android/libs/` comes only from
   `:explorerkit-host-android:stageReactNativeExplorerKitReleaseAar`. Never
   copy it in by hand. It is not committed.
-- `ios/ServoKitController.xcframework` is built by
+- `ios/ExplorerKitController.xcframework` is built by
   `distribution/ios/build-controller-xcframework.sh`.
 - The packed package must not contain the Rust workspace or the host Gradle
   project. `scripts/validate-packed-consumer.mjs` enforces this.

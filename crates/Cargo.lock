@@ -1930,6 +1930,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "explorerkit-controller-ffi"
+version = "0.1.0"
+dependencies = [
+ "explorerkit-embedder",
+ "serde_json",
+]
+
+[[package]]
 name = "explorerkit-embedder"
 version = "0.1.0"
 dependencies = [
@@ -7575,14 +7583,6 @@ checksum = "170fb83ab34de17dc69aa7c67482b22218ddb85da56546f9bd6b929e32a05930"
 dependencies = [
  "serde",
  "stable_deref_trait",
-]
-
-[[package]]
-name = "servokit-controller-ffi"
-version = "0.1.0"
-dependencies = [
- "explorerkit-embedder",
- "serde_json",
 ]
 
 [[package]]

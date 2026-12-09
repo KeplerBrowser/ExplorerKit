@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.authors      = package["author"]
 
   s.platform     = :osx, "14.0"
-  s.source       = { :git => "https://github.com/KeplerBrowser/ServoKit.git", :tag => "#{s.version}" }
+  s.source       = { :git => "https://github.com/KeplerBrowser/ExplorerKit.git", :tag => "#{s.version}" }
   s.source_files = "ExplorerView.mm"
   s.frameworks   = "AppKit"
 

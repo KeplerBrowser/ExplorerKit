@@ -24,7 +24,7 @@ function expectIOSPodProjectionUsesWKWebViewAndPortableController(
   ).toEqual([
     's.source_files = "ios/ExplorerView.mm"',
     's.frameworks   = "WebKit"',
-    's.vendored_frameworks = "ios/ServoKitController.xcframework"',
+    's.vendored_frameworks = "ios/ExplorerKitController.xcframework"',
   ]);
   expect(podspec).toContain(
     's.platforms    = { :ios => min_ios_version_supported }'

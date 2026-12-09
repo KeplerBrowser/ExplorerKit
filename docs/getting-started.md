@@ -20,8 +20,8 @@ All commands run from the repository root.
 You need [Bun](https://bun.sh) and Node.js 22.11 or newer.
 
 ```sh
-git clone https://github.com/KeplerBrowser/ServoKit.git
-cd ServoKit
+git clone https://github.com/KeplerBrowser/ExplorerKit.git
+cd ExplorerKit
 bun install
 ```
 
@@ -154,4 +154,4 @@ own test app, used by its native unit tests and end-to-end tests.
 
 Check [Testing and validation](reference/testing.md) for the exact checks
 each example should pass, then
-[open a bug report](https://github.com/KeplerBrowser/ServoKit/issues/new/choose).
+[open a bug report](https://github.com/KeplerBrowser/ExplorerKit/issues/new/choose).

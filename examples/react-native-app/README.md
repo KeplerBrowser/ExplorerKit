@@ -51,4 +51,4 @@ and reload buttons.
 
 - Android: open `examples/react-native-app/android` in Android Studio.
 - iOS: open the workspace in `examples/react-native-app/ios` that `pod install`
-  creates, or `ServoExample.xcodeproj`.
+  creates, or `ExplorerExample.xcodeproj`.

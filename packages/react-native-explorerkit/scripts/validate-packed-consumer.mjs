@@ -84,17 +84,17 @@ const appleBinaryControls = [
   "ios/negative-control.dylib",
   "ios/Negative.framework/Negative",
   "ios/Negative.xcframework/ios-arm64/Negative.framework/Negative",
-  "ios/ServoKitController.xcframework/ios-arm64/unapproved.a",
-  "ios/ServoKitController.xcframework/ios-arm64/unapproved.dylib",
-  "ios/ServoKitController.xcframework/ios-arm64/Unapproved.framework/Unapproved",
+  "ios/ExplorerKitController.xcframework/ios-arm64/unapproved.a",
+  "ios/ExplorerKitController.xcframework/ios-arm64/unapproved.dylib",
+  "ios/ExplorerKitController.xcframework/ios-arm64/Unapproved.framework/Unapproved",
 ];
 const systemPathEntries = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
 const controllerSymbols = [
-  "servokit_controller_create",
-  "servokit_controller_dispatch",
-  "servokit_controller_result_free",
-  "servokit_controller_destroy",
+  "explorerkit_controller_create",
+  "explorerkit_controller_dispatch",
+  "explorerkit_controller_result_free",
+  "explorerkit_controller_destroy",
 ];
 const iosMatrices = [
   {
@@ -1250,7 +1250,7 @@ async function inspectInstalledIosPod(iosRoot, installedPackage) {
   assert.deepEqual(asArray(installedSpec.frameworks), ["WebKit"]);
   assert.deepEqual(
     asArray(installedSpec.vendored_frameworks),
-    ["ios/ServoKitController.xcframework"],
+    ["ios/ExplorerKitController.xcframework"],
   );
   assert.deepEqual(Object.keys(installedSpec.platforms ?? {}), ["ios"]);
   assert.equal(installedSpec.subspecs, undefined, "installed iOS pod retained subspecs");
@@ -1291,10 +1291,10 @@ function assertControllerSymbolsFromArchive(linkMapText, label) {
     assert(match, `${label} link map is missing ${symbol}`);
     assert(
       new RegExp(
-        `^\\[\\s*${match[1]}\\]\\s+.*libservokit_controller_ffi\\.a(?:\\(|/|$)`,
+        `^\\[\\s*${match[1]}\\]\\s+.*libexplorerkit_controller_ffi\\.a(?:\\(|/|$)`,
         "m",
       ).test(linkMapText),
-      `${label} did not link ${symbol} from libservokit_controller_ffi.a`,
+      `${label} did not link ${symbol} from libexplorerkit_controller_ffi.a`,
     );
   }
 }
@@ -1311,15 +1311,15 @@ async function validateIosMatrix({
   otool,
 }) {
   const buildRoot = path.join(tempRoot, `xcode-${matrix.label}`);
-  const linkMap = path.join(tempRoot, `ServoKitExample-${matrix.label}.linkmap`);
+  const linkMap = path.join(tempRoot, `ExplorerKitExample-${matrix.label}.linkmap`);
   try {
     await runChecked(
       xcodebuild,
       [
         "-workspace",
-        path.join(iosRoot, "ServoKitExample.xcworkspace"),
+        path.join(iosRoot, "ExplorerKitExample.xcworkspace"),
         "-scheme",
-        "ServoKitExample",
+        "ExplorerKitExample",
         "-configuration",
         "Release",
         "-sdk",
@@ -1340,18 +1340,18 @@ async function validateIosMatrix({
 
     const executable = await assertRegularFile(
       buildRoot,
-      `Build/Products/${matrix.productDirectory}/ServoKitExample.app/ServoKitExample`,
+      `Build/Products/${matrix.productDirectory}/ExplorerKitExample.app/ExplorerKitExample`,
     );
     await assertMachOArchitecture(lipo, executable, matrix.architecture);
 
     const selectedArchives = await findFiles(
       path.join(buildRoot, "Build/Products"),
-      "libservokit_controller_ffi.a",
+      "libexplorerkit_controller_ffi.a",
     );
     assert.equal(selectedArchives.length, 1, `${matrix.label} selected ${selectedArchives.length} archives`);
     const expectedArchive = await assertRegularFile(
       installedPackage,
-      `ios/ServoKitController.xcframework/${matrix.slice}/libservokit_controller_ffi.a`,
+      `ios/ExplorerKitController.xcframework/${matrix.slice}/libexplorerkit_controller_ffi.a`,
     );
     const selectedHash = await sha256(selectedArchives[0]);
     const expectedHash = await sha256(expectedArchive);
@@ -1360,7 +1360,7 @@ async function validateIosMatrix({
     const executableSymbols = await runChecked(nm, ["-g", executable], { capture: true });
     const builtLinkMaps = await findFiles(
       buildRoot,
-      `ServoKitExample-LinkMap-${matrix.architecture}.txt`,
+      `ExplorerKitExample-LinkMap-${matrix.architecture}.txt`,
     );
     assert.equal(builtLinkMaps.length, 1, `${matrix.label} did not generate one app link map`);
     await cp(builtLinkMaps[0], linkMap);

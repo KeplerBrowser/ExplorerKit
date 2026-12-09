@@ -173,7 +173,7 @@ Kotlin app on Android
 
 React Native on iOS
   → react-native-explorerkit (ExplorerView.mm)
-  → servokit-controller-ffi (portable controller, no Servo)
+  → explorerkit-controller-ffi (portable controller, no Servo)
   → effects applied to WKWebView
 
 React Native on macOS (prototype)
@@ -220,7 +220,7 @@ crates/                          Rust crates (one Cargo workspace)
   explorerkit-host/                 Host-neutral surface types
   explorerkit-host-android/         Android host (Rust) and its Gradle module
   explorerkit-host-desktop/         Private C boundary for React Native macOS
-  servokit-controller-ffi/       Servo-free controller for iOS
+  explorerkit-controller-ffi/       Servo-free controller for iOS
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages
 docs/                            Documentation

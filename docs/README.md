@@ -51,6 +51,6 @@ New here? Read [Get started](getting-started.md), then
 | [Docs guide](AGENTS.md) | How to write and maintain these docs |
 | [llms.txt](../llms.txt) | An index of these docs for AI tools |
 
-The [GitHub Wiki](https://github.com/KeplerBrowser/ServoKit/wiki) has extra
+The [GitHub Wiki](https://github.com/KeplerBrowser/ExplorerKit/wiki) has extra
 recipes and troubleshooting. When it disagrees with these docs, these docs
 are right.

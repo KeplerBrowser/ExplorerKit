@@ -1,0 +1,12 @@
+[package]
+name = "explorerkit-controller-ffi"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["rlib", "staticlib"]
+
+[dependencies]
+serde_json = "1"
+explorerkit-embedder = { path = "../explorerkit-embedder" }

@@ -163,13 +163,13 @@ Each platform carries the same envelope its own way:
 | --- | --- |
 | Android | Fabric command → Kotlin → JNI `nativeSendControllerCommandWithController(controllerHandle, commandJson)`, or the C function `servo_host_send_controller_command_with_token_ffi(token, command_json)` |
 | React Native macOS | Fabric command → Objective-C++ → `explorerkit_desktop_private_dispatch_controller_command(host, token, bytes, length)` |
-| iOS | Fabric command → Objective-C++ → `servokit_controller_dispatch(handle, bytes, length)` |
+| iOS | Fabric command → Objective-C++ → `explorerkit_controller_dispatch(handle, bytes, length)` |
 | Rust | `servo_host_send_controller_command_with_token(token, ControllerCommand)` or the JSON variant, or the typed `Runtime` methods |
 
 Transports only check their own concerns, such as string encoding and byte
-limits. The iOS boundary has exactly four functions: `servokit_controller_create`,
-`servokit_controller_dispatch`, `servokit_controller_destroy`, and
-`servokit_controller_result_free`. Its results carry effects and events back
+limits. The iOS boundary has exactly four functions: `explorerkit_controller_create`,
+`explorerkit_controller_dispatch`, `explorerkit_controller_destroy`, and
+`explorerkit_controller_result_free`. Its results carry effects and events back
 to Objective-C++. The iOS binary contains this controller only, not Servo.
 
 Older per-command Rust helpers, such as `servo_host_load_url_with_token`, now

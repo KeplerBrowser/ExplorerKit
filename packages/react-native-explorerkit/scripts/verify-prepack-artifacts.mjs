@@ -11,11 +11,11 @@ const packageRoot = path.resolve(path.dirname(scriptPath), "..");
 
 export const androidAarPath = "android/libs/explorerkit-host-android-release.aar";
 export const requiredIosControllerFiles = [
-  "ios/ServoKitController.xcframework/Info.plist",
-  "ios/ServoKitController.xcframework/ios-arm64/libservokit_controller_ffi.a",
-  "ios/ServoKitController.xcframework/ios-arm64/Headers/ServoKitController.h",
-  "ios/ServoKitController.xcframework/ios-arm64_x86_64-simulator/libservokit_controller_ffi.a",
-  "ios/ServoKitController.xcframework/ios-arm64_x86_64-simulator/Headers/ServoKitController.h",
+  "ios/ExplorerKitController.xcframework/Info.plist",
+  "ios/ExplorerKitController.xcframework/ios-arm64/libexplorerkit_controller_ffi.a",
+  "ios/ExplorerKitController.xcframework/ios-arm64/Headers/ExplorerKitController.h",
+  "ios/ExplorerKitController.xcframework/ios-arm64_x86_64-simulator/libexplorerkit_controller_ffi.a",
+  "ios/ExplorerKitController.xcframework/ios-arm64_x86_64-simulator/Headers/ExplorerKitController.h",
 ];
 
 export const requiredAndroidJniPayloads = [
