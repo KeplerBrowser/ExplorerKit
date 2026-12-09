@@ -15,7 +15,7 @@
     "react-native-macos": "0.81.9",
     "react-native-safe-area-context": "^5.8.0",
     "react-native-explorerkit": "file:../../packages/react-native-explorerkit",
-    "react-native-svg": "^15.15.5"
+    "react-native-svg": "^15.16.2"
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",

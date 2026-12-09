@@ -20,7 +20,7 @@
     "react": "*",
     "react-native": "*",
     "react-native-safe-area-context": "^5.8.0",
-    "react-native-svg": "^15.15.5",
+    "react-native-svg": "^15.16.2",
     "react-native-explorerkit": "*"
   }
 }
