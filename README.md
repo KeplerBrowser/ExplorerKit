@@ -184,7 +184,7 @@ ExplorerKit is glue. The hard parts come from these projects:
 
 - [Servo](https://servo.org): the web engine.
 - [WRY](https://github.com/tauri-apps/wry): drives the system web view on
-  macOS.
+  macOS and Windows.
 - [surfman](https://github.com/servo/surfman) and
   [raw-window-handle](https://github.com/rust-windowing/raw-window-handle):
   GPU surfaces and native window handles.

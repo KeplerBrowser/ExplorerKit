@@ -72,7 +72,9 @@ and a subsequent Servo navigation should complete.
 
 For Linux WebKitGTK navigation changes, run both host configurations. Navigate
 one view from A to B, then use Back, Forward, and Reload. Verify the current
-URL, ordered history, navigation flags, and matching view handle. Hold two
+URL, ordered history, navigation flags, and matching view handle. Press the
+mouse's back and forward buttons over the page (X11 buttons 8 and 9) and
+verify the same history moves and the page receives no click. Hold two
 loopback responses open, stop one view, and verify its loading flag clears and
 the other view keeps loading.
 

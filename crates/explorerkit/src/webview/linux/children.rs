@@ -53,12 +53,10 @@ impl ChildRequests {
     pub(super) fn request(
         &self,
         url: String,
-        opener: &webkit2gtk::WebView,
+        opener: &WebView,
         events: &RefCell<Vec<HostEvent>>,
-    ) -> NewWindowResponse {
-        let Some(sequence) = self.sequence.get().checked_add(1) else {
-            return NewWindowResponse::Deny;
-        };
+    ) -> Option<WebView> {
+        let sequence = self.sequence.get().checked_add(1)?;
         self.sequence.set(sequence);
         let request = NewWebViewRequest {
             source: self.source,
@@ -74,7 +72,7 @@ impl ChildRequests {
             handler.filter(|handler| handler(&request) == NewWebViewDecision::Create)
         {
             match self.create(&request, opener, parent_webview_id, handler) {
-                Ok(webview) => return NewWindowResponse::Create { webview },
+                Ok(webview) => return Some(webview),
                 Err(error) => events.borrow_mut().push(HostEvent::PopupCreationFailed {
                     request_id: request.request_id,
                     error_message: error.to_string(),
@@ -91,16 +89,16 @@ impl ChildRequests {
                 policy: PopupRequestPolicy::DefaultDeny,
             });
         }
-        NewWindowResponse::Deny
+        None
     }
 
     fn create(
         &self,
         request: &NewWebViewRequest,
-        opener: &webkit2gtk::WebView,
+        opener: &WebView,
         parent_webview_id: String,
         handler: Rc<NewWebViewHandler>,
-    ) -> Result<webkit2gtk::WebView, HostError> {
+    ) -> Result<WebView, HostError> {
         let pending = self
             .pending
             .upgrade()
@@ -133,14 +131,10 @@ impl ChildRequests {
             sequence: Cell::new(0),
         };
         // WebKit loads the original request after returning the related view.
-        let mut view = NativeView::new(
-            WebViewBuilder::new().with_related_view(opener.clone()),
-            slot,
-            requests,
-            true,
-        )?;
+        let page = WebView::builder().related_view(opener);
+        let mut view = NativeView::new(page, slot, requests, true);
         view.attach(parent, destination.viewport)?;
-        let native = view.page.webview();
+        let native = view.page.clone();
         let created = PopupCreated {
             request_id: request.request_id.clone(),
             parent_webview_id,

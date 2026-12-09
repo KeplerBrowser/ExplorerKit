@@ -75,7 +75,7 @@ impl Evaluations {
         let events = self.events.clone();
         let id = id.to_owned();
         let token = cancellable.clone();
-        // This native API also works with the WebKitGTK version already required by Wry.
+        // `evaluate_javascript` needs WebKitGTK 2.40. This host builds against 2.38.
         view.run_javascript(script, Some(&cancellable), move |result| {
             let Some(state) = state.upgrade() else { return };
             {
