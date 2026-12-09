@@ -148,7 +148,7 @@ Some paths still add timers or answer on their own today:
 | iOS (React Native) | Rust allows it after 5 seconds | Rust applies the default answer after 60 seconds |
 | Android (React Native) | JavaScript allows it after 5 seconds. With no handler, the Kotlin adapter allows it at once. | No timeout. With no handler, the adapter shows a native dialog. |
 | Android (Kotlin) and native Rust | Waits until your app answers | Waits until your app answers |
-| macOS system view (native Rust) | Not reported; WebKit allows it | WebKit's default, unless the view uses [automation](../reference/macos-webkit-automation.md#handle-page-dialogs) |
+| macOS system view (native Rust) | Waits until your app answers | WebKit's default, unless the view uses [automation](../reference/macos-webkit-automation.md#handle-page-dialogs) |
 
 > [!WARNING]
 > Known gap: the iOS timers, the JavaScript navigation timer on Android, and

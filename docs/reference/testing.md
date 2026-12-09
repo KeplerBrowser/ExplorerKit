@@ -420,7 +420,13 @@ through the Rust runtime. It uses a temporary named store and verifies native
 policy readback, popup inheritance, retry, and same-document reattachment.
 The same fixture exercises [page snapshots](macos-system-webview.md#page-snapshots)
 through the public runtime, including physical dimensions, pixel orientation,
-and a stalled page. Rerun it after changing snapshot admission, WebKit
+and a stalled page. It also checks [navigation policy](macos-system-webview.md#navigation-policy):
+an allowed and a denied link click, independent ids on two views, a stale
+answer, and a view destroyed with an unanswered request (cancelled). Against
+a local HTTP server it checks that the app's own load, reload, back, forward
+and reload of a POST result are not asked, and that a script `location`
+change, a form submission, a fragment click, a server redirect's target and a
+popup's first load are. Rerun it after changing snapshot admission, navigation policy, WebKit
 configuration, pixel conversion, native view ownership, or the WRY or WebKit
 runtime. The fixture needs an interactive macOS desktop.
 

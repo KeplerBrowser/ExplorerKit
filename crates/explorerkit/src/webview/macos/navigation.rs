@@ -2,10 +2,14 @@
 //!
 //! Imports no AppKit types, only WebKit and Foundation; it still reports
 //! through the macOS host's callback sink.
+//!
+//! Navigation policy follows Servo's: a navigation the page starts is reported
+//! as `NavigationRequested` and waits for the app's answer. Native decision
+//! handlers are held separately and called only after all registry borrows end.
 
-use std::{cell::Cell, ffi::c_void};
+use std::{cell::Cell, collections::VecDeque, ffi::c_void};
 
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::{
     define_class, msg_send,
     rc::{Retained, Weak},
@@ -17,11 +21,11 @@ use objc2_foundation::{
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString, NSURL,
 };
 use objc2_web_kit::{
-    WKNavigation, WKNavigationActionPolicy, WKNavigationDelegate, WKNavigationResponse,
-    WKNavigationResponsePolicy, WKWebView,
+    WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
+    WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType, WKWebView,
 };
 
-use super::{HistorySnapshot, SystemCallbackSink};
+use super::{HistorySnapshot, HostError, SystemCallbackSink};
 
 pub(super) struct NavigationState {
     sink: SystemCallbackSink,
@@ -76,10 +80,18 @@ define_class!(
                 handler.call((WKNavigationActionPolicy::Cancel,));
                 return;
             }
-            self.ivars().sink.navigation_requested();
-            // System views have no app navigation policy yet; WebKit's default
-            // applies, as it does to a request nobody handles.
-            handler.call((WKNavigationActionPolicy::Allow,));
+            let sink = &self.ivars().sink;
+            sink.navigation_requested();
+            // SAFETY: WebKit lends the action's request for this callback.
+            let url = unsafe { action.request().URL() }
+                .and_then(|url| url.absoluteString())
+                .map(|url| url.to_string())
+                .unwrap_or_default();
+            if !asks_app(sink, action, &url) {
+                handler.call((WKNavigationActionPolicy::Allow,));
+                return;
+            }
+            ask(sink, url, Decision(Some(handler.copy())));
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
@@ -112,6 +124,7 @@ define_class!(
         fn committed(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
+            clear_app_navigations(sink);
             sink.document_committed();
             sink.history_observed(history(view));
         }
@@ -133,7 +146,10 @@ define_class!(
         ) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
+            // A cancellation keeps the queue: it is usually a newer load
+            // superseding this one, and that load may be one the app queued.
             if let Some((url, code, message)) = load_error(error) {
+                clear_app_navigations(sink);
                 sink.load_failed(url, code, message);
             }
             sink.history_observed(history(view));
@@ -168,6 +184,178 @@ struct CallbackGuard(Retained<SystemNavigationDelegate>);
 impl Drop for CallbackGuard {
     fn drop(&mut self) {
         self.0.ivars().depth.set(self.0.ivars().depth.get() - 1);
+    }
+}
+
+/// Whether the app is asked, following Servo: navigations the page starts, in
+/// any frame. The app's own loads, history traversals, new-window requests
+/// (popup policy decides those) and a frame's first load are not asked. Unlike
+/// Servo, a redirect's target is asked: WebKit reports it as a new navigation.
+fn asks_app(sink: &SystemCallbackSink, action: &WKNavigationAction, url: &str) -> bool {
+    // SAFETY: WebKit lends the action and its frame for this callback.
+    let (kind, frame) = unsafe { (action.navigationType(), action.targetFrame()) };
+    let Some(frame) = frame else {
+        return false;
+    };
+    if !unsafe { frame.isMainFrame() } {
+        // WebKit gives a frame's first load and a script's location change in it
+        // the same type, so only link clicks and form submissions are asked.
+        return matches!(
+            kind,
+            WKNavigationType::LinkActivated
+                | WKNavigationType::FormSubmitted
+                | WKNavigationType::FormResubmitted
+        );
+    }
+    if kind == WKNavigationType::BackForward {
+        return false;
+    }
+    let mut registry = sink.callbacks.borrow_mut();
+    let Some(state) = registry.views.get_mut(&sink.target) else {
+        return true;
+    };
+    !app_started(&mut state.app_navigations, kind, url)
+}
+
+/// A main-frame load the app started with `load_url` or `reload`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum AppNavigation {
+    /// The URL as WebKit will report it in the navigation action.
+    Load(String),
+    Reload,
+}
+
+/// Records a load the app is about to start, so its decision is not asked.
+pub(super) fn expect_app_navigation(sink: &SystemCallbackSink, navigation: AppNavigation) {
+    if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
+        state.app_navigations.push_back(navigation);
+    }
+}
+
+fn clear_app_navigations(sink: &SystemCallbackSink) {
+    if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
+        state.app_navigations.clear();
+    }
+}
+
+/// Whether a main-frame decision is for a load the app queued. A match removes
+/// it and every older entry, which WebKit superseded without asking. Anything
+/// else is the page's, so a mismatch asks the app.
+fn app_started(queue: &mut VecDeque<AppNavigation>, kind: WKNavigationType, url: &str) -> bool {
+    let position = match kind {
+        WKNavigationType::Other => queue
+            .iter()
+            .position(|expected| matches!(expected, AppNavigation::Load(load) if load == url)),
+        // WebKit reports a reload of a POST result as a form resubmission.
+        WKNavigationType::Reload | WKNavigationType::FormResubmitted => queue
+            .iter()
+            .position(|expected| *expected == AppNavigation::Reload),
+        _ => None,
+    };
+    position.map(|position| queue.drain(..=position)).is_some()
+}
+
+/// WebKit's handler for one navigation; WebKit requires exactly one call.
+pub(super) struct Decision(Option<RcBlock<dyn Fn(WKNavigationActionPolicy)>>);
+
+impl Decision {
+    fn finish(mut self, allow: bool) {
+        if let Some(handler) = self.0.take() {
+            handler.call((if allow {
+                WKNavigationActionPolicy::Allow
+            } else {
+                WKNavigationActionPolicy::Cancel
+            },));
+        }
+    }
+}
+
+impl Drop for Decision {
+    fn drop(&mut self) {
+        // Last resort only: WebKit raises if a handler is released uncalled.
+        // Retirement paths finish decisions explicitly, outside registry borrows.
+        if let Some(handler) = self.0.take() {
+            handler.call((WKNavigationActionPolicy::Allow,));
+        }
+    }
+}
+
+fn ask(sink: &SystemCallbackSink, url: String, decision: Decision) {
+    let mut decision = Some(decision);
+    sink.publish(|state| {
+        state.next_navigation += 1;
+        let id = format!(
+            "navigation-{}-{}-{}",
+            sink.target.0, sink.target.1, state.next_navigation
+        );
+        state
+            .navigations
+            .request_navigation_with_id(id.clone(), url);
+        state.events.extend(state.navigations.drain_events());
+        state
+            .navigation_decisions
+            .insert(id, decision.take().unwrap());
+        true
+    });
+    // A torn-down view cannot ask; cancel, as teardown does.
+    if let Some(decision) = decision {
+        decision.finish(false);
+    }
+}
+
+/// Answers a pending navigation with Servo's checks and errors.
+pub(super) fn resolve(sink: &SystemCallbackSink, id: &str, allow: bool) -> Result<(), HostError> {
+    let decision = {
+        let mut registry = sink.callbacks.borrow_mut();
+        let state = registry.views.get_mut(&sink.target).ok_or_else(|| {
+            HostError::new(format!("navigation request {id} is no longer pending"))
+        })?;
+        state
+            .navigations
+            .resolve_navigation_request(id)
+            .map_err(HostError::new)?;
+        state
+            .navigation_decisions
+            .remove(id)
+            .expect("a pending navigation keeps its decision")
+    };
+    decision.finish(allow);
+    Ok(())
+}
+
+/// Settles every pending navigation without the app's answer. Teardown
+/// (destroy, replacement, popup close, host shutdown) cancels, as ExplorerKit's
+/// Servo path denies a gone view's requests. Process termination allows, as
+/// WebKit does for a request nobody handles; the page is gone either way.
+/// Requests still queued for the app are withdrawn so it never sees an id
+/// whose answer can only fail.
+pub(super) fn retire(sink: &SystemCallbackSink, allow: bool) {
+    let decisions: Vec<Decision> = {
+        let mut registry = sink.callbacks.borrow_mut();
+        let Some(state) = registry.views.get_mut(&sink.target) else {
+            return;
+        };
+        state.app_navigations.clear();
+        let navigations = &mut state.navigations;
+        let decisions: Vec<_> = state
+            .navigation_decisions
+            .drain()
+            .map(|(id, decision)| {
+                let _ = navigations.resolve_navigation_request(&id);
+                (id, decision)
+            })
+            .collect();
+        state.events.retain(|event| {
+            !matches!(event, super::HostEvent::NavigationRequested { navigation_id, .. }
+                if decisions.iter().any(|(id, _)| id == navigation_id))
+        });
+        decisions
+            .into_iter()
+            .map(|(_, decision)| decision)
+            .collect()
+    };
+    for decision in decisions {
+        decision.finish(allow);
     }
 }
 
@@ -287,6 +475,211 @@ impl Drop for Registration {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{cell::RefCell, rc::Rc, sync::Arc};
+
+    use explorerkit_embedder::HostEvent;
+
+    fn registry() -> Rc<RefCell<super::super::SystemCallbacks>> {
+        Rc::new(RefCell::new(super::super::SystemCallbacks::new(Arc::new(
+            || {},
+        ))))
+    }
+
+    /// Asks once and returns the request id and every policy WebKit received.
+    fn ask_recorded(sink: &SystemCallbackSink) -> (String, Rc<RefCell<Vec<isize>>>) {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        let handler: RcBlock<dyn Fn(WKNavigationActionPolicy)> =
+            RcBlock::new(move |policy: WKNavigationActionPolicy| {
+                observed.borrow_mut().push(policy.0)
+            });
+        ask(
+            sink,
+            "https://example.com/next".into(),
+            Decision(Some(handler)),
+        );
+        let id = sink
+            .drain()
+            .into_iter()
+            .find_map(|event| match event {
+                HostEvent::NavigationRequested { navigation_id, url } => {
+                    assert_eq!(url, "https://example.com/next");
+                    Some(navigation_id)
+                }
+                _ => None,
+            })
+            .expect("the app is asked");
+        (id, calls)
+    }
+
+    const ALLOW: isize = WKNavigationActionPolicy::Allow.0;
+    const CANCEL: isize = WKNavigationActionPolicy::Cancel.0;
+
+    #[test]
+    fn the_apps_answer_is_given_to_webkit_once() {
+        let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
+        let (allowed, allowed_calls) = ask_recorded(&sink);
+        let (denied, denied_calls) = ask_recorded(&sink);
+        resolve(&sink, &allowed, true).unwrap();
+        resolve(&sink, &denied, false).unwrap();
+        let stale = resolve(&sink, &allowed, false).unwrap_err();
+        assert_eq!(
+            stale.to_string(),
+            format!("navigation request {allowed} is no longer pending")
+        );
+        assert!(resolve(&sink, "navigation-unknown", true).is_err());
+        sink.invalidate();
+        assert_eq!(*allowed_calls.borrow(), [ALLOW]);
+        assert_eq!(*denied_calls.borrow(), [CANCEL]);
+    }
+
+    #[test]
+    fn teardown_cancels_and_process_termination_allows_each_handler_once() {
+        let registry = registry();
+        let terminated = SystemCallbackSink::register_raw(registry.clone(), 1, 1);
+        let (id, calls) = ask_recorded(&terminated);
+        terminated.process_terminated();
+        assert_eq!(*calls.borrow(), [ALLOW]);
+        assert!(resolve(&terminated, &id, false).is_err());
+        terminated.invalidate();
+        assert_eq!(*calls.borrow(), [ALLOW]);
+
+        let destroyed = SystemCallbackSink::register_raw(registry, 2, 1);
+        let (id, calls) = ask_recorded(&destroyed);
+        destroyed.invalidate();
+        assert_eq!(*calls.borrow(), [CANCEL]);
+        assert!(resolve(&destroyed, &id, true).is_err());
+        assert_eq!(*calls.borrow(), [CANCEL]);
+    }
+
+    #[test]
+    fn retired_requests_are_withdrawn_from_the_apps_queue() {
+        let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        let handler: RcBlock<dyn Fn(WKNavigationActionPolicy)> =
+            RcBlock::new(move |policy: WKNavigationActionPolicy| {
+                observed.borrow_mut().push(policy.0)
+            });
+        ask(
+            &sink,
+            "https://example.com/".into(),
+            Decision(Some(handler)),
+        );
+        sink.push(HostEvent::PageTitleChanged { title: None });
+        sink.process_terminated();
+        let events = sink.drain();
+        assert!(!events
+            .iter()
+            .any(|event| matches!(event, HostEvent::NavigationRequested { .. })));
+        assert!(events.contains(&HostEvent::PageTitleChanged { title: None }));
+        assert_eq!(*calls.borrow(), [ALLOW]);
+    }
+
+    fn load(url: &str) -> AppNavigation {
+        AppNavigation::Load(url.to_owned())
+    }
+
+    #[test]
+    fn app_loads_are_not_asked_and_a_mismatch_asks() {
+        use WKNavigationType as Kind;
+        // Two app loads in a row: WebKit may skip the first one's decision.
+        let mut queue = VecDeque::from([load("https://a.test/"), load("https://b.test/")]);
+        assert!(app_started(&mut queue, Kind::Other, "https://b.test/"));
+        assert!(queue.is_empty());
+
+        // An app load, then a reload.
+        let mut queue = VecDeque::from([load("https://a.test/"), AppNavigation::Reload]);
+        assert!(app_started(&mut queue, Kind::Other, "https://a.test/"));
+        assert!(app_started(&mut queue, Kind::Reload, "https://a.test/"));
+        assert!(queue.is_empty());
+
+        // WebKit reports a reload of a POST result as a form resubmission.
+        let mut queue = VecDeque::from([AppNavigation::Reload]);
+        assert!(app_started(
+            &mut queue,
+            Kind::FormResubmitted,
+            "https://a.test/post"
+        ));
+        assert!(queue.is_empty());
+
+        // A page navigation while an app load to another URL is queued.
+        let mut queue = VecDeque::from([load("https://a.test/")]);
+        assert!(!app_started(&mut queue, Kind::Other, "https://page.test/"));
+        assert!(!app_started(
+            &mut queue,
+            Kind::LinkActivated,
+            "https://a.test/"
+        ));
+        assert_eq!(queue, [load("https://a.test/")]);
+
+        // A page reload or resubmission with nothing queued is asked.
+        assert!(!app_started(
+            &mut VecDeque::new(),
+            Kind::Reload,
+            "https://a.test/"
+        ));
+        assert!(!app_started(
+            &mut VecDeque::new(),
+            Kind::FormResubmitted,
+            "https://a.test/post"
+        ));
+    }
+
+    #[test]
+    fn the_app_queue_is_empty_after_commit_and_termination() {
+        let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
+        let queued = |sink: &SystemCallbackSink| {
+            sink.callbacks.borrow().views[&sink.target]
+                .app_navigations
+                .len()
+        };
+        expect_app_navigation(&sink, load("https://a.test/"));
+        expect_app_navigation(&sink, AppNavigation::Reload);
+        assert_eq!(queued(&sink), 2);
+        clear_app_navigations(&sink);
+        assert_eq!(queued(&sink), 0);
+        expect_app_navigation(&sink, AppNavigation::Reload);
+        sink.process_terminated();
+        assert_eq!(queued(&sink), 0);
+    }
+
+    #[test]
+    fn ids_are_independent_across_views_and_generations() {
+        let registry = registry();
+        let first = SystemCallbackSink::register_raw(registry.clone(), 1, 1);
+        let other_view = SystemCallbackSink::register_raw(registry.clone(), 2, 1);
+        let (first_id, first_calls) = ask_recorded(&first);
+        let (other_id, _) = ask_recorded(&other_view);
+        assert_ne!(first_id, other_id);
+        assert!(resolve(&other_view, &first_id, false).is_err());
+        assert!(first_calls.borrow().is_empty());
+
+        first.invalidate();
+        let next_generation = SystemCallbackSink::register_raw(registry, 1, 2);
+        let (next_id, _) = ask_recorded(&next_generation);
+        assert_ne!(first_id, next_id);
+        assert!(resolve(&next_generation, &first_id, true).is_err());
+    }
+
+    #[test]
+    fn a_torn_down_view_cannot_ask_and_is_cancelled() {
+        let registry = registry();
+        let sink = SystemCallbackSink::register_raw(registry, 1, 1);
+        sink.invalidate();
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        let handler: RcBlock<dyn Fn(WKNavigationActionPolicy)> =
+            RcBlock::new(move |policy: WKNavigationActionPolicy| {
+                observed.borrow_mut().push(policy.0)
+            });
+        ask(
+            &sink,
+            "https://example.com/".into(),
+            Decision(Some(handler)),
+        );
+        assert_eq!(*calls.borrow(), [CANCEL]);
+    }
 
     #[test]
     fn load_error_keeps_the_native_code_and_names_its_domain() {

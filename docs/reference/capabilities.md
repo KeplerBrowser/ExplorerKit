@@ -186,10 +186,13 @@ The page asks before following a link or loading a frame (Servo's
   exposed.
 - **Native Rust:** answer each `NavigationRequested` event with
   `resolve_navigation_request`. Until you do, the navigation waits.
-- **macOS system web view:** not reported. ExplorerKit's navigation delegate
-  allows each navigation, as WebKit does when nobody handles the request, and
-  `resolve_navigation_request` returns an unsupported error. See
-  [load status and history](macos-system-webview.md#load-status-title-and-history).
+- **macOS system web view:** like Servo views, each navigation the page
+  starts is reported as `NavigationRequested` and waits until you call
+  `resolve_navigation_request`. Your app must answer, or its system views do
+  not navigate. Unlike Servo, the target of a server redirect is asked, and a
+  script `location` change inside a frame is not. Unanswered requests are
+  cancelled when the view goes away. See
+  [navigation policy](macos-system-webview.md#navigation-policy).
 - Test page: `smoke/policy.html`.
 
 ### JavaScript dialogs
