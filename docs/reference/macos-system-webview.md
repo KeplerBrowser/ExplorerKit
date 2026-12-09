@@ -95,13 +95,15 @@ Servo-only; these choices apply to the native Rust facade.
   ExplorerKit does not manage a pool of interchangeable browser processes:
   Servo owns its engine execution, and WebKit manages its native processes.
 - **Commands and events.** Load, reload, stop, back, forward, and focus work. The
-  view reports URL, load status, title, crash, and navigation-state events
-  (whether it can go back or forward).
+  view reports URL, load status, load error, title, history, crash, and
+  navigation-state events (whether it can go back or forward). See
+  [load status, title, and history](#load-status-title-and-history).
 - **Input.** AppKit delivers input straight to the view. ExplorerKit rejects
   `HostInputEvent`s forwarded to a system view.
 - **Defaults.** WebKit applies its own defaults for normal navigation and
   permissions. New windows are denied unless explicitly enabled as described
-  below. Downloads are denied.
+  below. Downloads are denied: ExplorerKit cancels a navigation that WebKit
+  would turn into a download.
 - **Automation.** Hosts can opt ordinary views into the experimental
   [native WebDriver connection](macos-webkit-automation.md). Those views also
   use the shared SDK simple-dialog flow. The host owns eligibility, helper
@@ -117,6 +119,52 @@ Servo-only; these choices apply to the native Rust facade.
   alive. Reattaching can move the same container under a different live
   parent. Destroying a view, or dropping the host normally, removes system
   views before your parent view's services are released.
+
+## Load status, title, and history
+
+ExplorerKit installs its own `WKNavigationDelegate` and title observer on each
+system view, root and child, before its first navigation. WRY still creates
+the `WKWebView`, but none of WRY's navigation, page-load, title, or
+process-termination handlers is used. The three load-status rows follow the
+iOS adapter's mapping of the same WebKit callbacks; the iOS adapter has no
+counterpart for the error and crash rows.
+
+| WebKit callback | Event |
+| --- | --- |
+| `didStartProvisionalNavigation` | `LoadStatusChanged { Started }` |
+| `didCommitNavigation` | `LoadStatusChanged { HeadParsed }`, then the commit's favicon event |
+| `didFinishNavigation` | `LoadStatusChanged { Complete }` |
+| `didFailProvisionalNavigation` | `Error { url, code, message }` |
+| `webViewWebContentProcessDidTerminate` | `Crashed` |
+| `title` change | `PageTitleChanged`; an empty title is `None` |
+
+`Error` carries the failing URL when WebKit supplies one, WebKit's native
+error code, and a message that starts with the error domain, such as
+`NSURLErrorDomain -1003: …`. Codes are only meaningful with their domain.
+Cancellations are not errors: a load that Stop or a newer navigation cancels
+(`NSURLErrorDomain` -999), or one interrupted because ExplorerKit declined a
+response it would download (`WebKitErrorDomain` 102), reports no `Error`. A
+failure after commit (`didFailNavigation`) reports no error event either; the
+committed document stays current.
+
+A failed or cancelled provisional load ends without `Complete`. ExplorerKit
+does not synthesize one. To know whether a view is loading, read
+[its current loading state](#stop-loading), not the last `LoadStatusChanged`.
+
+After each navigation callback above except process termination, and after
+each URL, loading, `canGoBack` or `canGoForward` notification, ExplorerKit
+reads WebKit's back-forward list and queues `HistoryChanged` when it differs
+from the last reading. A fresh view's empty reading at attach is not
+reported. Entries are the back list, the current item, and the forward list,
+in order; `current` indexes the current item. A same-document change such as
+`pushState` is reported through the URL notification. One that changes none
+of those values, such as `pushState` to the same URL, reports no
+`HistoryChanged`. `NavigationStateChanged` still follows the same native
+flags.
+
+System views do not report `NavigationRequested`. ExplorerKit allows each
+navigation, as WebKit does when nobody handles the request, and
+`resolve_navigation_request` returns an unsupported error for a system view.
 
 ## Control inactive scheduling
 
@@ -255,8 +303,11 @@ views remain. Keep pumping AppKit and Runtime during cleanup.
 ExplorerKit installs its own UI delegate before the first navigation and on
 each child. It handles creation and close, forwarding WRY's existing file-panel
 and media-permission callbacks with their native arguments and completion
-blocks. WRY continues to own the web view and navigation callbacks. Recheck
-this forwarding list when updating WRY. Favicon loading uses its separate
+blocks. WRY continues to own the web view; ExplorerKit owns its navigation
+callbacks (see [load status, title, and history](#load-status-title-and-history)).
+Recheck this forwarding list when updating WRY. Because WRY's own navigation
+delegate is not attached, WRY's `evaluate_script` queue for scripts sent
+before the first commit is never flushed; ExplorerKit does not use it. Favicon loading uses its separate
 delegate and keeps the same behavior below.
 
 ## Favicons
@@ -267,7 +318,7 @@ pixels through `HostEvent::FaviconChanged`. Match the event's view handle to the
 view whose icon you display. Touch icons are ignored; ExplorerKit adds no
 downloader, animation playback, public candidate list, or app icon cache.
 
-The adapter uses WebKit's private icon-loading delegate alongside WRY's own
+The adapter uses WebKit's private icon-loading delegate alongside ExplorerKit's
 navigation and UI delegates. If the private selector is unavailable, the view
 continues working and emits no favicon events. See
 [capability limits](capabilities.md#favicons) before depending on this behavior.
@@ -312,7 +363,7 @@ to 4,194,304 pixels. AppKit parsing, drawing and encoding are synchronous;
 these checks do not cap AppKit's internal allocations or execution time.
 
 When the icon delegate is attached, each document commit queues
-the `Started` load status, then a favicon event. Back and Forward restore
+the `HeadParsed` load status, then a favicon event. Back and Forward restore
 `Some(image)` from retained native history data. A missing, evicted or unobserved
 value produces `None`, including a fresh document commit; your app should show
 its fallback image. Native icon loading can subsequently supply a new `Some`.
@@ -365,8 +416,9 @@ call WebKit's `evaluateJavaScript:completionHandler:` on the same WRY-owned
 
 ### When a view is ready
 
-A system view becomes ready at its first observed main-document commit (WRY's
-`PageLoadEvent::Started` on macOS). The page does not need to finish loading.
+A system view becomes ready at its first observed main-document commit
+(WebKit's `didCommitNavigation`, reported as `HeadParsed`). The page does not
+need to finish loading.
 
 - Calling before that is accepted, and returns `WebViewNotReady`. The script
   is not saved for later.
@@ -416,12 +468,12 @@ reloads, recreates, or switches engines on its own.
 ### When the page changes
 
 Every observed main-document commit (including a same-URL reload and a
-committed history step) reports load start, then retires each still-pending
-read with one `DocumentNotFound`. Starting a navigation, or a navigation that
-fails before committing, is not such a boundary.
+committed history step) reports `HeadParsed`, then retires each still-pending
+read with one `DocumentNotFound`. Starting a navigation (`Started`), or a
+navigation that fails before committing, is not such a boundary.
 
 A result finished before the commit stays a snapshot from the old page and is
-ordered before the load-start event, including after it moves into the
+ordered before the `HeadParsed` event, including after it moves into the
 runtime's queue. Callbacks from retired requests are ignored. Single-page-app
 changes without a commit keep snapshot-at-execution semantics. Two separate
 evaluations are not atomic: if you need the URL, title, and content from the

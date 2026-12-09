@@ -297,6 +297,88 @@ fn assert_configuration(view: &WKWebView, store: &NSUUID, expected: WKInactiveSc
     }
 }
 
+/// ExplorerKit's own navigation delegate: load events, no error for a load a
+/// newer one cancels, and a released registration that no longer publishes.
+fn exercise_navigation_delegate(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    session: explorerkit::SessionHandle,
+    viewport: SurfaceViewport,
+    parent: &NSView,
+) {
+    let view = runtime
+        .create_webview_with_options(
+            session,
+            MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+        )
+        .unwrap();
+    runtime
+        .attach_surface_with_viewport(view, HostSurface::new("navigation"), viewport)
+        .unwrap();
+    // The attach load and this first load are both cancelled by the next one.
+    runtime
+        .load_url(view, "data:text/html,<title>First</title>")
+        .unwrap();
+    runtime
+        .load_url(view, "data:text/html,<title>Navigation</title>")
+        .unwrap();
+    let title = HostEvent::PageTitleChanged {
+        title: Some("Navigation".to_owned()),
+    };
+    let complete = HostEvent::LoadStatusChanged {
+        status: LoadStatusKind::Complete,
+    };
+    let mut seen = Vec::new();
+    await_event(runtime, "navigation title and load", |event| {
+        if event.webview == view {
+            seen.push(event.event);
+        }
+        (seen.contains(&title) && seen.contains(&complete)).then_some(())
+    });
+    assert!(
+        !seen
+            .iter()
+            .any(|event| matches!(event, HostEvent::Error { .. })),
+        "a cancelled provisional load reported an error: {seen:?}"
+    );
+    let statuses: Vec<_> = seen
+        .iter()
+        .filter_map(|event| match event {
+            HostEvent::LoadStatusChanged { status } => Some(*status),
+            _ => None,
+        })
+        .collect();
+    assert!(statuses.contains(&LoadStatusKind::Started), "{seen:?}");
+    assert!(statuses.contains(&LoadStatusKind::HeadParsed), "{seen:?}");
+    assert!(seen.iter().any(
+        |event| matches!(event, HostEvent::HistoryChanged { entries, .. } if !entries.is_empty())
+    ));
+
+    let native = last_native(parent);
+    // SAFETY: Read the retained native view on the main thread.
+    assert!(unsafe { native.navigationDelegate() }.is_some());
+    runtime.destroy_webview(view).unwrap();
+    // SAFETY: This test retains the released native view on the main thread.
+    assert!(unsafe { native.navigationDelegate() }.is_none());
+    let changed = Rc::new(std::cell::Cell::new(false));
+    let observed = changed.clone();
+    let reply =
+        RcBlock::new(move |_: *mut objc2::runtime::AnyObject, _: *mut NSError| observed.set(true));
+    // SAFETY: A title change on the retained view after its registration dropped.
+    unsafe {
+        native.evaluateJavaScript_completionHandler(
+            &NSString::from_str("document.title = 'After'"),
+            Some(&reply),
+        );
+    }
+    wait("title change after release", || changed.get().then_some(()));
+    runtime.perform_all_updates().unwrap();
+    assert!(runtime
+        .drain_events()
+        .iter()
+        .all(|event| event.webview != view));
+    println!("WebKit navigation delegate passed");
+}
+
 fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).finishLaunching();
     // SAFETY: This window belongs to the process main thread and its Retained owns the release.
@@ -332,6 +414,7 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
     use WebKitInactiveSchedulingPolicy::{Suspend, Throttle};
 
     exercise_snapshot(&mut runtime, session, viewport);
+    exercise_navigation_delegate(&mut runtime, session, viewport, &parent);
 
     if NSProcessInfo::processInfo()
         .operatingSystemVersion()

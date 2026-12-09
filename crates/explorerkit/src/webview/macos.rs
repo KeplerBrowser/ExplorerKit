@@ -40,7 +40,7 @@ use raw_window_handle::HasWindowHandle;
 use raw_window_handle::{AppKitWindowHandle, HandleError, RawWindowHandle, WindowHandle};
 #[cfg(feature = "macos-webkit")]
 use wry::{
-    PageLoadEvent, PermissionResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
+    PermissionResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
     WebViewBuilderExtMacos, WebViewExtMacOS,
 };
 
@@ -58,6 +58,8 @@ mod favicon;
 mod javascript;
 #[cfg(feature = "macos-webkit")]
 mod native_callbacks;
+#[cfg(feature = "macos-webkit")]
+mod navigation;
 #[cfg(feature = "macos-webkit")]
 mod observation;
 #[cfg(feature = "macos-webkit")]
@@ -302,6 +304,7 @@ struct SystemCallbackState {
     script_messages: std::rc::Weak<automation::script_messages::Registration>,
     observed_url: Option<String>,
     observed_navigation_state: Option<(bool, bool)>,
+    observed_history: Option<HistorySnapshot>,
     events: VecDeque<HostEvent>,
     document_ready: bool,
     document_navigation_pending: bool,
@@ -319,6 +322,16 @@ impl SystemCallbackState {
             self.events.push_back(evaluation_event(id, Err(error)));
         }
     }
+}
+
+/// One native back-forward list reading, reported as `HistoryChanged`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg(feature = "macos-webkit")]
+struct HistorySnapshot {
+    entries: Vec<String>,
+    current: usize,
+    can_go_back: bool,
+    can_go_forward: bool,
 }
 
 #[derive(Clone)]
@@ -398,7 +411,7 @@ impl SystemCallbackSink {
             state.favicon_request = state.favicon_request.wrapping_add(1);
             pending = state.favicon_selection.retire();
             state.events.push_back(HostEvent::LoadStatusChanged {
-                status: LoadStatusKind::Started,
+                status: LoadStatusKind::HeadParsed,
             });
             if let Some(favicons) = &mut state.favicons {
                 let favicon = favicons.observe(true, true);
@@ -407,11 +420,49 @@ impl SystemCallbackSink {
                     .push_back(HostEvent::FaviconChanged { favicon });
             }
             // Completion linearizes when it enters this queue. Already finalized
-            // results stay before Started, including across a same-URL reload.
+            // results stay before HeadParsed, including across a same-URL reload.
             state.retire_evaluations(JavaScriptEvaluationErrorKind::DocumentNotFound);
             true
         });
         favicon::decline(pending);
+    }
+
+    fn load_started(&self) {
+        self.push(HostEvent::LoadStatusChanged {
+            status: LoadStatusKind::Started,
+        });
+    }
+
+    fn load_completed(&self) {
+        self.push(HostEvent::LoadStatusChanged {
+            status: LoadStatusKind::Complete,
+        });
+    }
+
+    /// A navigation failed before it committed a document.
+    fn load_failed(&self, url: Option<String>, code: i32, message: String) {
+        self.push(HostEvent::Error { url, code, message });
+    }
+
+    fn history_observed(&self, history: HistorySnapshot) {
+        self.publish(|state| {
+            if state.observed_history.as_ref() == Some(&history) {
+                return false;
+            }
+            if state.observed_history.is_none() && history.entries.is_empty() {
+                // Seed the empty reading a fresh view gives at attach.
+                state.observed_history = Some(history);
+                return false;
+            }
+            state.events.push_back(HostEvent::HistoryChanged {
+                entries: history.entries.clone(),
+                current: history.current,
+                can_go_back: history.can_go_back,
+                can_go_forward: history.can_go_forward,
+            });
+            state.observed_history = Some(history);
+            true
+        });
     }
 
     fn process_terminated(&self) {
@@ -662,6 +713,7 @@ struct SystemWebViewState {
     generation: u64,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
     ui_registration: Option<SystemUiDelegateRegistration>,
+    navigation: Option<navigation::Registration>,
     #[cfg(test)]
     test_callback_depth: Cell<usize>,
     icon_registration: Option<favicon::IconRegistration>,
@@ -679,7 +731,7 @@ struct SystemWebViewState {
 
 #[cfg(feature = "macos-webkit")]
 impl SystemWebViewState {
-    fn ui_callback_is_active(&self) -> bool {
+    fn native_callback_is_active(&self) -> bool {
         #[cfg(test)]
         if self.test_callback_depth.get() != 0 {
             return true;
@@ -687,6 +739,10 @@ impl SystemWebViewState {
         self.ui_registration
             .as_ref()
             .is_some_and(|ui| ui.is_active())
+            || self
+                .navigation
+                .as_ref()
+                .is_some_and(navigation::Registration::is_active)
     }
 
     fn new(generation: u64) -> Self {
@@ -694,6 +750,7 @@ impl SystemWebViewState {
             generation,
             inactive_scheduling_policy: None,
             ui_registration: None,
+            navigation: None,
             #[cfg(test)]
             test_callback_depth: Cell::new(0),
             icon_registration: None,
@@ -852,16 +909,18 @@ impl SystemNewWebView {
         };
         let built = (|| {
             let container = AppKitContainer::new(&destination.parent)?;
-            let native = system_webview_builder(sink.clone())
+            let native = system_webview_builder()
                 .with_webview_configuration(configuration.retain())
                 .with_bounds(wry_rect(destination.viewport))
                 .with_focused(false)
                 .build_as_child(&container)
                 .map_err(wry_error)?;
             let ui = SystemUiDelegateRegistration::attach(&native, callbacks)?;
-            Ok::<_, HostError>((ui, native, container))
+            let navigation =
+                navigation::Registration::attach(native.webview().into_super(), sink.clone());
+            Ok::<_, HostError>((ui, navigation, native, container))
         })();
-        let (ui, native, container) = match built {
+        let (ui, navigation, native, container) = match built {
             Ok(built) => built,
             Err(error) => {
                 sink.invalidate();
@@ -885,6 +944,7 @@ impl SystemNewWebView {
             wants_popup: request.wants_popup,
         };
         state.ui_registration = Some(ui);
+        state.navigation = Some(navigation);
         state.icon_registration = favicon::IconRegistration::attach(&native, sink.clone());
         state.observation = Some(observation::Registration::attach(&native, sink));
         state.webview = Some(native);
@@ -1094,7 +1154,7 @@ impl<S> MacOsViewHost<S> {
             let children = std::mem::take(&mut *self.pending_children.borrow_mut());
             for (handle, state) in children {
                 if self.system_sink(handle, state.generation).is_live()
-                    || state.ui_callback_is_active()
+                    || state.native_callback_is_active()
                 {
                     self.views.insert(handle, MacOsView::System(state));
                 }
@@ -1105,7 +1165,7 @@ impl<S> MacOsViewHost<S> {
                 .filter_map(|(&handle, view)| match view {
                     MacOsView::System(state)
                         if !self.system_sink(handle, state.generation).is_live()
-                            && !state.ui_callback_is_active() =>
+                            && !state.native_callback_is_active() =>
                     {
                         Some(handle)
                     }
@@ -1127,12 +1187,12 @@ impl<S> MacOsViewHost<S> {
                     .iter()
                     .any(|(&handle, state)| {
                         !self.system_sink(handle, state.generation).is_live()
-                            || state.ui_callback_is_active()
+                            || state.native_callback_is_active()
                     })
                     || self.views.iter().any(|(&handle, view)| match view {
                         MacOsView::System(state) => {
                             !self.system_sink(handle, state.generation).is_live()
-                                || state.ui_callback_is_active()
+                                || state.native_callback_is_active()
                         }
                         #[cfg(feature = "servo")]
                         MacOsView::Servo => false,
@@ -1966,7 +2026,7 @@ where
             }
             if let Some(MacOsView::System(state)) = self.views.get(&webview) {
                 if !self.system_sink(webview, state.generation).is_live()
-                    && !state.ui_callback_is_active()
+                    && !state.native_callback_is_active()
                 {
                     self.views.remove(&webview);
                     return Err(unknown_webview(webview));
@@ -2421,8 +2481,10 @@ where
     };
     #[cfg(feature = "macos-webkit-automation")]
     host.automation.attached(&sink, webview, &native.webview());
+    let navigation = navigation::Registration::attach(native.webview().into_super(), sink.clone());
     let state = system_state_mut(&mut host.views, webview)?;
     state.ui_registration = Some(ui);
+    state.navigation = Some(navigation);
     state.icon_registration = favicon::IconRegistration::attach(&native, sink.clone());
     state.observation = Some(observation::Registration::attach(&native, sink.clone()));
     state.webview = Some(native);
@@ -2441,12 +2503,13 @@ where
     })();
     if let Err(error) = result {
         let ui = state.ui_registration.take();
+        let navigation = state.navigation.take();
         let icon = state.icon_registration.take();
         let observation = state.observation.take();
         let native = state.webview.take();
         let container = state.container.take();
         sink.invalidate();
-        drop((ui, icon, observation, native, container));
+        drop((ui, navigation, icon, observation, native, container));
         host.reset_system_generation(webview);
         return Err(error);
     }
@@ -2471,7 +2534,9 @@ fn build_system_webview(
 ) -> Result<WebView, HostError> {
     #[cfg(feature = "macos-webkit-automation")]
     let eligible = automation::dialogs::enabled(&sink);
-    let mut builder = system_webview_builder(sink)
+    #[cfg(not(feature = "macos-webkit-automation"))]
+    let _ = sink;
+    let mut builder = system_webview_builder()
         .with_bounds(wry_rect(viewport))
         .with_data_store_identifier(data_store_identifier.0);
     let needs_configuration = inactive_scheduling_policy.is_some();
@@ -2526,33 +2591,13 @@ fn build_system_webview(
 }
 
 #[cfg(feature = "macos-webkit")]
-fn system_webview_builder(sink: SystemCallbackSink) -> WebViewBuilder<'static> {
-    let title_sink = sink.clone();
-    let load_sink = sink.clone();
-    let navigation_sink = sink.clone();
-    let crash_sink = sink;
+/// Wry still creates the view; ExplorerKit installs its own navigation delegate
+/// and title observer before the first navigation, so none of Wry's navigation,
+/// page-load, title or process-termination handlers is set here.
+fn system_webview_builder() -> WebViewBuilder<'static> {
     WebViewBuilder::new()
         .with_accept_first_mouse(true)
-        .with_navigation_handler(move |_| {
-            navigation_sink.navigation_requested();
-            true
-        })
-        .with_download_started_handler(|_, _| false)
         .with_permission_handler(|_| PermissionResponse::Default)
-        .with_document_title_changed_handler(move |title| {
-            title_sink.push(HostEvent::PageTitleChanged {
-                title: (!title.is_empty()).then_some(title),
-            });
-        })
-        .with_on_page_load_handler(move |event, _| match event {
-            PageLoadEvent::Started => load_sink.document_committed(),
-            PageLoadEvent::Finished => load_sink.push(HostEvent::LoadStatusChanged {
-                status: LoadStatusKind::Complete,
-            }),
-        })
-        .with_on_web_content_process_terminate_handler(move || {
-            crash_sink.process_terminated();
-        })
 }
 
 #[cfg(feature = "macos-webkit")]
@@ -4258,7 +4303,7 @@ mod tests {
                     (
                         view,
                         HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Started
+                            status: LoadStatusKind::HeadParsed
                         }
                     ),
                 ]
@@ -4372,7 +4417,7 @@ mod tests {
             vec![(
                 view,
                 HostEvent::LoadStatusChanged {
-                    status: LoadStatusKind::Started
+                    status: LoadStatusKind::HeadParsed
                 }
             )]
         );
@@ -4459,7 +4504,7 @@ mod tests {
                     (
                         view,
                         HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Started
+                            status: LoadStatusKind::HeadParsed
                         }
                     ),
                     (
@@ -4482,7 +4527,7 @@ mod tests {
                     (
                         view,
                         HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Started
+                            status: LoadStatusKind::HeadParsed
                         }
                     ),
                     (
@@ -4586,7 +4631,7 @@ mod tests {
                         (
                             replacement,
                             HostEvent::LoadStatusChanged {
-                                status: LoadStatusKind::Started
+                                status: LoadStatusKind::HeadParsed
                             }
                         ),
                         (replacement, success("shared")),
@@ -4658,7 +4703,7 @@ mod tests {
                     (
                         view,
                         HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Started
+                            status: LoadStatusKind::HeadParsed
                         }
                     ),
                     (view, success("one")),
@@ -4751,6 +4796,117 @@ mod tests {
             view,
             evaluation_event("later", Err(JavaScriptEvaluationErrorKind::WebViewNotReady))
         )));
+    }
+
+    fn history(entries: &[&str], current: usize) -> HistorySnapshot {
+        HistorySnapshot {
+            entries: entries.iter().map(|entry| (*entry).to_owned()).collect(),
+            current,
+            can_go_back: current > 0,
+            can_go_forward: current + 1 < entries.len(),
+        }
+    }
+
+    #[test]
+    fn sink_queues_the_shared_load_status_sequence() {
+        let mut test = EvaluationRuntime::new();
+        let (view, sink) = test.view();
+        sink.load_started();
+        assert_eq!(sink.begin_evaluation("early").unwrap(), None);
+        sink.document_committed();
+        sink.load_completed();
+        let status = |status| (view, HostEvent::LoadStatusChanged { status });
+        assert_eq!(
+            test.events(),
+            vec![
+                status(LoadStatusKind::Started),
+                (
+                    view,
+                    evaluation_event("early", Err(JavaScriptEvaluationErrorKind::WebViewNotReady))
+                ),
+                status(LoadStatusKind::HeadParsed),
+                status(LoadStatusKind::Complete),
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_provisional_load_reports_the_shared_error_event_without_a_commit() {
+        let mut test = EvaluationRuntime::new();
+        let (view, sink) = test.view();
+        sink.document_committed();
+        let pending = sink.begin_evaluation("kept").unwrap().unwrap();
+        test.events();
+        sink.load_started();
+        sink.load_failed(
+            Some("https://missing.invalid/".to_owned()),
+            -1003,
+            "NSURLErrorDomain -1003: not found".to_owned(),
+        );
+        sink.history_observed(history(&["https://example.test/"], 0));
+        assert_eq!(
+            test.events(),
+            vec![
+                (
+                    view,
+                    HostEvent::LoadStatusChanged {
+                        status: LoadStatusKind::Started
+                    }
+                ),
+                (
+                    view,
+                    HostEvent::Error {
+                        url: Some("https://missing.invalid/".to_owned()),
+                        code: -1003,
+                        message: "NSURLErrorDomain -1003: not found".to_owned(),
+                    }
+                ),
+                (
+                    view,
+                    HostEvent::HistoryChanged {
+                        entries: vec!["https://example.test/".to_owned()],
+                        current: 0,
+                        can_go_back: false,
+                        can_go_forward: false,
+                    }
+                ),
+            ]
+        );
+        // The previous document stays current: its pending read is not retired.
+        sink.complete_evaluation("kept", pending, Ok("{\"type\":\"null\"}".to_owned()));
+        assert!(matches!(
+            test.events().as_slice(),
+            [(_, HostEvent::JavaScriptEvaluationResult { ok: true, .. })]
+        ));
+    }
+
+    #[test]
+    fn history_readings_publish_only_changes_and_stop_after_destroy() {
+        let mut test = EvaluationRuntime::new();
+        let (view, sink) = test.view();
+        sink.history_observed(history(&[], 0));
+        assert!(
+            sink.drain().is_empty(),
+            "the empty attach reading is not published"
+        );
+        let first = history(&["https://a.test/"], 0);
+        let second = history(&["https://a.test/", "https://a.test/#b"], 1);
+        sink.history_observed(first.clone());
+        sink.history_observed(first);
+        sink.history_observed(second.clone());
+        sink.history_observed(second);
+        let currents: Vec<_> = test
+            .events()
+            .into_iter()
+            .map(|(_, event)| match event {
+                HostEvent::HistoryChanged { current, .. } => current,
+                other => panic!("unexpected {other:?}"),
+            })
+            .collect();
+        assert_eq!(currents, vec![0, 1]);
+        test.runtime.destroy_webview(view).unwrap();
+        sink.history_observed(history(&["https://c.test/"], 0));
+        assert!(sink.drain().is_empty());
     }
 }
 
