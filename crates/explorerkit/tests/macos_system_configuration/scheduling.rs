@@ -152,6 +152,12 @@ fn pump_events<T>(
             }
             _ => None,
         };
+        let dialog = match &event.event {
+            HostEvent::SimpleDialogRequested { dialog_id, .. } => {
+                Some((event.webview, dialog_id.clone()))
+            }
+            _ => None,
+        };
         if found.is_none() {
             found = extract(event);
             if found.is_some() {
@@ -162,6 +168,12 @@ fn pump_events<T>(
             ANSWERED.with(|answered| answered.borrow_mut().push((view, url)));
             runtime
                 .resolve_navigation_request(view, &navigation_id, true)
+                .unwrap();
+        }
+        // Page dialogs also wait for the app; unexpected ones are dismissed.
+        if let Some((view, dialog_id)) = dialog {
+            runtime
+                .resolve_simple_dialog(view, &dialog_id, false, None)
                 .unwrap();
         }
     }
@@ -384,6 +396,155 @@ fn exercise_navigation_cases(
     assert_eq!(back_to_post, Vec::<String>::new());
     runtime.destroy_webview(view).unwrap();
     println!("WebKit navigation cases passed");
+}
+
+fn await_dialog(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    view: WebViewHandle,
+) -> (
+    String,
+    explorerkit::controls::SimpleDialogKind,
+    String,
+    Option<String>,
+) {
+    await_event(runtime, "page dialog", |event| match event.event {
+        HostEvent::SimpleDialogRequested {
+            dialog_id,
+            kind,
+            message,
+            default_value,
+        } if event.webview == view => Some((dialog_id, kind, message, default_value)),
+        _ => None,
+    })
+}
+
+fn await_result(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    view: WebViewHandle,
+    id: &str,
+) -> serde_json::Value {
+    await_event(runtime, "dialog script result", |event| match event.event {
+        HostEvent::JavaScriptEvaluationResult {
+            evaluation_id,
+            ok,
+            value_json,
+            error_type,
+        } if event.webview == view && evaluation_id == id => {
+            assert!(ok, "{id}: {error_type:?}");
+            let result: serde_json::Value = serde_json::from_str(&value_json.unwrap()).unwrap();
+            Some(result["value"].clone())
+        }
+        _ => None,
+    })
+}
+
+/// Page dialogs wait for the app's answer, as on Servo views.
+fn exercise_dialogs(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    session: explorerkit::SessionHandle,
+    viewport: SurfaceViewport,
+) {
+    use explorerkit::controls::SimpleDialogKind::{Alert, Confirm, Prompt};
+    let view = runtime
+        .create_webview_with_options(
+            session,
+            MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+        )
+        .unwrap();
+    runtime
+        .load_url(view, "data:text/html,<title>Dialogs</title>")
+        .unwrap();
+    runtime
+        .attach_surface_with_viewport(view, HostSurface::new("dialogs"), viewport)
+        .unwrap();
+    await_load(runtime, view);
+
+    runtime
+        .evaluate_javascript(view, "alert", "alert('hello'); 'after alert'")
+        .unwrap();
+    let (id, kind, message, _) = await_dialog(runtime, view);
+    assert_eq!((kind, message.as_str()), (Alert, "hello"));
+    // The script stays blocked on the dialog until the app answers.
+    let mut early = false;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    while Instant::now() < deadline {
+        appkit_turn();
+        pump_events(runtime, |event| {
+            early |= matches!(&event.event, HostEvent::JavaScriptEvaluationResult { evaluation_id, .. }
+                if event.webview == view && evaluation_id == "alert");
+            None::<()>
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(
+        !early,
+        "the alert's script finished before the app answered"
+    );
+    runtime
+        .resolve_simple_dialog(view, &id, true, None)
+        .unwrap();
+    assert_eq!(await_result(runtime, view, "alert"), "after alert");
+    assert!(runtime
+        .resolve_simple_dialog(view, &id, true, None)
+        .is_err());
+
+    for (confirmed, expected) in [(true, true), (false, false)] {
+        runtime
+            .evaluate_javascript(view, "confirm", "confirm('sure?')")
+            .unwrap();
+        let (id, kind, _, _) = await_dialog(runtime, view);
+        assert_eq!(kind, Confirm);
+        runtime
+            .resolve_simple_dialog(view, &id, confirmed, None)
+            .unwrap();
+        assert_eq!(await_result(runtime, view, "confirm"), expected);
+    }
+
+    for (confirmed, value, expected) in [
+        (true, Some("typed"), serde_json::json!("typed")),
+        (true, None, serde_json::json!("default")),
+        (false, None, serde_json::Value::Null),
+    ] {
+        runtime
+            .evaluate_javascript(view, "prompt", "prompt('name?', 'default')")
+            .unwrap();
+        let (id, kind, _, default) = await_dialog(runtime, view);
+        assert_eq!((kind, default.as_deref()), (Prompt, Some("default")));
+        runtime
+            .resolve_simple_dialog(view, &id, confirmed, value)
+            .unwrap();
+        assert_eq!(await_result(runtime, view, "prompt"), expected);
+    }
+
+    // A dialog still pending when its view is destroyed is settled for WebKit
+    // and its id is retired.
+    runtime
+        .evaluate_javascript(view, "pending", "confirm('left open')")
+        .unwrap();
+    let (id, _, _, _) = await_dialog(runtime, view);
+    runtime.destroy_webview(view).unwrap();
+    assert!(runtime
+        .resolve_simple_dialog(view, &id, true, None)
+        .is_err());
+    // The app had read the request: exactly one dismissal follows destroy.
+    let mut dismissed = 0;
+    let deadline = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < deadline {
+        appkit_turn();
+        pump_events(runtime, |event| {
+            if matches!(&event.event, HostEvent::SimpleDialogDismissed { dialog_id } if *dialog_id == id)
+            {
+                dismissed += 1;
+            }
+            None::<()>
+        });
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(
+        dismissed, 1,
+        "one dismissal for a read dialog after destroy"
+    );
+    println!("WebKit page dialogs passed");
 }
 
 /// Page-started navigations wait for the app's answer, as on Servo views.
@@ -762,6 +923,7 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
     exercise_navigation_delegate(&mut runtime, session, viewport, &parent);
     exercise_navigation_policy(&mut runtime, session, viewport, &parent);
     exercise_navigation_cases(&mut runtime, session, viewport);
+    exercise_dialogs(&mut runtime, session, viewport);
 
     if NSProcessInfo::processInfo()
         .operatingSystemVersion()

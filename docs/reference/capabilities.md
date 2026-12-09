@@ -206,9 +206,12 @@ The page asks before following a link or loading a frame (Servo's
   complete and `confirm` and `prompt` are cancelled. The Rust controller
   applies the same defaults after 60 seconds without an answer.
 - **Native Rust:** answer with `resolve_simple_dialog`.
-- **Native Rust with macOS system WebKit:** views opted into automation share
-  that pending-dialog and answer flow with the driver. Other system views keep
-  native defaults. See [dialog ownership](macos-webkit-automation.md#handle-page-dialogs).
+- **Native Rust with macOS system WebKit:** the same as Servo views. Every
+  system view reports `alert`, `confirm` and `prompt` as
+  `SimpleDialogRequested`, and the page waits until you call
+  `resolve_simple_dialog`. Your app must answer, or the page stays blocked.
+  Views opted into automation share the same pending dialog with the driver.
+  See [page dialogs](macos-system-webview.md#page-dialogs).
 - Test page: `controls/dialogs.html`.
 
 ### Context menus

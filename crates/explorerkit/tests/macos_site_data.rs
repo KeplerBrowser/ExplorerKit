@@ -152,6 +152,11 @@ mod native {
                             .resolve_navigation_request(event.webview, navigation_id, true)
                             .unwrap();
                     }
+                    HostEvent::SimpleDialogRequested { dialog_id, .. } => {
+                        self.runtime
+                            .resolve_simple_dialog(event.webview, dialog_id, false, None)
+                            .unwrap();
+                    }
                     HostEvent::PageTitleChanged { title: Some(title) } => {
                         self.titles.insert(event.webview, title);
                     }

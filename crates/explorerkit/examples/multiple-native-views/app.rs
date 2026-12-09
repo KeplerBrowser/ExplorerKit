@@ -199,6 +199,7 @@ impl Proof {
         }
         self.runtime.perform_all_updates().unwrap();
         let mut navigation = Vec::new();
+        let mut dialogs = Vec::new();
         for event in self.runtime.drain_events() {
             let page = self
                 .pages
@@ -207,6 +208,9 @@ impl Proof {
             match event.event {
                 HostEvent::NavigationRequested { navigation_id, .. } => {
                     navigation.push((event.webview, navigation_id))
+                }
+                HostEvent::SimpleDialogRequested { dialog_id, .. } => {
+                    dialogs.push((event.webview, dialog_id))
                 }
                 HostEvent::PageTitleChanged { title } => {
                     page.title = title.unwrap_or_default();
@@ -240,6 +244,12 @@ impl Proof {
         for (view, request) in navigation {
             self.runtime
                 .resolve_navigation_request(view, &request, true)
+                .unwrap();
+        }
+        // This example has no dialog UI: dismiss, as a closed view's dialog is.
+        for (view, dialog) in dialogs {
+            self.runtime
+                .resolve_simple_dialog(view, &dialog, false, None)
                 .unwrap();
         }
     }

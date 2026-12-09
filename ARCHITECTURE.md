@@ -78,9 +78,9 @@ accepted design decision first.
 3. **Browser logic lives in Rust, once.** Command names, field validation,
    request IDs, pending prompts, and answer checking are written in Rust and
    shared by every platform. Writing them once is what keeps them consistent.
-   macOS system views opted into automation share Rust's simple-dialog records
-   and answer checking. Other system-view prompts use WebKit's defaults; see
-   [macOS automation](docs/reference/macos-webkit-automation.md#handle-page-dialogs).
+   macOS system views share Rust's navigation and simple-dialog records and
+   answer checking; see
+   [page dialogs](docs/reference/macos-system-webview.md#page-dialogs).
 
 4. **Adapters stay thin.** Platform code owns only what the platform forces on
    it: views, native handles, input translation, presentation, threads, and

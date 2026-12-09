@@ -196,7 +196,13 @@ impl AutomationDelegate {
         self.with_sink(view, |sink| {
             if let Some(dialog) = dialogs::pending(sink) {
                 let input = dialogs::current_input(sink);
-                let _ = dialogs::resolve(sink, &dialog.dialog_id, confirmed, input.as_deref());
+                let _ = dialogs::resolve(
+                    sink,
+                    &dialog.dialog_id,
+                    confirmed,
+                    input.as_deref(),
+                    dialogs::Answerer::Driver,
+                );
             }
         });
     }

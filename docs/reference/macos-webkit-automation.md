@@ -154,24 +154,27 @@ invalid-request behavior; the adapter does not rewrite events to conceal it.
 
 ## Handle page dialogs
 
-Opting a view into automation also opts it into the existing SDK dialog flow.
+Every system view reports page dialogs through the SDK dialog flow (see
+[page dialogs](macos-system-webview.md#page-dialogs)); opting a view into
+automation lets the driver see and answer the same dialog.
 Handle `SimpleDialogRequested` and answer through `Runtime::resolve_simple_dialog`
 or the existing controller command. Native [driver dialog commands](https://www.w3.org/TR/webdriver2/#user-prompts) and host answers
 use the same Rust pending record. The first valid answer consumes it; a later
-answer is stale and cannot invoke the native completion again.
+answer is stale and cannot invoke the native completion again. When the driver
+answers, the host receives `SimpleDialogDismissed`; the host's own answer
+reports none.
 For a prompt, driver text updates become the current shared value. A host
 acceptance without an explicit value accepts that current text.
 
-There is no SDK timer or automatic answer for an opted-in host that neglects
-its events. Non-opted system views keep their native defaults. Opt-in does not
-adopt a dialog that was already open. Turning eligibility off is rejected while
-a session is connected or a captured dialog is pending.
+There is no SDK timer or automatic answer for a host that neglects its
+events. Turning eligibility off is rejected while a session is connected. A
+pending dialog stays with the host when eligibility is turned off.
 
 Disconnecting automation leaves a live view's dialog with its host/controller.
 Closing the view or ending its content process retires the pending record and
-completes the native block once using WebKit's own terminal defaults: finish an
-alert, cancel a confirm, or return null for a prompt. Popup, file and media
-delegates retain their existing behavior.
+completes the native block once with Servo's answers for a gone view's dialog:
+finish an alert, cancel a confirm, or return null for a prompt. Popup, file and
+media delegates retain their existing behavior.
 Explicit Runtime destruction preserves the terminal `SimpleDialogDismissed`
 receipt while discarding ordinary queued events for the destroyed view.
 
