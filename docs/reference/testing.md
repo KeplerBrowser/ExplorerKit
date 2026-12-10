@@ -100,6 +100,12 @@ send one same-origin message to its opener and close. Check the opener and
 sibling handles, the child's single `Closed` event, and removal of its X11 slot.
 Run this through both the standalone and mixed Runtime hosts.
 
+For Linux WebKitGTK input method changes, run fcitx5 or IBus with
+`GTK_IM_MODULE` set. Compose text in a page field. Verify the composition
+text shows in the field, the candidate list sits at the caret, the page gets
+`compositionstart`, `compositionupdate`, and `compositionend`, and the
+committed text matches.
+
 For Linux WebKitGTK close handling, call `window.close()` in an app-created
 view whose history has one entry. Verify one `Closed` event, removal of its
 X11 slot, and `UnknownWebView` from a later `load_url`. Repeat after a second

@@ -73,6 +73,10 @@ history; the page receives no event for them. See
 The app can move or resize the surface and detach or reattach the same page.
 Ordinary tabs in one host share cookies. Persistent cookies and local storage
 survive clean restart in the same environment.
+Media may start with sound without a user gesture, as on Servo views. An
+input method's composition text appears in the page, which receives
+composition events. WebKit draws the scrollbars. Debug builds offer the Web
+Inspector from the context menu.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
 With `linux-system-webview`, one Runtime and session can own both Servo and
