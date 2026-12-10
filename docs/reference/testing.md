@@ -50,6 +50,14 @@ cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
   --no-default-features --features linux-webkit --locked -- -D warnings
 ```
 
+After changing a Servo surface file or the mixed host, also check the build
+that links both engines. It compiles Servo:
+
+```sh
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
+  --features linux-system-webview --locked -- -D warnings
+```
+
 For native validation, run on X11 or Xvfb with `G_DEBUG=fatal-criticals`.
 Attach a local HTML page to an app-owned XCB window at a nonzero viewport
 origin. Confirm the page paints.

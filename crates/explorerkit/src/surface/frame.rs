@@ -2,7 +2,7 @@
 use super::macos::ExportableRenderingContext;
 #[cfg(target_os = "macos")]
 use super::macos::GpuFrame;
-#[cfg(feature = "servo")]
+#[cfg(all(feature = "servo", target_os = "macos"))]
 use explorerkit_embedder::WebViewHandle;
 #[cfg(target_os = "macos")]
 use explorerkit_host::SurfaceError;
@@ -66,7 +66,7 @@ pub struct SurfaceFrame<'a> {
 impl<'a> SurfaceFrame<'a> {
     #[cfg(feature = "servo")]
     pub(crate) fn new(
-        webview: WebViewHandle,
+        #[cfg(target_os = "macos")] webview: WebViewHandle,
         rendering_context: &'a dyn RenderingContext,
         viewport: SurfaceViewport,
         mode: SurfaceMode,
