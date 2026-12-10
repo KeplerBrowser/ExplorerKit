@@ -1,4 +1,4 @@
-package com.kepler.explorerkit.reactnative
+package com.kepler.explorerkit.androidhost
 
 internal data class ExplorerViewportSize(val width: Int, val height: Int)
 

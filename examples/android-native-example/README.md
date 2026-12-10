@@ -14,9 +14,9 @@ builds this same code under a different name.
   React Native classes.
 - The app depends on the shared `:explorerkit-host-android` Gradle module, which
   builds the Rust library.
-- It attaches a `Surface` through `ExplorerViewBinding` and
-  `ExplorerSurfaceLifecycleCoordinator`, loads a URL, runs updates from
-  `Choreographer`, and reads ExplorerKit's typed events.
+- Its view subclasses the shared `ExplorerHostView`, which attaches the
+  `Surface`, runs updates from `Choreographer`, and handles touch and text
+  input. The app loads a URL and reads ExplorerKit's typed events.
 - Its toolbar drives load, reload, back, forward, focus, and blur.
 - It answers every prompt type through the same `ExplorerViewBinding` calls the
   React Native adapter uses: navigation policy, JavaScript dialogs, text input

@@ -16,7 +16,7 @@ It is an example, not a Kotlin SDK or a published library.
 
 ```text
 Kotlin app (examples/android-native-example sources)
-  → ExplorerViewBinding, ExplorerSurfaceLifecycleCoordinator, ExplorerHostEvent
+  → ExplorerHostView, ExplorerViewBinding, ExplorerHostEvent
     (shared Kotlin layer in crates/explorerkit-host-android/android)
   → explorerkit-host-android (Rust)
   → explorerkit-embedder (Rust)

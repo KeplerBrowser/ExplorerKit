@@ -34,21 +34,6 @@ data class NativeHostEvent(val event: ExplorerHostEvent) {
   fun simpleDialogDismissedId(): String? =
     (event as? ExplorerHostEvent.SimpleDialogDismissed)?.dialogId
 
-  fun inputMethodRequest(): NativeInputMethodRequest? =
-    (event as? ExplorerHostEvent.InputMethodRequested)?.let {
-      NativeInputMethodRequest(
-        inputMethodId = it.inputMethodId,
-        type = it.type,
-        text = it.text,
-        insertionPoint = it.insertionPoint,
-        multiline = it.multiline,
-        allowVirtualKeyboard = it.allowVirtualKeyboard
-      )
-    }
-
-  fun inputMethodDismissedId(): String? =
-    (event as? ExplorerHostEvent.InputMethodDismissed)?.inputMethodId
-
   fun selectElementRequest(): NativeSelectElementRequest? =
     (event as? ExplorerHostEvent.SelectElementRequested)?.let {
       NativeSelectElementRequest(
@@ -157,15 +142,6 @@ data class NativeSimpleDialogRequest(
   val kind: String,
   val message: String,
   val defaultValue: String?
-)
-
-data class NativeInputMethodRequest(
-  val inputMethodId: String,
-  val type: String,
-  val text: String,
-  val insertionPoint: Int?,
-  val multiline: Boolean,
-  val allowVirtualKeyboard: Boolean
 )
 
 data class NativeSelectElementRequest(

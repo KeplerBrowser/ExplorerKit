@@ -1,4 +1,4 @@
-package com.kepler.explorerkit.reactnative
+package com.kepler.explorerkit.androidhost
 
 import org.junit.Assert.assertEquals
 import org.junit.Test
