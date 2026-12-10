@@ -105,6 +105,15 @@ where
             None => Err(unknown_webview(view)),
         }
     }
+
+    // A page that closed itself has left the WebKitGTK host.
+    fn forget_closed_system_views(&mut self) {
+        if let Some(webkit) = &self.webkit {
+            self.engines.retain(|view, kind| {
+                *kind != LinuxWebViewKind::SystemWebView || webkit.contains_view(*view)
+            });
+        }
+    }
 }
 
 impl<S> ConfigurableHost for LinuxViewHost<S>
@@ -180,7 +189,9 @@ where
     }
 
     fn perform_updates(&mut self, view: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
-        self.backend(view)?.perform_updates(view)
+        let events = self.backend(view)?.perform_updates(view);
+        self.forget_closed_system_views();
+        events
     }
 
     fn perform_all_updates(
@@ -197,6 +208,7 @@ where
             || Ok(Vec::new()),
             |host| host.perform_all_updates(&webkit_views),
         );
+        self.forget_closed_system_views();
         let mut results: HashMap<_, _> = match (servo, webkit) {
             (Ok(servo), Ok(webkit)) => servo.into_iter().chain(webkit).collect(),
             (Err(error), Ok(sibling)) | (Ok(sibling), Err(error)) => {
