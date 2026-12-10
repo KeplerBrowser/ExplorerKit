@@ -10,7 +10,7 @@ adapter: it maps one `<ExplorerView>` API to each platform's engine. Read
 | Layer | Owns |
 | --- | --- |
 | TypeScript (`src/`) | Props, events, refs, and callback ergonomics. Builds command envelopes and sends them unchanged. |
-| Android (`android/`) | The Fabric view, `SurfaceView` lifecycle, input and IME translation, native prompt UI, and frame scheduling above the shared Android module |
+| Android (`android/`) | The Fabric view above the shared `ExplorerHostView`: event mapping, native prompt UI, back handling, and window insets. The shared Android module owns the `SurfaceView` lifecycle, input and IME translation, and frame scheduling. |
 | iOS (`ios/ExplorerView.mm`) | The Fabric view, `WKWebView`, WebKit delegates, native completion handlers and timers, KVO, and main-thread work |
 | macOS (`macos/`) | The AppKit view and input translation above the private desktop C boundary. Not shipped in the npm package. |
 

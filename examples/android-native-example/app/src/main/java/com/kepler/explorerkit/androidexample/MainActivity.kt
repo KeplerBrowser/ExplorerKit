@@ -117,7 +117,7 @@ class MainActivity : Activity() {
       denyPendingPermissionRequest(reason = "activity destroyed")
       dismissActivePermissionDialog()
       resolveAndDismissActiveDialogs()
-      explorerView.destroy()
+      explorerView.dispose()
       filePickerCacheRoot.deleteRecursively()
     }
     super.onDestroy()
@@ -207,8 +207,8 @@ class MainActivity : Activity() {
       createButton("Reload") { explorerView.reload() },
       createButton("Back") { explorerView.goBack() },
       createButton("Forward") { explorerView.goForward() },
-      createButton("Focus") { explorerView.focusWebView() },
-      createButton("Blur") { explorerView.blurWebView() }
+      createButton("Focus") { explorerView.focus() },
+      createButton("Blur") { explorerView.blur() }
     )
 
   private fun fixtureButtons(fixtures: List<FixturePage>): List<Button> =

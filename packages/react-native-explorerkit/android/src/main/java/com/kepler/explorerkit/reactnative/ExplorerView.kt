@@ -2,66 +2,35 @@ package com.kepler.explorerkit.reactnative
 
 import com.kepler.explorerkit.androidhost.ContextMenuElementInformation
 import com.kepler.explorerkit.androidhost.ContextMenuItem
-import com.kepler.explorerkit.androidhost.IME_COMPOSITION_END
-import com.kepler.explorerkit.androidhost.IME_COMPOSITION_UPDATE
-import com.kepler.explorerkit.androidhost.KEYBOARD_KEY_BACKSPACE
-import com.kepler.explorerkit.androidhost.KEYBOARD_KEY_DELETE
-import com.kepler.explorerkit.androidhost.KEYBOARD_KEY_ENTER
 import com.kepler.explorerkit.androidhost.SIMPLE_DIALOG_ACTION_CONFIRM
 import com.kepler.explorerkit.androidhost.SIMPLE_DIALOG_ACTION_DISMISS
 import com.kepler.explorerkit.androidhost.SelectElementOption
 import com.kepler.explorerkit.androidhost.SelectElementOptionOrOptgroup
-import com.kepler.explorerkit.androidhost.ExplorerColorValue
 import com.kepler.explorerkit.androidhost.ExplorerHostEvent
-import com.kepler.explorerkit.androidhost.ExplorerInputPickerValues
-import com.kepler.explorerkit.androidhost.ExplorerSurfaceLifecycleCoordinator
-import com.kepler.explorerkit.androidhost.ExplorerViewBinding
-import com.kepler.explorerkit.androidhost.TOUCH_EVENT_CANCEL
-import com.kepler.explorerkit.androidhost.TOUCH_EVENT_DOWN
-import com.kepler.explorerkit.androidhost.TOUCH_EVENT_MOVE
-import com.kepler.explorerkit.androidhost.TOUCH_EVENT_UP
+import com.kepler.explorerkit.androidhost.ExplorerHostView
+import com.kepler.explorerkit.androidhost.ExplorerInputPickerDialogs
 
 import android.app.AlertDialog
 import android.app.Activity
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
 import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Context
 import android.content.Intent
-import android.content.DialogInterface
-import android.content.res.Resources
 import android.graphics.Color
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
-import android.text.Editable
-import android.text.InputType
-import android.text.Selection
-import android.text.SpannableStringBuilder
 import android.util.AttributeSet
-import android.view.Choreographer
-import android.view.GestureDetector
-import android.view.KeyEvent
-import android.view.MotionEvent
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.BaseInputConnection
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputConnection
-import android.view.inputmethod.InputMethodManager
 import android.widget.ArrayAdapter
 import android.widget.CheckBox
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import android.webkit.MimeTypeMap
 import androidx.activity.OnBackPressedCallback
@@ -74,10 +43,6 @@ import com.facebook.react.uimanager.UIManagerHelper
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.LocalTime
-import java.time.YearMonth
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.roundToInt
@@ -89,94 +54,25 @@ private const val STATUS_BACKEND_ERROR = 4
 private const val STATUS_INVALID_CONTROLLER_HANDLE = 5
 private const val STATUS_EXPIRED_CONTROLLER_HANDLE = 6
 
-class ExplorerView : FrameLayout {
-  private val binding = ExplorerViewBinding(context.applicationContext)
+class ExplorerView : ExplorerHostView {
   private val mainHandler = Handler(Looper.getMainLooper())
-  private val viewportInsetsController = ExplorerViewportInsetsController()
-  private val surfaceLifecycleCoordinator = ExplorerSurfaceLifecycleCoordinator(
-    onSurfaceAttached = { surface, width, height ->
-      viewportInsetsController.onSurfaceAttached(width, height)?.let { viewport ->
-        dispatchHostEvents(
-          binding.attachSurface(surface, viewport.width, viewport.height, currentDensity())
-        )
-      }
-    },
-    onSurfaceResized = { width, height ->
-      viewportInsetsController.onSurfaceResized(width, height)?.let { viewport ->
-        dispatchHostEvents(binding.resizeSurface(viewport.width, viewport.height, currentDensity()))
-      }
-    },
-    onSurfaceDetached = {
-      viewportInsetsController.onSurfaceDetached()
-      dispatchHostEvents(binding.detachSurface())
-    },
-    onLoadUrl = { url ->
-      dispatchHostEvents(binding.loadUrl(url))
-      scheduleFrameCallback()
-    },
-    onRenderingStarted = ::startFrameLoop,
-    onRenderingStopped = ::stopFrameLoop
-  )
-  private val frameCallback =
-    object : Choreographer.FrameCallback {
-      override fun doFrame(frameTimeNanos: Long) {
-        frameCallbackPosted = false
-        if (disposed || !isFrameLoopActive) {
-          return
-        }
-
-        dispatchHostEvents(binding.performUpdates())
-        scheduleFrameCallback()
-      }
-    }
-  private val gestureDetector =
-    GestureDetector(
-      context,
-      object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean = true
-
-        override fun onLongPress(e: MotionEvent) {
-          triggerContextMenu(e)
-        }
-      }
+  private val inputPickerDialogs =
+    ExplorerInputPickerDialogs(
+      view = this,
+      dialogContext = { dialogHostContext() },
+      isRequestActive = { inputMethodId -> isInputMethodActive(inputMethodId) },
+      commitValue = { value -> commitInputMethodValue(value) },
+      dismissInputMethod = { dismissInputMethod() }
     )
-  private val surfaceCallback =
-    object : SurfaceHolder.Callback {
-      override fun surfaceCreated(holder: SurfaceHolder) {
-        val surfaceFrame = holder.surfaceFrame
-        surfaceLifecycleCoordinator.onSurfaceCreated(
-          holder.surface,
-          surfaceFrame.width(),
-          surfaceFrame.height()
-        )
-      }
-
-      override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        surfaceLifecycleCoordinator.onSurfaceResized(width, height)
-      }
-
-      override fun surfaceDestroyed(holder: SurfaceHolder) {
-        surfaceLifecycleCoordinator.onSurfaceDestroyed()
-      }
-    }
-  private val surfaceView: SurfaceView
   private val activeDialogs = mutableMapOf<String, AlertDialog>()
-  private val imeEditable = SpannableStringBuilder()
   private val pendingReactNativeDialogs = mutableSetOf<String>()
   private val pendingReactNativeContextMenus =
     mutableMapOf<String, ExplorerHostEvent.ContextMenuRequested>()
-  private var disposed = false
   private var controllerReadyDispatched = false
-  private var frameCallbackPosted = false
-  private var isFrameLoopActive = false
-  private var activeInputMethod: ExplorerHostEvent.InputMethodRequested? = null
-  private var activeInputPickerDialog: AlertDialog? = null
-  private var activeInputPickerId: String? = null
   private var activeSelectElement: ExplorerHostEvent.SelectElementRequested? = null
   private var activeSelectElementDialog: AlertDialog? = null
   private var activeContextMenu: ExplorerHostEvent.ContextMenuRequested? = null
   private var activeContextMenuDialog: AlertDialog? = null
-  private var contextMenuPointerId: Int? = null
   private var activeFilePicker: ExplorerHostEvent.FilePickerRequested? = null
   private var activePermissionRequest: ExplorerHostEvent.PermissionRequested? = null
   private var activePermissionDialog: AlertDialog? = null
@@ -190,7 +86,7 @@ class ExplorerView : FrameLayout {
         resultCode: Int,
         data: Intent?
       ) {
-        if (requestCode != FILE_PICKER_REQUEST_CODE || disposed) {
+        if (requestCode != FILE_PICKER_REQUEST_CODE || isDisposed) {
           return
         }
         handleFilePickerResult(resultCode, data)
@@ -200,7 +96,7 @@ class ExplorerView : FrameLayout {
     object : OnBackPressedCallback(false) {
       override fun handleOnBackPressed() {
         when {
-          activeInputMethod != null -> dismissInputMethod()
+          hasActiveInputMethod -> dismissInputMethod()
           canGoBackInHost && isFocused -> goBack()
           else -> {
             isEnabled = false
@@ -219,23 +115,13 @@ class ExplorerView : FrameLayout {
   var useReactNativeContextMenus: Boolean = false
   var useReactNativeOnShouldStartLoadWithRequest: Boolean = false
   private var canGoBackInHost = false
-  private var backendHasFocus = false
   private var registeredBackPressedDispatcherOwner: OnBackPressedDispatcherOwner? = null
 
   init {
-    isFocusable = true
-    isFocusableInTouchMode = true
     ViewCompat.setOnApplyWindowInsetsListener(this) { _, insets ->
       handleWindowInsets(insets)
       insets
     }
-    surfaceView = SurfaceView(context)
-    surfaceView.holder.addCallback(surfaceCallback)
-    surfaceView.isClickable = true
-    surfaceView.isFocusable = false
-    surfaceView.isFocusableInTouchMode = false
-    surfaceView.setOnTouchListener { _, event -> handleTouchEvent(event) }
-    addView(surfaceView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
   }
 
   constructor(context: Context) : super(context)
@@ -245,35 +131,6 @@ class ExplorerView : FrameLayout {
     attrs,
     defStyleAttr
   )
-
-  fun loadUrl(url: String) {
-    surfaceLifecycleCoordinator.loadUrl(url)
-  }
-
-  fun reload() {
-    dispatchHostEvents(binding.reload())
-    scheduleFrameCallback()
-  }
-
-  fun goBack() {
-    dispatchHostEvents(binding.goBack())
-    scheduleFrameCallback()
-  }
-
-  fun goForward() {
-    dispatchHostEvents(binding.goForward())
-    scheduleFrameCallback()
-  }
-
-  fun focus() {
-    requestFocus()
-    syncBackendFocusState(true)
-  }
-
-  fun blur() {
-    clearFocus()
-    syncBackendFocusState(false)
-  }
 
   fun sendControllerCommand(commandJson: String) {
     val evaluationId = evaluationIdForJavaScriptEvaluationCommand(commandJson)
@@ -311,13 +168,8 @@ class ExplorerView : FrameLayout {
     scheduleFrameCallback()
   }
 
-  fun dispose() {
-    if (disposed) {
-      return
-    }
-
+  override fun onDispose() {
     resolveAndDismissAllDialogs()
-    dismissActiveInputPicker()
     dismissActiveSelectElementDialog()
     dismissActiveContextMenuDialog()
     denyPendingPermissionRequest()
@@ -326,18 +178,13 @@ class ExplorerView : FrameLayout {
     unregisterFilePickerActivityListener()
     filePickerCacheRoot.deleteRecursively()
     pendingReactNativeContextMenus.clear()
-    if (activeInputMethod != null) {
-      binding.dismissInputMethod()
-      clearActiveInputMethodUi()
-    }
     activeSelectElement = null
     activeContextMenu = null
     activePermissionRequest = null
-    disposed = true
+  }
+
+  override fun onDisposed() {
     unregisterBackPressedCallback()
-    surfaceView.holder.removeCallback(surfaceCallback)
-    surfaceLifecycleCoordinator.onViewDisposed()
-    binding.dispose()
   }
 
   override fun onAttachedToWindow() {
@@ -356,11 +203,10 @@ class ExplorerView : FrameLayout {
 
   override fun onFocusChanged(gainFocus: Boolean, direction: Int, previouslyFocusedRect: Rect?) {
     super.onFocusChanged(gainFocus, direction, previouslyFocusedRect)
-    syncBackendFocusState(gainFocus)
     updateBackPressedCallback()
   }
 
-  private fun dispatchHostEvents(events: List<ExplorerHostEvent>) {
+  override fun dispatchHostEvents(events: List<ExplorerHostEvent>) {
     val reactContext = context as? ThemedReactContext
     val eventDispatcher = reactContext?.let(UIManagerHelper::getEventDispatcher)
     val surfaceId = reactContext?.let(UIManagerHelper::getSurfaceId)
@@ -368,366 +214,182 @@ class ExplorerView : FrameLayout {
       dispatchControllerReady(eventDispatcher, surfaceId)
     }
 
-    for (event in events) {
-      when (event) {
-        is ExplorerHostEvent.NavigationRequested ->
-          if (useReactNativeOnShouldStartLoadWithRequest && eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerShouldStartLoadWithRequestRequestedEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                navigationId = event.navigationId,
-                url = event.url
-              )
-            )
-          } else {
-            sendControllerCommand(resolveNavigationRequestCommandJson(event.navigationId, true))
-          }
-        is ExplorerHostEvent.PopupRequested ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerCreateNewWebViewRequestedEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                payload = createNewWebViewRequestedEventPayload(event)
-              )
-            )
-          }
-        is ExplorerHostEvent.PopupCreated,
-        is ExplorerHostEvent.PopupCreationFailed -> Unit
-        is ExplorerHostEvent.UrlChanged -> {
-          currentUrl = event.url
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerUrlChangedEvent(surfaceId, id, event.url))
-          }
-        }
-        is ExplorerHostEvent.PageTitleChanged ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerPageTitleChangedEvent(surfaceId, id, event.title))
-          }
-        is ExplorerHostEvent.StatusTextChanged ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerStatusTextChangedEvent(surfaceId, id, event.status))
-          }
-        is ExplorerHostEvent.LoadStatusChanged -> {
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerLoadStatusChangedEvent(surfaceId, id, event.status)
-            )
-          }
-        }
-        is ExplorerHostEvent.HistoryChanged -> {
-          canGoBackInHost = event.canGoBack
-          updateBackPressedCallback()
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerHistoryChangedEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                entries = event.entries,
-                current = event.current,
-                canGoBack = event.canGoBack,
-                canGoForward = event.canGoForward
-              )
-            )
-          }
-        }
-        is ExplorerHostEvent.FocusChanged ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerFocusChangedEvent(surfaceId, id, event.isFocused))
-          }
-        is ExplorerHostEvent.CursorChanged ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerCursorChangedEvent(surfaceId, id, event.cursor))
-          }
-        is ExplorerHostEvent.FullscreenChanged ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerFullscreenChangedEvent(surfaceId, id, event.isFullscreen)
-            )
-          }
-        ExplorerHostEvent.Closed ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(ExplorerClosedEvent(surfaceId, id))
-          }
-        is ExplorerHostEvent.Crashed -> {
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerCrashedEvent(surfaceId, id, event.reason, event.backtrace)
-            )
-          }
-        }
-        is ExplorerHostEvent.Error -> {
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerErrorEvent(surfaceId, id, event.code, event.message)
-            )
-          }
-        }
-        is ExplorerHostEvent.JavaScriptEvaluationResult ->
-          if (eventDispatcher != null && surfaceId != null) {
-            eventDispatcher.dispatchEvent(
-              ExplorerJavaScriptEvaluationResultEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                evaluationId = event.evaluationId,
-                ok = event.ok,
-                valueJson = event.valueJson,
-                errorType = event.errorType
-              )
-            )
-          }
-        is ExplorerHostEvent.SimpleDialogRequested ->
-          if (useReactNativeJavaScriptDialogs && eventDispatcher != null && surfaceId != null) {
-            pendingReactNativeDialogs += event.dialogId
-            eventDispatcher.dispatchEvent(
-              ExplorerJavaScriptDialogRequestedEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                dialogId = event.dialogId,
-                kind = event.kind,
-                message = event.message,
-                defaultValue = event.defaultValue
-              )
-            )
-          } else {
-            showSimpleDialog(event)
-          }
-        is ExplorerHostEvent.SimpleDialogDismissed ->
-          if (pendingReactNativeDialogs.remove(event.dialogId) &&
-            eventDispatcher != null &&
-            surfaceId != null
-          ) {
-            eventDispatcher.dispatchEvent(
-              ExplorerJavaScriptDialogDismissedEvent(surfaceId, id, event.dialogId)
-            )
-          } else {
-            dismissDialog(event.dialogId)
-          }
-        is ExplorerHostEvent.InputMethodRequested -> handleInputMethodRequested(event)
-        is ExplorerHostEvent.InputMethodDismissed -> handleInputMethodDismissed(event)
-        is ExplorerHostEvent.SelectElementRequested -> handleSelectElementRequested(event)
-        is ExplorerHostEvent.SelectElementDismissed -> handleSelectElementDismissed(event)
-        is ExplorerHostEvent.ContextMenuRequested ->
-          if (useReactNativeContextMenus && eventDispatcher != null && surfaceId != null) {
-            pendingReactNativeContextMenus[event.contextMenuId] = event
-            eventDispatcher.dispatchEvent(
-              ExplorerContextMenuRequestedEvent(
-                surfaceId = surfaceId,
-                viewId = id,
-                contextMenuId = event.contextMenuId,
-                element = event.elementInfo,
-                servoItems = event.items.map(::toReactNativeServoContextMenuItem)
-              )
-            )
-          } else {
-            handleContextMenuRequested(event)
-          }
-        is ExplorerHostEvent.ContextMenuDismissed -> {
-          if (activeContextMenu?.contextMenuId != event.contextMenuId) {
-            pendingReactNativeContextMenus.remove(event.contextMenuId)
-          }
-          handleContextMenuDismissed(event)
-        }
-        is ExplorerHostEvent.FilePickerRequested -> handleFilePickerRequested(event)
-        is ExplorerHostEvent.FilePickerDismissed -> handleFilePickerDismissed(event)
-        is ExplorerHostEvent.PermissionRequested -> handlePermissionRequested(event)
-        is ExplorerHostEvent.SurfaceAttached,
-        is ExplorerHostEvent.SurfaceResized,
-        ExplorerHostEvent.SurfaceDetached -> Unit
-      }
-    }
+    super.dispatchHostEvents(events)
   }
 
-  private fun handleTouchEvent(event: MotionEvent): Boolean {
-    if (disposed) {
-      return false
+  override fun onHostEvent(event: ExplorerHostEvent) {
+    val reactContext = context as? ThemedReactContext
+    val eventDispatcher = reactContext?.let(UIManagerHelper::getEventDispatcher)
+    val surfaceId = reactContext?.let(UIManagerHelper::getSurfaceId)
+
+    when (event) {
+      is ExplorerHostEvent.NavigationRequested ->
+        if (useReactNativeOnShouldStartLoadWithRequest && eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerShouldStartLoadWithRequestRequestedEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              navigationId = event.navigationId,
+              url = event.url
+            )
+          )
+        } else {
+          sendControllerCommand(resolveNavigationRequestCommandJson(event.navigationId, true))
+        }
+      is ExplorerHostEvent.PopupRequested ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerCreateNewWebViewRequestedEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              payload = createNewWebViewRequestedEventPayload(event)
+            )
+          )
+        }
+      is ExplorerHostEvent.PopupCreated,
+      is ExplorerHostEvent.PopupCreationFailed -> Unit
+      is ExplorerHostEvent.UrlChanged -> {
+        currentUrl = event.url
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerUrlChangedEvent(surfaceId, id, event.url))
+        }
+      }
+      is ExplorerHostEvent.PageTitleChanged ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerPageTitleChangedEvent(surfaceId, id, event.title))
+        }
+      is ExplorerHostEvent.StatusTextChanged ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerStatusTextChangedEvent(surfaceId, id, event.status))
+        }
+      is ExplorerHostEvent.LoadStatusChanged -> {
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerLoadStatusChangedEvent(surfaceId, id, event.status)
+          )
+        }
+      }
+      is ExplorerHostEvent.HistoryChanged -> {
+        canGoBackInHost = event.canGoBack
+        updateBackPressedCallback()
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerHistoryChangedEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              entries = event.entries,
+              current = event.current,
+              canGoBack = event.canGoBack,
+              canGoForward = event.canGoForward
+            )
+          )
+        }
+      }
+      is ExplorerHostEvent.FocusChanged ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerFocusChangedEvent(surfaceId, id, event.isFocused))
+        }
+      is ExplorerHostEvent.CursorChanged ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerCursorChangedEvent(surfaceId, id, event.cursor))
+        }
+      is ExplorerHostEvent.FullscreenChanged ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerFullscreenChangedEvent(surfaceId, id, event.isFullscreen)
+          )
+        }
+      ExplorerHostEvent.Closed ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(ExplorerClosedEvent(surfaceId, id))
+        }
+      is ExplorerHostEvent.Crashed -> {
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerCrashedEvent(surfaceId, id, event.reason, event.backtrace)
+          )
+        }
+      }
+      is ExplorerHostEvent.Error -> {
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerErrorEvent(surfaceId, id, event.code, event.message)
+          )
+        }
+      }
+      is ExplorerHostEvent.JavaScriptEvaluationResult ->
+        if (eventDispatcher != null && surfaceId != null) {
+          eventDispatcher.dispatchEvent(
+            ExplorerJavaScriptEvaluationResultEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              evaluationId = event.evaluationId,
+              ok = event.ok,
+              valueJson = event.valueJson,
+              errorType = event.errorType
+            )
+          )
+        }
+      is ExplorerHostEvent.SimpleDialogRequested ->
+        if (useReactNativeJavaScriptDialogs && eventDispatcher != null && surfaceId != null) {
+          pendingReactNativeDialogs += event.dialogId
+          eventDispatcher.dispatchEvent(
+            ExplorerJavaScriptDialogRequestedEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              dialogId = event.dialogId,
+              kind = event.kind,
+              message = event.message,
+              defaultValue = event.defaultValue
+            )
+          )
+        } else {
+          showSimpleDialog(event)
+        }
+      is ExplorerHostEvent.SimpleDialogDismissed ->
+        if (pendingReactNativeDialogs.remove(event.dialogId) &&
+          eventDispatcher != null &&
+          surfaceId != null
+        ) {
+          eventDispatcher.dispatchEvent(
+            ExplorerJavaScriptDialogDismissedEvent(surfaceId, id, event.dialogId)
+          )
+        } else {
+          dismissDialog(event.dialogId)
+        }
+      is ExplorerHostEvent.InputMethodRequested,
+      is ExplorerHostEvent.InputMethodDismissed -> Unit
+      is ExplorerHostEvent.SelectElementRequested -> handleSelectElementRequested(event)
+      is ExplorerHostEvent.SelectElementDismissed -> handleSelectElementDismissed(event)
+      is ExplorerHostEvent.ContextMenuRequested ->
+        if (useReactNativeContextMenus && eventDispatcher != null && surfaceId != null) {
+          pendingReactNativeContextMenus[event.contextMenuId] = event
+          eventDispatcher.dispatchEvent(
+            ExplorerContextMenuRequestedEvent(
+              surfaceId = surfaceId,
+              viewId = id,
+              contextMenuId = event.contextMenuId,
+              element = event.elementInfo,
+              servoItems = event.items.map(::toReactNativeServoContextMenuItem)
+            )
+          )
+        } else {
+          handleContextMenuRequested(event)
+        }
+      is ExplorerHostEvent.ContextMenuDismissed -> {
+        if (activeContextMenu?.contextMenuId != event.contextMenuId) {
+          pendingReactNativeContextMenus.remove(event.contextMenuId)
+        }
+        handleContextMenuDismissed(event)
+      }
+      is ExplorerHostEvent.FilePickerRequested -> handleFilePickerRequested(event)
+      is ExplorerHostEvent.FilePickerDismissed -> handleFilePickerDismissed(event)
+      is ExplorerHostEvent.PermissionRequested -> handlePermissionRequested(event)
+      is ExplorerHostEvent.SurfaceAttached,
+      is ExplorerHostEvent.SurfaceResized,
+      ExplorerHostEvent.SurfaceDetached -> Unit
     }
-
-    gestureDetector.onTouchEvent(event)
-
-    when (event.actionMasked) {
-      MotionEvent.ACTION_DOWN,
-      MotionEvent.ACTION_POINTER_DOWN -> {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
-          contextMenuPointerId = null
-          if (!isFocused) {
-            requestFocus()
-          }
-        }
-        dispatchTouchEvent(TOUCH_EVENT_DOWN, event.actionIndex, event)
-      }
-      MotionEvent.ACTION_MOVE -> {
-        for (index in 0 until event.pointerCount) {
-          if (event.getPointerId(index) == contextMenuPointerId) {
-            continue
-          }
-          dispatchTouchEvent(TOUCH_EVENT_MOVE, index, event)
-        }
-      }
-      MotionEvent.ACTION_UP,
-      MotionEvent.ACTION_POINTER_UP -> {
-        val pointerId = event.getPointerId(event.actionIndex)
-        if (pointerId == contextMenuPointerId) {
-          contextMenuPointerId = null
-          return true
-        }
-        dispatchTouchEvent(TOUCH_EVENT_UP, event.actionIndex, event)
-        if (event.actionMasked == MotionEvent.ACTION_UP) {
-          performClick()
-        }
-      }
-      MotionEvent.ACTION_CANCEL -> {
-        for (index in 0 until event.pointerCount) {
-          if (event.getPointerId(index) == contextMenuPointerId) {
-            continue
-          }
-          dispatchTouchEvent(TOUCH_EVENT_CANCEL, index, event)
-        }
-        contextMenuPointerId = null
-      }
-      else -> return false
-    }
-
-    scheduleFrameCallback()
-    return true
   }
-
-  private fun dispatchTouchEvent(action: Int, pointerIndex: Int, event: MotionEvent) {
-    dispatchHostEvents(
-      binding.dispatchTouchEvent(
-        action,
-        event.getPointerId(pointerIndex),
-        event.getX(pointerIndex),
-        event.getY(pointerIndex)
-      )
-    )
-  }
-
-  private fun triggerContextMenu(event: MotionEvent) {
-    if (event.pointerCount != 1) {
-      return
-    }
-
-    val pointerId = event.getPointerId(0)
-    if (contextMenuPointerId == pointerId) {
-      return
-    }
-
-    contextMenuPointerId = pointerId
-    dispatchHostEvents(binding.dispatchTouchEvent(TOUCH_EVENT_CANCEL, pointerId, event.x, event.y))
-    dispatchHostEvents(binding.triggerContextMenu(event.x, event.y))
-    scheduleFrameCallback()
-  }
-
-  override fun performClick(): Boolean = super.performClick()
-
-  override fun onCheckIsTextEditor(): Boolean {
-    val inputMethod = activeInputMethod ?: return false
-    return !ExplorerInputPickerValues.isPickerInputType(inputMethod.type)
-  }
-
-  override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
-    val inputMethod = activeInputMethod ?: return null
-    if (ExplorerInputPickerValues.isPickerInputType(inputMethod.type)) {
-      return null
-    }
-    outAttrs.inputType = editorInputType(inputMethod)
-    outAttrs.imeOptions =
-      if (inputMethod.multiline) {
-        EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_NONE
-      } else {
-        EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_ACTION_DONE
-      }
-    val selection = inputMethod.insertionPoint ?: inputMethod.text.length
-    outAttrs.initialSelStart = selection
-    outAttrs.initialSelEnd = selection
-
-    return object : BaseInputConnection(this, true) {
-      override fun getEditable(): Editable = imeEditable
-
-      override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        val committedText = text?.toString().orEmpty()
-        val handled = super.commitText(text, newCursorPosition)
-        dispatchImeComposition(IME_COMPOSITION_END, committedText)
-        return handled
-      }
-
-      override fun setComposingText(text: CharSequence?, newCursorPosition: Int): Boolean {
-        val composingText = text?.toString().orEmpty()
-        val handled = super.setComposingText(text, newCursorPosition)
-        dispatchImeComposition(IME_COMPOSITION_UPDATE, composingText)
-        return handled
-      }
-
-      override fun deleteSurroundingText(beforeLength: Int, afterLength: Int): Boolean {
-        val handled = super.deleteSurroundingText(beforeLength, afterLength)
-        repeat(beforeLength.coerceAtLeast(0)) {
-          dispatchKeyboardKey(KEYBOARD_KEY_BACKSPACE)
-        }
-        repeat(afterLength.coerceAtLeast(0)) {
-          dispatchKeyboardKey(KEYBOARD_KEY_DELETE)
-        }
-        return handled
-      }
-
-      override fun sendKeyEvent(event: KeyEvent): Boolean {
-        if (event.action != KeyEvent.ACTION_DOWN) {
-          return super.sendKeyEvent(event)
-        }
-
-        when (event.keyCode) {
-          KeyEvent.KEYCODE_DEL -> {
-            dispatchKeyboardKey(KEYBOARD_KEY_BACKSPACE)
-            return true
-          }
-          KeyEvent.KEYCODE_FORWARD_DEL -> {
-            dispatchKeyboardKey(KEYBOARD_KEY_DELETE)
-            return true
-          }
-          KeyEvent.KEYCODE_ENTER -> {
-            dispatchKeyboardKey(KEYBOARD_KEY_ENTER)
-            return true
-          }
-        }
-
-        return super.sendKeyEvent(event)
-      }
-
-      override fun performEditorAction(actionCode: Int): Boolean {
-        if (!inputMethod.multiline) {
-          dispatchKeyboardKey(KEYBOARD_KEY_ENTER)
-          return true
-        }
-        return super.performEditorAction(actionCode)
-      }
-
-      override fun setSelection(start: Int, end: Int): Boolean {
-        Selection.setSelection(
-          imeEditable,
-          start.coerceIn(0, imeEditable.length),
-          end.coerceIn(0, imeEditable.length)
-        )
-        return true
-      }
-    }
-  }
-
-  override fun onKeyPreIme(keyCode: Int, event: KeyEvent): Boolean {
-    if (
-      keyCode == KeyEvent.KEYCODE_BACK &&
-      event.action == KeyEvent.ACTION_UP &&
-      activeInputMethod != null
-    ) {
-      dismissInputMethod()
-      // Consume hardware-back here because older Android versions can also dispatch the same
-      // back action through OnBackPressedDispatcher while the IME is visible.
-      return true
-    }
-    return super.onKeyPreIme(keyCode, event)
-  }
-
-  private fun currentDensity(): Float = resources.displayMetrics.density
 
   private fun handleWindowInsets(insets: WindowInsetsCompat) {
     val imeBottomInset =
@@ -737,344 +399,27 @@ class ExplorerView : FrameLayout {
         0
       }
     post {
-      if (disposed) {
+      if (isDisposed) {
         return@post
       }
 
-      viewportInsetsController.onImeInsetChanged(imeBottomInset)?.let { viewport ->
-        dispatchHostEvents(binding.resizeSurface(viewport.width, viewport.height, currentDensity()))
-        scheduleFrameCallback()
-      }
+      applyImeBottomInset(imeBottomInset)
     }
   }
 
   private fun dialogHostContext(): Context =
     (context as? ThemedReactContext)?.currentActivity ?: context
 
-  private fun handleInputMethodRequested(event: ExplorerHostEvent.InputMethodRequested) {
-    activeInputMethod = event
+  override fun showInputPicker(event: ExplorerHostEvent.InputMethodRequested) {
+    inputPickerDialogs.show(event)
+  }
+
+  override fun dismissInputPicker() {
+    inputPickerDialogs.dismiss()
+  }
+
+  override fun onInputMethodStateChanged() {
     updateBackPressedCallback()
-    if (ExplorerInputPickerValues.isPickerInputType(event.type)) {
-      if (!isFocused) {
-        requestFocus()
-      }
-      inputMethodManager()?.hideSoftInputFromWindow(windowToken, 0)
-      inputMethodManager()?.restartInput(this)
-      if (activeInputPickerId != event.inputMethodId || activeInputPickerDialog == null) {
-        dismissActiveInputPicker()
-        showInputPicker(event)
-      }
-      return
-    }
-
-    dismissActiveInputPicker()
-    syncEditableFromInputMethod(event)
-    if (!isFocused) {
-      requestFocus()
-    }
-    inputMethodManager()?.restartInput(this)
-    if (event.allowVirtualKeyboard) {
-      post {
-        inputMethodManager()?.showSoftInput(this, InputMethodManager.SHOW_IMPLICIT)
-        ViewCompat.requestApplyInsets(this)
-      }
-    }
-  }
-
-  private fun handleInputMethodDismissed(event: ExplorerHostEvent.InputMethodDismissed) {
-    if (activeInputMethod?.inputMethodId != event.inputMethodId) {
-      return
-    }
-
-    clearActiveInputMethodUi()
-    updateBackPressedCallback()
-    ViewCompat.requestApplyInsets(this)
-  }
-
-  private fun syncEditableFromInputMethod(event: ExplorerHostEvent.InputMethodRequested) {
-    imeEditable.replace(0, imeEditable.length, event.text)
-    val selection = (event.insertionPoint ?: event.text.length).coerceIn(0, imeEditable.length)
-    Selection.setSelection(imeEditable, selection)
-  }
-
-  private fun editorInputType(inputMethod: ExplorerHostEvent.InputMethodRequested): Int {
-    var inputType =
-      when (inputMethod.type) {
-        "email" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
-        "number" -> InputType.TYPE_CLASS_NUMBER
-        "password" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        "search" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
-        "tel" -> InputType.TYPE_CLASS_PHONE
-        "text" -> InputType.TYPE_CLASS_TEXT
-        "url" -> InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
-        else -> InputType.TYPE_CLASS_TEXT
-      }
-    if (inputMethod.multiline) {
-      inputType = inputType or InputType.TYPE_TEXT_FLAG_MULTI_LINE
-    }
-    return inputType
-  }
-
-  private fun inputMethodManager(): InputMethodManager? =
-    context.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-
-  private fun showInputPicker(event: ExplorerHostEvent.InputMethodRequested) {
-    when (event.type) {
-      "color" -> showColorPicker(event)
-      "date" -> showDatePicker(event)
-      "datetime-local" -> showDateTimeLocalPicker(event)
-      "month" -> showMonthPicker(event)
-      "time" -> showTimePicker(event)
-      "week" -> showWeekPicker(event)
-      else -> Unit
-    }
-  }
-
-  private fun showColorPicker(event: ExplorerHostEvent.InputMethodRequested) {
-    var selectedColor = ExplorerInputPickerValues.initialColorValue(event.text)
-    val padding = dp(16)
-    val preview =
-      View(context).apply {
-        layoutParams = LinearLayout.LayoutParams(
-          LayoutParams.MATCH_PARENT,
-          dp(48)
-        )
-        setBackgroundColor(Color.rgb(selectedColor.red, selectedColor.green, selectedColor.blue))
-      }
-    val valueLabel =
-      TextView(context).apply {
-        text = selectedColor.hex()
-        setPadding(0, dp(12), 0, dp(8))
-      }
-    val container =
-      LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(padding, padding, padding, 0)
-        addView(preview)
-        addView(valueLabel)
-      }
-    fun updateSelectedColor(color: ExplorerColorValue) {
-      selectedColor = color
-      valueLabel.text = color.hex()
-      preview.setBackgroundColor(Color.rgb(color.red, color.green, color.blue))
-    }
-    container.addView(createColorSlider("Red", selectedColor.red) { value ->
-      updateSelectedColor(selectedColor.copy(red = value))
-    })
-    container.addView(createColorSlider("Green", selectedColor.green) { value ->
-      updateSelectedColor(selectedColor.copy(green = value))
-    })
-    container.addView(createColorSlider("Blue", selectedColor.blue) { value ->
-      updateSelectedColor(selectedColor.copy(blue = value))
-    })
-
-    val dialog =
-      AlertDialog.Builder(dialogHostContext())
-        .setTitle("Pick a color")
-        .setView(container)
-        .setPositiveButton(android.R.string.ok) { _, _ ->
-          commitInputMethodValue(selectedColor.hex())
-          dismissInputMethod()
-        }
-        .setNegativeButton(android.R.string.cancel) { _, _ ->
-          dismissInputMethod()
-        }
-        .create()
-    dialog.setOnCancelListener {
-      dismissInputMethod()
-    }
-    showInputPickerDialog(event.inputMethodId, dialog)
-  }
-
-  private fun createColorSlider(
-    label: String,
-    initialValue: Int,
-    onChanged: (Int) -> Unit
-  ): View =
-    LinearLayout(context).apply {
-      orientation = LinearLayout.VERTICAL
-      addView(
-        TextView(context).apply {
-          text = "$label: $initialValue"
-        }
-      )
-      val sliderLabel = getChildAt(0) as TextView
-      addView(
-        SeekBar(context).apply {
-          max = 255
-          progress = initialValue
-          setOnSeekBarChangeListener(
-            object : SeekBar.OnSeekBarChangeListener {
-              override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
-                sliderLabel.text = "$label: $progress"
-                onChanged(progress)
-              }
-
-              override fun onStartTrackingTouch(seekBar: SeekBar?) = Unit
-
-              override fun onStopTrackingTouch(seekBar: SeekBar?) = Unit
-            }
-          )
-        }
-      )
-    }
-
-  private fun showDatePicker(event: ExplorerHostEvent.InputMethodRequested) {
-    val initialDate = ExplorerInputPickerValues.initialDate(event.text, LocalDate.now())
-    val dialog =
-      createDatePickerDialog("Pick a date", initialDate) { selectedDate ->
-        commitInputMethodValue(ExplorerInputPickerValues.formatDate(selectedDate))
-        dismissInputMethod()
-      }
-    showInputPickerDialog(event.inputMethodId, dialog)
-  }
-
-  private fun showDateTimeLocalPicker(event: ExplorerHostEvent.InputMethodRequested) {
-    val initialDateTime = ExplorerInputPickerValues.initialDateTimeLocal(event.text, LocalDateTime.now())
-    val dateDialog =
-      createDatePickerDialog("Pick a date", initialDateTime.toLocalDate()) { selectedDate ->
-        post {
-          if (disposed || activeInputMethod?.inputMethodId != event.inputMethodId) {
-            return@post
-          }
-          val timeDialog =
-            createTimePickerDialog("Pick a time", initialDateTime.toLocalTime()) { selectedTime ->
-              commitInputMethodValue(
-                ExplorerInputPickerValues.formatDateTimeLocal(LocalDateTime.of(selectedDate, selectedTime))
-              )
-              dismissInputMethod()
-            }
-          showInputPickerDialog(event.inputMethodId, timeDialog)
-        }
-      }
-    showInputPickerDialog(event.inputMethodId, dateDialog)
-  }
-
-  private fun showMonthPicker(event: ExplorerHostEvent.InputMethodRequested) {
-    val initialMonth = ExplorerInputPickerValues.initialMonth(event.text, YearMonth.now())
-    val dialog =
-      createDatePickerDialog(
-        title = "Pick a month",
-        initialDate = initialMonth.atDay(1),
-        hideDay = true
-      ) { selectedDate ->
-        commitInputMethodValue(
-          ExplorerInputPickerValues.formatMonth(YearMonth.of(selectedDate.year, selectedDate.month))
-        )
-        dismissInputMethod()
-      }
-    showInputPickerDialog(event.inputMethodId, dialog)
-  }
-
-  private fun showTimePicker(event: ExplorerHostEvent.InputMethodRequested) {
-    val initialTime = ExplorerInputPickerValues.initialTime(event.text, LocalTime.now())
-    val dialog =
-      createTimePickerDialog("Pick a time", initialTime) { selectedTime ->
-        commitInputMethodValue(ExplorerInputPickerValues.formatTime(selectedTime))
-        dismissInputMethod()
-      }
-    showInputPickerDialog(event.inputMethodId, dialog)
-  }
-
-  private fun showWeekPicker(event: ExplorerHostEvent.InputMethodRequested) {
-    val initialDate = ExplorerInputPickerValues.initialWeekDate(event.text, LocalDate.now())
-    val dialog =
-      createDatePickerDialog("Pick a week", initialDate) { selectedDate ->
-        commitInputMethodValue(ExplorerInputPickerValues.formatWeek(selectedDate))
-        dismissInputMethod()
-      }
-    showInputPickerDialog(event.inputMethodId, dialog)
-  }
-
-  private fun createDatePickerDialog(
-    title: String,
-    initialDate: LocalDate,
-    hideDay: Boolean = false,
-    onDatePicked: (LocalDate) -> Unit
-  ): DatePickerDialog =
-    DatePickerDialog(
-      dialogHostContext(),
-      { _, year, monthOfYear, dayOfMonth ->
-        onDatePicked(LocalDate.of(year, monthOfYear + 1, dayOfMonth))
-      },
-      initialDate.year,
-      initialDate.monthValue - 1,
-      initialDate.dayOfMonth
-    ).apply {
-      setTitle(title)
-      setButton(DialogInterface.BUTTON_NEGATIVE, context.getString(android.R.string.cancel)) { _, _ ->
-        dismissInputMethod()
-      }
-      setOnCancelListener {
-        dismissInputMethod()
-      }
-      if (hideDay) {
-        val dayFieldId = Resources.getSystem().getIdentifier("day", "id", "android")
-        datePicker.findViewById<View>(dayFieldId)?.visibility = View.GONE
-      }
-    }
-
-  private fun createTimePickerDialog(
-    title: String,
-    initialTime: LocalTime,
-    onTimePicked: (LocalTime) -> Unit
-  ): TimePickerDialog =
-    TimePickerDialog(
-      dialogHostContext(),
-      { _, hourOfDay, minute ->
-        onTimePicked(LocalTime.of(hourOfDay, minute))
-      },
-      initialTime.hour,
-      initialTime.minute,
-      true
-    ).apply {
-      setTitle(title)
-      setButton(DialogInterface.BUTTON_NEGATIVE, context.getString(android.R.string.cancel)) { _, _ ->
-        dismissInputMethod()
-      }
-      setOnCancelListener {
-        dismissInputMethod()
-      }
-    }
-
-  private fun showInputPickerDialog(inputMethodId: String, dialog: AlertDialog) {
-    activeInputPickerId = inputMethodId
-    activeInputPickerDialog = dialog
-    dialog.setOnDismissListener {
-      if (activeInputPickerDialog === dialog) {
-        activeInputPickerDialog = null
-        activeInputPickerId = null
-      }
-    }
-    dialog.show()
-  }
-
-  private fun dismissActiveInputPicker() {
-    val dialog = activeInputPickerDialog ?: return
-    activeInputPickerDialog = null
-    activeInputPickerId = null
-    dialog.setOnDismissListener(null)
-    dialog.setOnCancelListener(null)
-    dialog.dismiss()
-  }
-
-  private fun clearActiveInputMethodUi() {
-    dismissActiveInputPicker()
-    activeInputMethod = null
-    imeEditable.clear()
-    inputMethodManager()?.hideSoftInputFromWindow(windowToken, 0)
-    inputMethodManager()?.restartInput(this)
-    updateBackPressedCallback()
-  }
-
-  private fun syncBackendFocusState(focused: Boolean) {
-    if (disposed || backendHasFocus == focused) {
-      return
-    }
-
-    backendHasFocus = focused
-    dispatchHostEvents(if (focused) binding.focus() else binding.blur())
-    scheduleFrameCallback()
   }
 
   private fun backPressedDispatcherOwner(): OnBackPressedDispatcherOwner? =
@@ -1095,7 +440,7 @@ class ExplorerView : FrameLayout {
 
   private fun updateBackPressedCallback() {
     backPressedCallback.isEnabled =
-      !disposed && (activeInputMethod != null || (canGoBackInHost && isFocused))
+      !isDisposed && (hasActiveInputMethod || (canGoBackInHost && isFocused))
   }
 
   private fun handleSelectElementRequested(event: ExplorerHostEvent.SelectElementRequested) {
@@ -1574,7 +919,7 @@ class ExplorerView : FrameLayout {
       ?.optString("evaluationId")
       ?.takeIf { it.isNotBlank() }
 
-  private fun isJavaScriptEvaluationDispatchReady(): Boolean = !disposed && isFrameLoopActive
+  private fun isJavaScriptEvaluationDispatchReady(): Boolean = !isDisposed && isFrameLoopActive
 
   private fun javascriptEvaluationErrorTypeForControllerStatus(status: Int): String =
     when (status) {
@@ -1696,7 +1041,7 @@ class ExplorerView : FrameLayout {
     Thread {
       val copiedPaths = copySelectedUrisToCache(selectedUris)
       post {
-        if (disposed || activeFilePicker?.filePickerId != pendingFilePicker.filePickerId) {
+        if (isDisposed || activeFilePicker?.filePickerId != pendingFilePicker.filePickerId) {
           return@post
         }
         if (copiedPaths == null) {
@@ -1908,25 +1253,6 @@ class ExplorerView : FrameLayout {
     filePickerListenerRegistered = false
   }
 
-  private fun dispatchImeComposition(state: Int, text: String) {
-    dispatchHostEvents(binding.dispatchImeComposition(state, text))
-    scheduleFrameCallback()
-  }
-
-  private fun commitInputMethodValue(text: String) {
-    dispatchImeComposition(IME_COMPOSITION_END, text)
-  }
-
-  private fun dismissInputMethod() {
-    dispatchHostEvents(binding.dismissInputMethod())
-    scheduleFrameCallback()
-  }
-
-  private fun dispatchKeyboardKey(key: Int) {
-    dispatchHostEvents(binding.dispatchKeyboardKey(key))
-    scheduleFrameCallback()
-  }
-
   private fun showSimpleDialog(event: ExplorerHostEvent.SimpleDialogRequested) {
     dismissDialog(event.dialogId)
 
@@ -2020,36 +1346,12 @@ class ExplorerView : FrameLayout {
     eventDispatcher: com.facebook.react.uimanager.events.EventDispatcher,
     surfaceId: Int
   ) {
-    if (controllerReadyDispatched || disposed || id == View.NO_ID) {
+    if (controllerReadyDispatched || isDisposed || id == View.NO_ID) {
       return
     }
 
     val controllerHandle = binding.controllerHandle() ?: return
     controllerReadyDispatched = true
     eventDispatcher.dispatchEvent(ExplorerControllerReadyEvent(surfaceId, id, controllerHandle))
-  }
-
-  private fun startFrameLoop() {
-    isFrameLoopActive = true
-    scheduleFrameCallback()
-  }
-
-  private fun scheduleFrameCallback() {
-    if (disposed || !isFrameLoopActive || frameCallbackPosted) {
-      return
-    }
-
-    frameCallbackPosted = true
-    Choreographer.getInstance().postFrameCallback(frameCallback)
-  }
-
-  private fun stopFrameLoop() {
-    isFrameLoopActive = false
-    if (!frameCallbackPosted) {
-      return
-    }
-
-    Choreographer.getInstance().removeFrameCallback(frameCallback)
-    frameCallbackPosted = false
   }
 }

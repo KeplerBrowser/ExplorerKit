@@ -42,7 +42,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, and `host` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). On iOS, `IosViewHost` runs system WebKit views in app-owned `UIView`s; see [iOS system WebKit](capabilities.md#ios-system-webkit-rust). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
-| `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, which shows no UI. | The public Rust API or React Native APIs |
+| `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
 | `explorerkit-host-desktop` | A private C boundary that lets the React Native macOS adapter create, attach, command, update, drain, and destroy a Rust-owned Servo host | View ownership, React Native APIs, or any stable ABI promise |
 | `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
@@ -115,9 +115,11 @@ every Android app:
 
 - It runs `cargo ndk` for `arm64-v8a` and `x86_64` and packages
   `libexplorerkit_host_android.so` and `libc++_shared.so` into one release AAR.
-- It holds the shared Kotlin layer: `JniServoHost`, `ExplorerViewBinding`,
-  `ExplorerSurfaceLifecycleCoordinator`, `ExplorerHostEventBridge` (event
-  decoding), and `ExplorerInputPickerValues`.
+- It holds the shared Kotlin layer: `ExplorerHostView` (the shared view),
+  `ExplorerInputPickerDialogs` (optional picker dialogs), `JniServoHost`,
+  `ExplorerViewBinding`, `ExplorerSurfaceLifecycleCoordinator`,
+  `ExplorerHostEventBridge` (event decoding), and
+  `ExplorerInputPickerValues`.
 - The React Native adapter and both Kotlin examples use it.
 
 It is repository-local and not a stable Kotlin SDK. Android host and JNI code
@@ -131,7 +133,7 @@ should grow here, not in the React Native package or the examples.
 | Path | Contents |
 | --- | --- |
 | `src/ExplorerView.tsx`, `src/ExplorerViewNativeComponent.ts` | The `<ExplorerView>` component and its Fabric Codegen spec |
-| `android/` | The Kotlin Fabric view (`ExplorerView.kt`) above the Android Gradle module, plus the staged AAR in `android/libs/` |
+| `android/` | The Kotlin Fabric view (`ExplorerView.kt`), a subclass of the Android Gradle module's `ExplorerHostView`, plus the staged AAR in `android/libs/` |
 | `ios/` | The UIKit/WebKit adapter (`ExplorerView.mm`) and the prebuilt `ExplorerKitController.xcframework` |
 | `macos/` | The AppKit adapter, used only from source (not in the npm package) |
 | `scripts/` | Packaging and validation scripts |

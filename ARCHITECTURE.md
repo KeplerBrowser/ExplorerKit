@@ -163,13 +163,13 @@ Native Rust app
 
 React Native on Android
   → react-native-explorerkit (ExplorerView.kt)
-  → Android Gradle module (ExplorerViewBinding, JNI)
+  → Android Gradle module (ExplorerHostView, ExplorerViewBinding, JNI)
   → explorerkit-host-android
   → explorerkit-embedder
   → Servo
 
 Kotlin app on Android
-  → Android Gradle module (ExplorerViewBinding, JNI)
+  → Android Gradle module (ExplorerHostView, ExplorerViewBinding, JNI)
   → explorerkit-host-android
   → explorerkit-embedder
   → Servo

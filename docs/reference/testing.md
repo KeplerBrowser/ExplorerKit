@@ -604,6 +604,7 @@ These need the Android setup from [Get started](../getting-started.md#android-re
 | Rust host crate | `cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android --locked` |
 | Build and verify the AAR, then copy it into the package | `examples/react-native-app/android/gradlew -p examples/react-native-app/android :explorerkit-host-android:stageReactNativeExplorerKitReleaseAar` |
 | React Native example build | `bun run --cwd examples/react-native-app build:android` |
+| Shared Android module unit tests | `examples/react-native-app/android/gradlew -p examples/react-native-app/android :explorerkit-host-android:testDebugUnitTest` |
 | React Native adapter unit tests | `bun run --cwd packages/react-native-explorerkit test:native:android` |
 | Kotlin browser example build | `examples/react-native-app/android/gradlew -p examples/android-kotlin-browser :app:assembleDebug` |
 | Bare Android example build | `examples/react-native-app/android/gradlew -p examples/android-native-example :app:assembleDebug` |
