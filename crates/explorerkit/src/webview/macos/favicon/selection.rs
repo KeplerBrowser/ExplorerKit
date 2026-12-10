@@ -11,7 +11,7 @@ pub(super) struct Key {
     pub attributes: BTreeMap<String, String>,
 }
 
-pub(in crate::webview::macos) struct Pending {
+pub(in crate::webview) struct Pending {
     pub(super) key: Option<Key>,
     pub(super) decision: RcBlock<dyn Fn(*mut DataCompletion)>,
 }
@@ -39,7 +39,7 @@ struct Record {
 }
 
 #[derive(Default)]
-pub(in crate::webview::macos) struct Selection {
+pub(in crate::webview) struct Selection {
     metadata: Metadata,
     pending: Vec<Pending>,
     best: Option<(u32, usize)>,
@@ -113,14 +113,14 @@ impl Selection {
         }
     }
 
-    pub(in crate::webview::macos) fn retire(&mut self) -> Vec<Pending> {
+    pub(in crate::webview) fn retire(&mut self) -> Vec<Pending> {
         self.metadata = Metadata::NotStarted;
         self.best = None;
         std::mem::take(&mut self.pending)
     }
 }
 
-pub(in crate::webview::macos) fn decline(pending: Vec<Pending>) {
+pub(in crate::webview) fn decline(pending: Vec<Pending>) {
     for request in pending {
         request.decision.call((std::ptr::null_mut(),));
     }

@@ -1,7 +1,7 @@
 //! ExplorerKit's own WebKit navigation delegate and title observer for one view.
 //!
-//! Imports no AppKit types, only WebKit and Foundation; it still reports
-//! through the macOS host's callback sink.
+//! Imports no AppKit types, only WebKit and Foundation; it reports through the
+//! system view's callback sink.
 //!
 //! Navigation policy follows Servo's: a navigation the page starts is reported
 //! as `NavigationRequested` and waits for the app's answer. Native decision
@@ -27,7 +27,7 @@ use objc2_web_kit::{
 
 use super::{HistorySnapshot, HostError, SystemCallbackSink};
 
-pub(super) struct NavigationState {
+pub(in crate::webview) struct NavigationState {
     sink: SystemCallbackSink,
     // WebKit can retain delegates; this object never owns the view.
     view: Weak<WKWebView>,
@@ -38,7 +38,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = NavigationState]
-    pub(super) struct SystemNavigationDelegate;
+    pub(in crate::webview) struct SystemNavigationDelegate;
 
     unsafe impl NSObjectProtocol for SystemNavigationDelegate {}
 
@@ -219,14 +219,17 @@ fn asks_app(sink: &SystemCallbackSink, action: &WKNavigationAction, url: &str) -
 
 /// A main-frame load the app started with `load_url` or `reload`.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum AppNavigation {
+pub(in crate::webview) enum AppNavigation {
     /// The URL as WebKit will report it in the navigation action.
     Load(String),
     Reload,
 }
 
 /// Records a load the app is about to start, so its decision is not asked.
-pub(super) fn expect_app_navigation(sink: &SystemCallbackSink, navigation: AppNavigation) {
+pub(in crate::webview) fn expect_app_navigation(
+    sink: &SystemCallbackSink,
+    navigation: AppNavigation,
+) {
     if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
         state.app_navigations.push_back(navigation);
     }
@@ -256,7 +259,7 @@ fn app_started(queue: &mut VecDeque<AppNavigation>, kind: WKNavigationType, url:
 }
 
 /// WebKit's handler for one navigation; WebKit requires exactly one call.
-pub(super) struct Decision(Option<RcBlock<dyn Fn(WKNavigationActionPolicy)>>);
+pub(in crate::webview) struct Decision(Option<RcBlock<dyn Fn(WKNavigationActionPolicy)>>);
 
 impl Decision {
     fn finish(mut self, allow: bool) {
@@ -302,7 +305,11 @@ fn ask(sink: &SystemCallbackSink, url: String, decision: Decision) {
 }
 
 /// Answers a pending navigation with Servo's checks and errors.
-pub(super) fn resolve(sink: &SystemCallbackSink, id: &str, allow: bool) -> Result<(), HostError> {
+pub(in crate::webview) fn resolve(
+    sink: &SystemCallbackSink,
+    id: &str,
+    allow: bool,
+) -> Result<(), HostError> {
     let decision = {
         let mut registry = sink.callbacks.borrow_mut();
         let state = registry.views.get_mut(&sink.target).ok_or_else(|| {
@@ -327,7 +334,7 @@ pub(super) fn resolve(sink: &SystemCallbackSink, id: &str, allow: bool) -> Resul
 /// WebKit does for a request nobody handles; the page is gone either way.
 /// Requests still queued for the app are withdrawn so it never sees an id
 /// whose answer can only fail.
-pub(super) fn retire(sink: &SystemCallbackSink, allow: bool) {
+pub(in crate::webview) fn retire(sink: &SystemCallbackSink, allow: bool) {
     let decisions: Vec<Decision> = {
         let mut registry = sink.callbacks.borrow_mut();
         let Some(state) = registry.views.get_mut(&sink.target) else {
@@ -358,7 +365,7 @@ pub(super) fn retire(sink: &SystemCallbackSink, allow: bool) {
 }
 
 /// Reads the back-forward list the way the iOS adapter reports it.
-pub(super) fn history(view: &WKWebView) -> HistorySnapshot {
+pub(in crate::webview) fn history(view: &WKWebView) -> HistorySnapshot {
     let url = |url: Retained<NSURL>| {
         url.absoluteString()
             .map(|url| url.to_string())
@@ -419,14 +426,14 @@ fn load_error(error: &NSError) -> Option<(Option<String>, i32, String)> {
     Some((url, code, message))
 }
 
-pub(super) struct Registration {
+pub(in crate::webview) struct Registration {
     view: Retained<WKWebView>,
     delegate: Retained<SystemNavigationDelegate>,
 }
 
 impl Registration {
     /// Replaces the view's navigation delegate before its first navigation.
-    pub(super) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Self {
+    pub(in crate::webview) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Self {
         let delegate = SystemNavigationDelegate::alloc(view.mtm()).set_ivars(NavigationState {
             sink,
             view: Weak::new(&view),
@@ -448,7 +455,7 @@ impl Registration {
         Self { view, delegate }
     }
 
-    pub(super) fn is_active(&self) -> bool {
+    pub(in crate::webview) fn is_active(&self) -> bool {
         self.delegate.ivars().depth.get() != 0
     }
 }

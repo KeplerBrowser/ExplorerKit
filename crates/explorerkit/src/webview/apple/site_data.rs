@@ -22,7 +22,7 @@ use objc2::{rc::Retained, MainThreadOnly};
 use objc2_foundation::{NSArray, NSHTTPCookie, NSSet, NSUUID};
 use objc2_web_kit::{WKWebsiteDataRecord, WKWebsiteDataStore, WKWebsiteDataTypeLocalStorage};
 
-use crate::surface::SurfaceEventLoopWaker;
+use super::Waker;
 
 mod committed_storage;
 
@@ -37,7 +37,7 @@ impl StorageRead {
     fn start(
         store: committed_storage::NamedStore,
         origins: Vec<SiteDataOrigin>,
-        wake: SurfaceEventLoopWaker,
+        wake: Waker,
     ) -> Result<Self, ()> {
         let (sender, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -81,7 +81,7 @@ impl Drop for StorageRead {
 
 type Inbox<T> = Rc<RefCell<Option<T>>>;
 
-fn reply<T>(sink: &Weak<RefCell<Option<T>>>, wake: &SurfaceEventLoopWaker, value: T) {
+fn reply<T>(sink: &Weak<RefCell<Option<T>>>, wake: &Waker, value: T) {
     if let Some(inbox) = sink.upgrade() {
         *inbox.borrow_mut() = Some(value);
         wake();
@@ -95,21 +95,21 @@ enum Pending {
     Read(StorageRead),
 }
 
-pub(super) struct Capture {
+pub(in crate::webview) struct Capture {
     store: Retained<WKWebsiteDataStore>,
     completion: Option<SiteDataCompletion<SiteDataSnapshot>>,
     snapshot: SiteDataSnapshot,
     origins: Vec<SiteDataOrigin>,
     pending: Option<Pending>,
     materialized: bool,
-    wake: SurfaceEventLoopWaker,
+    wake: Waker,
 }
 
 impl Capture {
-    pub(super) fn new(
+    pub(in crate::webview) fn new(
         store: Retained<WKWebsiteDataStore>,
         selection: SiteDataSelection,
-        wake: SurfaceEventLoopWaker,
+        wake: Waker,
     ) -> (SiteDataOperation<SiteDataSnapshot>, Option<Self>) {
         let (operation, completion) = operation_pair(wake.clone());
         let mut capture = Self {
@@ -131,7 +131,7 @@ impl Capture {
             let wake = capture.wake.clone();
             let callback = RcBlock::new(move |array: NonNull<NSArray<NSHTTPCookie>>| {
                 if sink.strong_count() != 0 {
-                    // SAFETY: WebKit supplies this array on AppKit's thread.
+                    // SAFETY: WebKit supplies this array on the main thread.
                     let cookies = unsafe { array.as_ref() }
                         .iter()
                         .map(|cookie| read_cookie(&cookie))
@@ -140,7 +140,7 @@ impl Capture {
                 }
             });
             capture.pending = Some(Pending::Cookies(inbox));
-            // SAFETY: The store and callback belong to AppKit's thread.
+            // SAFETY: The store and callback belong to the main thread.
             unsafe { capture.store.httpCookieStore().getAllCookies(&callback) };
         } else {
             capture.verify_store();
@@ -154,7 +154,7 @@ impl Capture {
             self.succeed(Vec::new());
             return;
         }
-        // SAFETY: Admission retained and verified this named store on AppKit's thread.
+        // SAFETY: Admission retained and verified this named store on the main thread.
         let Some(identifier) = (unsafe { self.store.identifier() }) else {
             self.fail(SiteDataErrorKind::NativeRead);
             return;
@@ -165,7 +165,7 @@ impl Capture {
         let wake = self.wake.clone();
         let callback = RcBlock::new(move |array: NonNull<NSArray<NSUUID>>| {
             if sink.strong_count() != 0 {
-                // SAFETY: WebKit supplies the UUIDs on AppKit's thread.
+                // SAFETY: WebKit supplies the UUIDs on the main thread.
                 let found = unsafe { array.as_ref() }
                     .iter()
                     .any(|id| id.as_bytes() == expected);
@@ -195,7 +195,7 @@ impl Capture {
         // A fresh named store can exist before the network process has
         // created its storage layout. Fetch metadata to start that process.
         // The returned records supply neither values nor evidence of emptiness.
-        // SAFETY: The store and callback belong to AppKit's thread.
+        // SAFETY: The store and callback belong to the main thread.
         unsafe {
             self.store.fetchDataRecordsOfTypes_completionHandler(
                 &NSSet::from_slice(&[WKWebsiteDataTypeLocalStorage]),
@@ -205,7 +205,7 @@ impl Capture {
     }
 
     fn begin_storage(&mut self) {
-        // SAFETY: Admission retained and verified this named store on AppKit's thread.
+        // SAFETY: Admission retained and verified this named store on the main thread.
         let Some(identifier) = (unsafe { self.store.identifier() }) else {
             self.fail(SiteDataErrorKind::NativeRead);
             return;
@@ -218,7 +218,7 @@ impl Capture {
         }
     }
 
-    pub(super) fn pump(&mut self) -> bool {
+    pub(in crate::webview) fn pump(&mut self) -> bool {
         let Some(completion) = &self.completion else {
             return true;
         };

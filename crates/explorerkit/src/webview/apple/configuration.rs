@@ -6,7 +6,7 @@ use objc2_web_kit::{WKProcessPool, WKWebView, WKWebViewConfiguration, WKWebsiteD
     dead_code,
     reason = "The standalone configuration test only uses the context type."
 )]
-pub(super) fn named_stores_available() -> bool {
+pub(crate) fn named_stores_available() -> bool {
     AnyClass::get(c"WKWebsiteDataStore")
         .is_some_and(|class| class.class_method(sel!(dataStoreForIdentifier:)).is_some())
 }
@@ -15,11 +15,11 @@ pub(super) fn named_stores_available() -> bool {
     dead_code,
     reason = "The standalone configuration test only uses the context type."
 )]
-pub(super) fn selected_store(
+pub(crate) fn selected_store(
     view: &WKWebView,
     expected: [u8; 16],
 ) -> Option<Retained<WKWebsiteDataStore>> {
-    // SAFETY: The live view and its configuration belong to AppKit's thread.
+    // SAFETY: The live view and its configuration belong to the main thread.
     // The caller has checked that named stores are available on this system.
     unsafe {
         let store = view.configuration().websiteDataStore();
@@ -30,15 +30,15 @@ pub(super) fn selected_store(
 
 // WKProcessPool still owns WebKit's font-map cache on the supported native path.
 #[allow(deprecated)]
-pub(super) struct SystemWebViewContext {
+pub(crate) struct SystemWebViewContext {
     process_pool: Retained<WKProcessPool>,
     website_data_store: Retained<WKWebsiteDataStore>,
 }
 
 #[allow(deprecated)]
 impl SystemWebViewContext {
-    pub(super) fn from_configuration(configuration: &WKWebViewConfiguration) -> Self {
-        // SAFETY: The configuration and its retained objects belong to AppKit's thread.
+    pub(crate) fn from_configuration(configuration: &WKWebViewConfiguration) -> Self {
+        // SAFETY: The configuration and its retained objects belong to the main thread.
         unsafe {
             Self {
                 process_pool: configuration.processPool(),
@@ -47,8 +47,8 @@ impl SystemWebViewContext {
         }
     }
 
-    pub(super) fn configuration(&self) -> Retained<WKWebViewConfiguration> {
-        // SAFETY: All objects are retained on AppKit's thread. Only the native pool
+    pub(crate) fn configuration(&self) -> Retained<WKWebViewConfiguration> {
+        // SAFETY: All objects are retained on the main thread. Only the native pool
         // and selected store are shared; preferences and content controllers stay fresh.
         unsafe {
             let configuration = WKWebViewConfiguration::new(self.process_pool.mtm());

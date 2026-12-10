@@ -11,6 +11,11 @@ pub mod linux;
 /// WebView2 child views for app-owned Win32 windows.
 pub mod windows;
 
+// The system WebKit view core shared by Apple hosts. Only the macOS host uses
+// it so far.
+#[cfg(all(feature = "macos-webkit", target_os = "macos"))]
+mod apple;
+
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;

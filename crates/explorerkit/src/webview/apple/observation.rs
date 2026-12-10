@@ -1,4 +1,4 @@
-//! Native state notifications for one concrete AppKit view lifetime.
+//! Native state notifications for one concrete system view lifetime.
 
 use std::ffi::c_void;
 
@@ -16,7 +16,7 @@ use objc2_web_kit::WKWebView;
 
 use super::SystemCallbackSink;
 
-pub(super) struct Observation {
+pub(in crate::webview) struct Observation {
     sink: SystemCallbackSink,
     // WebKit can retain callback objects; the sink and observer never own the view.
     view: Weak<WKWebView>,
@@ -26,7 +26,7 @@ define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Observation]
-    pub(super) struct Observer;
+    pub(in crate::webview) struct Observer;
 
     unsafe impl NSObjectProtocol for Observer {}
 
@@ -45,7 +45,7 @@ define_class!(
             }
             let Some(view) = state.view.load() else { return; };
             // SAFETY: WKWebView declares these properties KVO compliant. Both
-            // prior and post notifications run on its AppKit owning thread.
+            // prior and post notifications run on its owning main thread.
             let (url, navigation) = unsafe {
                 (
                     view.URL().and_then(|url| url.absoluteString()).map(|url| url.to_string()),
@@ -64,13 +64,13 @@ define_class!(
 
 const KEYS: [&str; 4] = ["URL", "loading", "canGoBack", "canGoForward"];
 
-pub(super) struct Registration {
+pub(in crate::webview) struct Registration {
     observer: Retained<Observer>,
     view: Retained<WKWebView>,
 }
 
 impl Registration {
-    pub(super) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Self {
+    pub(in crate::webview) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Self {
         let observer = Observer::alloc(view.mtm()).set_ivars(Observation {
             sink,
             view: Weak::new(&view),

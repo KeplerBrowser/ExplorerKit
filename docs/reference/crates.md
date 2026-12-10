@@ -71,7 +71,8 @@ not a semver-stable SDK yet.
 | `explorerkit-embedder/src/servo_adapter.rs` | Servo-free state for translating delegate calls into ExplorerKit events |
 | `explorerkit/src/surface_host.rs` | `SurfaceHost`: Servo rendering contexts for native and offscreen targets |
 | `explorerkit/src/surface/macos/exportable.rs` | The macOS exportable `RenderingContext` and its IOSurface pool |
-| `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view |
+| `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view, and the AppKit shell for system views |
+| `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, using only Foundation and WebKit types and no private WebKit interfaces |
 | `explorerkit-host-android/src/android_backend.rs` | Android rendering context, clipboard, and platform services |
 
 The Servo APIs ExplorerKit builds on:

@@ -3,8 +3,6 @@
 #[cfg(feature = "macos-webkit")]
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
-#[cfg(feature = "macos-webkit")]
-use std::collections::VecDeque;
 use std::rc::Rc;
 #[cfg(feature = "macos-webkit")]
 use std::rc::Weak;
@@ -13,13 +11,13 @@ use explorerkit_embedder::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
     SiteDataSnapshot, SiteDataWriteSummary,
 };
+#[cfg(feature = "macos-webkit")]
+use explorerkit_embedder::PopupCreated;
 use explorerkit_embedder::{
     ConfigurableHost, ContextMenuAction, Host, HostError, HostEvent, HostInputEvent,
     NewWebViewDecision, NewWebViewRequest, PopupRequestPolicy, SessionHandle, WebViewCommand,
     WebViewHandle, WebViewRegistrar,
 };
-#[cfg(feature = "macos-webkit")]
-use explorerkit_embedder::{JavaScriptEvaluationErrorKind, LoadStatusKind, PopupCreated};
 use explorerkit_host::{
     HostSurface, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceSize, SurfaceViewport,
 };
@@ -33,41 +31,32 @@ use raw_window_handle::HasWindowHandle;
 #[cfg(feature = "macos-webkit")]
 use raw_window_handle::{HandleError, RawWindowHandle, WindowHandle};
 
-#[cfg(feature = "macos-webkit")]
-use crate::surface::SurfaceEventLoopWaker;
 use crate::surface::{SurfaceFrame, SurfaceHostOptions};
 #[cfg(feature = "servo")]
 use crate::{input::KeyboardEvent, surface::SurfaceHost};
 
 #[cfg(feature = "macos-webkit")]
 mod appkit;
+// macOS-only: WebKit's favicon loading delegate is a private interface.
 #[cfg(feature = "macos-webkit")]
-mod configuration;
-#[cfg(feature = "macos-webkit")]
-mod dialogs;
-#[cfg(feature = "macos-webkit")]
-mod favicon;
-#[cfg(feature = "macos-webkit")]
-mod javascript;
+pub(in crate::webview) mod favicon;
 #[cfg(feature = "macos-webkit")]
 mod native_callbacks;
-#[cfg(feature = "macos-webkit")]
-mod navigation;
-#[cfg(feature = "macos-webkit")]
-mod observation;
-#[cfg(feature = "macos-webkit")]
-mod site_data;
 #[cfg(feature = "macos-webkit")]
 mod snapshot;
 
 #[cfg(feature = "macos-webkit")]
 pub use explorerkit_embedder::webkit_snapshot::{WebKitSnapshot, WebKitSnapshotRequest};
 
+// macOS-only: WebDriver automation drives private WebKit interfaces.
 #[cfg(feature = "macos-webkit-automation")]
 pub mod automation;
 
 #[cfg(feature = "macos-webkit")]
-use configuration::SystemWebViewContext;
+use super::apple::{
+    self, configuration, configuration::SystemWebViewContext, dialogs, javascript, navigation,
+    observation, site_data, NativeView, SystemCallbackSink, SystemCallbacks,
+};
 #[cfg(feature = "macos-webkit")]
 use native_callbacks::SystemUiDelegateRegistration;
 #[cfg(feature = "macos-webkit")]
@@ -75,9 +64,6 @@ use objc2_web_kit::{
     WKInactiveSchedulingPolicy, WKNavigationAction, WKWebView, WKWebViewConfiguration,
     WKWindowFeatures,
 };
-
-#[cfg(feature = "macos-webkit")]
-use javascript::{evaluation_event, NativeEvaluationError};
 
 /// Stable WKWebView website-data store identity supplied by the host.
 ///
@@ -261,449 +247,6 @@ pub trait AppKitViewDelegate: SurfaceDelegate {
     ) -> Result<NativeSurface<'_>, SurfaceError>;
 }
 
-#[cfg(feature = "macos-webkit")]
-type CallbackTarget = (u64, u64);
-
-#[cfg(feature = "macos-webkit")]
-struct SystemCallbacks {
-    views: HashMap<CallbackTarget, SystemCallbackState>,
-    wake: SurfaceEventLoopWaker,
-    #[cfg(feature = "macos-webkit-automation")]
-    lifetime_sequence: u64,
-    #[cfg(test)]
-    liveness_checks: Cell<usize>,
-}
-
-#[cfg(feature = "macos-webkit")]
-impl SystemCallbacks {
-    fn new(wake: SurfaceEventLoopWaker) -> Self {
-        Self {
-            views: HashMap::new(),
-            wake,
-            #[cfg(feature = "macos-webkit-automation")]
-            lifetime_sequence: 0,
-            #[cfg(test)]
-            liveness_checks: Cell::new(0),
-        }
-    }
-}
-
-#[derive(Default)]
-#[cfg(feature = "macos-webkit")]
-struct SystemCallbackState {
-    #[cfg(feature = "macos-webkit-automation")]
-    automation: automation::ViewState,
-    #[cfg(feature = "macos-webkit-automation")]
-    script_messages: std::rc::Weak<automation::script_messages::Registration>,
-    observed_url: Option<String>,
-    observed_navigation_state: Option<(bool, bool)>,
-    observed_history: Option<HistorySnapshot>,
-    /// Servo's pending-prompt state: navigation requests and page dialogs.
-    prompts: explorerkit_embedder::ServoAdapterState,
-    dialog: Option<dialogs::PendingDialog>,
-    next_dialog: u64,
-    navigation_decisions: HashMap<String, navigation::Decision>,
-    next_navigation: u64,
-    app_navigations: VecDeque<navigation::AppNavigation>,
-    events: VecDeque<HostEvent>,
-    document_ready: bool,
-    document_navigation_pending: bool,
-    next_request: u64,
-    pending: HashMap<String, u64>,
-    favicon_request: u64,
-    favicon_selection: favicon::Selection,
-    favicons: Option<favicon::IconState>,
-}
-
-#[cfg(feature = "macos-webkit")]
-impl SystemCallbackState {
-    fn retire_evaluations(&mut self, error: JavaScriptEvaluationErrorKind) {
-        for (id, _) in self.pending.drain() {
-            self.events.push_back(evaluation_event(id, Err(error)));
-        }
-    }
-}
-
-/// One native back-forward list reading, reported as `HistoryChanged`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg(feature = "macos-webkit")]
-struct HistorySnapshot {
-    entries: Vec<String>,
-    current: usize,
-    can_go_back: bool,
-    can_go_forward: bool,
-}
-
-#[derive(Clone)]
-#[cfg(feature = "macos-webkit")]
-struct SystemCallbackSink {
-    target: CallbackTarget,
-    callbacks: Rc<RefCell<SystemCallbacks>>,
-}
-
-#[cfg(feature = "macos-webkit")]
-impl SystemCallbackSink {
-    fn register(
-        callbacks: Rc<RefCell<SystemCallbacks>>,
-        webview: WebViewHandle,
-        generation: u64,
-    ) -> Self {
-        let target = (webview.raw(), generation);
-        {
-            let mut registry = callbacks.borrow_mut();
-            #[cfg(feature = "macos-webkit-automation")]
-            {
-                registry.lifetime_sequence += 1;
-                let born = registry.lifetime_sequence;
-                let state = &mut registry.views.entry(target).or_default().automation;
-                state.born = born;
-                state.handle = Some(webview);
-            }
-            #[cfg(not(feature = "macos-webkit-automation"))]
-            registry.views.entry(target).or_default();
-        }
-        Self { target, callbacks }
-    }
-
-    #[cfg(test)]
-    fn register_raw(
-        callbacks: Rc<RefCell<SystemCallbacks>>,
-        webview: u64,
-        generation: u64,
-    ) -> Self {
-        let target = (webview, generation);
-        callbacks.borrow_mut().views.entry(target).or_default();
-        Self { target, callbacks }
-    }
-
-    fn wake(&self) {
-        let wake = self.callbacks.borrow().wake.clone();
-        wake();
-    }
-
-    fn publish(&self, update: impl FnOnce(&mut SystemCallbackState) -> bool) {
-        {
-            let mut callbacks = self.callbacks.borrow_mut();
-            let Some(state) = callbacks.views.get_mut(&self.target) else {
-                return;
-            };
-            if !update(state) {
-                return;
-            }
-        }
-        self.wake();
-    }
-
-    fn push(&self, event: HostEvent) {
-        self.publish(|state| {
-            state.events.push_back(event);
-            true
-        });
-    }
-
-    fn document_committed(&self) {
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::script_messages::retire(self, "script message document changed");
-        let mut pending = Vec::new();
-        self.publish(|state| {
-            state.document_ready = true;
-            state.document_navigation_pending = false;
-            state.favicon_request = state.favicon_request.wrapping_add(1);
-            pending = state.favicon_selection.retire();
-            state.events.push_back(HostEvent::LoadStatusChanged {
-                status: LoadStatusKind::HeadParsed,
-            });
-            if let Some(favicons) = &mut state.favicons {
-                let favicon = favicons.observe(true, true);
-                state
-                    .events
-                    .push_back(HostEvent::FaviconChanged { favicon });
-            }
-            // Completion linearizes when it enters this queue. Already finalized
-            // results stay before HeadParsed, including across a same-URL reload.
-            state.retire_evaluations(JavaScriptEvaluationErrorKind::DocumentNotFound);
-            true
-        });
-        favicon::decline(pending);
-    }
-
-    fn load_started(&self) {
-        self.push(HostEvent::LoadStatusChanged {
-            status: LoadStatusKind::Started,
-        });
-    }
-
-    fn load_completed(&self) {
-        self.push(HostEvent::LoadStatusChanged {
-            status: LoadStatusKind::Complete,
-        });
-    }
-
-    /// A navigation failed before it committed a document.
-    fn load_failed(&self, url: Option<String>, code: i32, message: String) {
-        self.push(HostEvent::Error { url, code, message });
-    }
-
-    fn history_observed(&self, history: HistorySnapshot) {
-        self.publish(|state| {
-            if state.observed_history.as_ref() == Some(&history) {
-                return false;
-            }
-            if state.observed_history.is_none() && history.entries.is_empty() {
-                // Seed the empty reading a fresh view gives at attach.
-                state.observed_history = Some(history);
-                return false;
-            }
-            state.events.push_back(HostEvent::HistoryChanged {
-                entries: history.entries.clone(),
-                current: history.current,
-                can_go_back: history.can_go_back,
-                can_go_forward: history.can_go_forward,
-            });
-            state.observed_history = Some(history);
-            true
-        });
-    }
-
-    fn process_terminated(&self) {
-        navigation::retire(self, true);
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::script_messages::retire(self, "script message process terminated");
-        dialogs::retire(self);
-        let mut pending = Vec::new();
-        self.publish(|state| {
-            state.document_ready = false;
-            if let Some(favicons) = &mut state.favicons {
-                favicons.clear();
-            }
-            state.favicon_request = state.favicon_request.wrapping_add(1);
-            pending = state.favicon_selection.retire();
-            state.events.push_back(HostEvent::Crashed {
-                url: None,
-                reason: "WebKit web content process terminated".to_owned(),
-                backtrace: None,
-            });
-            state.retire_evaluations(JavaScriptEvaluationErrorKind::InternalError);
-            true
-        });
-        favicon::decline(pending);
-    }
-
-    fn begin_evaluation(&self, id: &str) -> Result<Option<u64>, HostError> {
-        let mut callbacks = self.callbacks.borrow_mut();
-        let state = callbacks
-            .views
-            .get_mut(&self.target)
-            .ok_or_else(|| HostError::new("system webview lifetime is no longer live"))?;
-        if id.trim().is_empty() {
-            return Err(HostError::new("JavaScript evaluation id must not be empty"));
-        }
-        if state.pending.contains_key(id) {
-            return Err(HostError::new(format!(
-                "JavaScript evaluation {id} is already pending in this webview"
-            )));
-        }
-        if !state.document_ready {
-            state.events.push_back(evaluation_event(
-                id,
-                Err(JavaScriptEvaluationErrorKind::WebViewNotReady),
-            ));
-            drop(callbacks);
-            self.wake();
-            return Ok(None);
-        }
-        state.next_request = state
-            .next_request
-            .checked_add(1)
-            .ok_or_else(|| HostError::new("JavaScript evaluation token space exhausted"))?;
-        let token = state.next_request;
-        state.pending.insert(id.to_owned(), token);
-        Ok(Some(token))
-    }
-
-    fn complete_evaluation(
-        &self,
-        id: &str,
-        token: u64,
-        result: Result<String, NativeEvaluationError>,
-    ) {
-        let mut pending = Vec::new();
-        self.publish(|state| {
-            // Commit/process retirement removes every old token. Check before any
-            // state change: even an old process error must not invalidate a new read.
-            if state.pending.get(id) != Some(&token) {
-                return false;
-            }
-            match result {
-                Err(
-                    NativeEvaluationError::ProcessTerminated
-                    | NativeEvaluationError::ViewInvalidated,
-                ) => {
-                    state.document_ready = false;
-                    if let Some(favicons) = &mut state.favicons {
-                        favicons.clear();
-                    }
-                    state.favicon_request = state.favicon_request.wrapping_add(1);
-                    pending = state.favicon_selection.retire();
-                    state.retire_evaluations(JavaScriptEvaluationErrorKind::InternalError);
-                }
-                result => {
-                    state.pending.remove(id);
-                    state.events.push_back(evaluation_event(
-                        id,
-                        result.map_err(|error| match error {
-                            NativeEvaluationError::Result(error) => error,
-                            _ => unreachable!("lifetime errors handled above"),
-                        }),
-                    ));
-                }
-            }
-            true
-        });
-        favicon::decline(pending);
-    }
-
-    /// Runs before every app or mouse back, forward, load or reload:
-    /// goBack/goForward may update currentItem synchronously, before WebKit
-    /// calls the navigation policy delegate. Preserve the departing identity.
-    fn navigation_requested(&self) {
-        // Capture silent same-document aliases before policy guards the departing page.
-        self.observe_favicon_history();
-        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
-            // Do not infer same-document lineage from a list change between
-            // navigation policy and commit. A failed provisional navigation can
-            // leave this conservative guard set until the next real commit.
-            state.document_navigation_pending = true;
-        }
-    }
-
-    fn enable_favicons(&self, view: &objc2_web_kit::WKWebView) {
-        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
-            state.favicons = Some(favicon::IconState::new(view));
-        }
-    }
-
-    fn observe_favicon_history(&self) {
-        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
-            if state.document_ready {
-                if let Some(favicons) = &mut state.favicons {
-                    favicons.observe(false, !state.document_navigation_pending);
-                }
-            }
-        }
-    }
-
-    fn native_state_observed(&self, url: Option<String>, navigation: (bool, bool)) {
-        self.observe_favicon_history();
-        self.publish(|state| {
-            // A nil URL after process termination must not hide queued results.
-            if let Some(url) = url {
-                state.observed_url = Some(url);
-            }
-            state.observed_navigation_state = Some(navigation);
-            true
-        });
-    }
-
-    fn complete_native_favicon(
-        &self,
-        token: u64,
-        image: explorerkit_embedder::FaviconImage,
-        bytes: Vec<u8>,
-        candidate: favicon::Candidate,
-    ) {
-        self.publish(|state| {
-            if state.document_ready
-                && state.favicon_request == token
-                && state
-                    .favicon_selection
-                    .accept(candidate, image.width, image.height)
-            {
-                if let Some(favicons) = &mut state.favicons {
-                    favicons.retain(bytes, !state.document_navigation_pending);
-                }
-                state.events.push_back(HostEvent::FaviconChanged {
-                    favicon: Some(image),
-                });
-                return true;
-            }
-            false
-        });
-    }
-
-    fn begin_favicon(&self) -> Option<u64> {
-        let callbacks = self.callbacks.borrow();
-        let state = callbacks.views.get(&self.target)?;
-        state.document_ready.then_some(state.favicon_request)
-    }
-
-    fn favicon_lifetime_error(&self, token: u64) {
-        let mut pending = Vec::new();
-        self.publish(|state| {
-            if !state.document_ready || state.favicon_request != token {
-                return false;
-            }
-            state.document_ready = false;
-            state.favicon_request = state.favicon_request.wrapping_add(1);
-            pending = state.favicon_selection.retire();
-            if let Some(favicons) = &mut state.favicons {
-                favicons.clear();
-            }
-            state.retire_evaluations(JavaScriptEvaluationErrorKind::InternalError);
-            true
-        });
-        favicon::decline(pending);
-    }
-
-    fn favicon_is_current(&self, token: u64) -> bool {
-        self.callbacks
-            .borrow()
-            .views
-            .get(&self.target)
-            .is_some_and(|state| state.document_ready && state.favicon_request == token)
-    }
-
-    #[cfg(test)]
-    fn complete_favicon(&self, token: u64, image: explorerkit_embedder::FaviconImage) {
-        self.complete_native_favicon(token, image, Vec::new(), favicon::Candidate::Compatibility);
-    }
-
-    fn drain(&self) -> Vec<HostEvent> {
-        self.callbacks
-            .borrow_mut()
-            .views
-            .get_mut(&self.target)
-            .map(|state| state.events.drain(..).collect())
-            .unwrap_or_default()
-    }
-
-    fn clear(&self) {
-        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
-            state.events.clear();
-        }
-    }
-
-    fn invalidate(&self) {
-        navigation::retire(self, false);
-        #[cfg(feature = "macos-webkit-automation")]
-        automation::script_messages::retire(self, "script message view retired");
-        dialogs::retire(self);
-        let previous = self.callbacks.borrow_mut().views.remove(&self.target);
-        if let Some(mut previous) = previous {
-            favicon::decline(previous.favicon_selection.retire());
-        }
-    }
-
-    fn is_live(&self) -> bool {
-        let callbacks = self.callbacks.borrow();
-        #[cfg(test)]
-        callbacks
-            .liveness_checks
-            .set(callbacks.liveness_checks.get() + 1);
-        callbacks.views.contains_key(&self.target)
-    }
-}
-
 enum MacOsView {
     #[cfg(feature = "servo")]
     Servo,
@@ -711,29 +254,51 @@ enum MacOsView {
     System(Box<SystemWebViewState>),
 }
 
+/// A system view's state: the AppKit shell's own, around the shared core.
 #[cfg(feature = "macos-webkit")]
 struct SystemWebViewState {
-    generation: u64,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
     ui_registration: Option<SystemUiDelegateRegistration>,
-    navigation: Option<navigation::Registration>,
     #[cfg(test)]
     test_callback_depth: Cell<usize>,
     icon_registration: Option<favicon::IconRegistration>,
-    observation: Option<observation::Registration>,
-    webview: Option<appkit::SystemView>,
+    core: apple::SystemViewState<appkit::SystemView>,
     container: Option<AppKitContainer>,
     destination_parent: Option<Rc<dyn HasWindowHandle>>,
     handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
-    pending_commands: VecDeque<WebViewCommand>,
-    viewport: Option<SurfaceViewport>,
-    last_url: Option<String>,
-    last_navigation_state: Option<(bool, bool)>,
-    capture: Option<site_data::Capture>,
+}
+
+#[cfg(feature = "macos-webkit")]
+impl Drop for SystemWebViewState {
+    fn drop(&mut self) {
+        // Tear down as one struct did before the core moved out: every native
+        // delegate goes before the view, and the view before its container.
+        drop(self.ui_registration.take());
+        drop(self.core.navigation.take());
+        drop(self.icon_registration.take());
+        drop(self.core.observation.take());
+        drop(self.core.webview.take());
+        drop(self.container.take());
+        drop(self.destination_parent.take());
+    }
 }
 
 #[cfg(feature = "macos-webkit")]
 impl SystemWebViewState {
+    fn new(generation: u64) -> Self {
+        Self {
+            inactive_scheduling_policy: None,
+            ui_registration: None,
+            #[cfg(test)]
+            test_callback_depth: Cell::new(0),
+            icon_registration: None,
+            core: apple::SystemViewState::new(generation),
+            container: None,
+            destination_parent: None,
+            handler: Rc::default(),
+        }
+    }
+
     fn native_callback_is_active(&self) -> bool {
         #[cfg(test)]
         if self.test_callback_depth.get() != 0 {
@@ -743,31 +308,10 @@ impl SystemWebViewState {
             .as_ref()
             .is_some_and(|ui| ui.is_active())
             || self
+                .core
                 .navigation
                 .as_ref()
                 .is_some_and(navigation::Registration::is_active)
-    }
-
-    fn new(generation: u64) -> Self {
-        Self {
-            generation,
-            inactive_scheduling_policy: None,
-            ui_registration: None,
-            navigation: None,
-            #[cfg(test)]
-            test_callback_depth: Cell::new(0),
-            icon_registration: None,
-            observation: None,
-            webview: None,
-            container: None,
-            destination_parent: None,
-            handler: Rc::default(),
-            pending_commands: VecDeque::new(),
-            viewport: None,
-            last_url: None,
-            last_navigation_state: None,
-            capture: None,
-        }
     }
 }
 
@@ -945,13 +489,13 @@ impl SystemNewWebView {
             wants_popup: request.wants_popup,
         };
         state.ui_registration = Some(ui);
-        state.navigation = Some(navigation);
+        state.core.navigation = Some(navigation);
         state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
-        state.observation = Some(observation::Registration::attach(native.webview(), sink));
-        state.webview = Some(native);
+        state.core.observation = Some(observation::Registration::attach(native.webview(), sink));
+        state.core.webview = Some(native);
         state.container = Some(container);
         state.destination_parent = Some(destination.parent);
-        state.viewport = Some(destination.viewport);
+        state.core.viewport = Some(destination.viewport);
         // No native call or last-owner drop occurs under this short staging borrow.
         let previous = pending.borrow_mut().insert(child, state);
         debug_assert!(previous.is_none(), "reserved child handles are unique");
@@ -1131,7 +675,7 @@ impl<S> MacOsViewHost<S> {
             if let Some(registrar) = &self.registrar {
                 for &webview in _webviews {
                     if let Some(MacOsView::System(state)) = self.views.get(&webview) {
-                        for event in self.system_sink(webview, state.generation).drain() {
+                        for event in self.system_sink(webview, state.core.generation).drain() {
                             registrar.record_event(webview, event);
                         }
                     }
@@ -1154,7 +698,7 @@ impl<S> MacOsViewHost<S> {
         {
             let children = std::mem::take(&mut *self.pending_children.borrow_mut());
             for (handle, state) in children {
-                if self.system_sink(handle, state.generation).is_live()
+                if self.system_sink(handle, state.core.generation).is_live()
                     || state.native_callback_is_active()
                 {
                     self.views.insert(handle, MacOsView::System(state));
@@ -1165,7 +709,7 @@ impl<S> MacOsViewHost<S> {
                 .iter()
                 .filter_map(|(&handle, view)| match view {
                     MacOsView::System(state)
-                        if !self.system_sink(handle, state.generation).is_live()
+                        if !self.system_sink(handle, state.core.generation).is_live()
                             && !state.native_callback_is_active() =>
                     {
                         Some(handle)
@@ -1187,12 +731,12 @@ impl<S> MacOsViewHost<S> {
                     .borrow()
                     .iter()
                     .any(|(&handle, state)| {
-                        !self.system_sink(handle, state.generation).is_live()
+                        !self.system_sink(handle, state.core.generation).is_live()
                             || state.native_callback_is_active()
                     })
                     || self.views.iter().any(|(&handle, view)| match view {
                         MacOsView::System(state) => {
-                            !self.system_sink(handle, state.generation).is_live()
+                            !self.system_sink(handle, state.core.generation).is_live()
                                 || state.native_callback_is_active()
                         }
                         #[cfg(feature = "servo")]
@@ -1238,7 +782,7 @@ impl<S> MacOsViewHost<S> {
     #[cfg(feature = "macos-webkit")]
     fn reset_system_generation(&mut self, webview: WebViewHandle) {
         let old_generation = match self.views.get(&webview) {
-            Some(MacOsView::System(state)) => state.generation,
+            Some(MacOsView::System(state)) => state.core.generation,
             _ => return,
         };
         #[cfg(feature = "macos-webkit-automation")]
@@ -1264,9 +808,9 @@ impl<S> MacOsViewHost<S> {
                 .automation = saved;
         }
         if let Some(MacOsView::System(state)) = self.views.get_mut(&webview) {
-            state.generation = generation;
-            state.last_url = None;
-            state.last_navigation_state = None;
+            state.core.generation = generation;
+            state.core.last_url = None;
+            state.core.last_navigation_state = None;
         }
     }
 }
@@ -1279,12 +823,14 @@ impl<S> Drop for MacOsViewHost<S> {
         {
             let pending = std::mem::take(&mut *self.pending_children.borrow_mut());
             for (&webview, state) in &pending {
-                self.system_sink(webview, state.generation).invalidate();
+                self.system_sink(webview, state.core.generation)
+                    .invalidate();
             }
             for (&webview, view) in &self.views {
                 #[allow(irrefutable_let_patterns)]
                 if let MacOsView::System(state) = view {
-                    self.system_sink(webview, state.generation).invalidate();
+                    self.system_sink(webview, state.core.generation)
+                        .invalidate();
                 }
             }
             // Each WKWebView is removed from its AppKit superview on drop. Do that
@@ -1410,10 +956,11 @@ where
                 }
                 None => return Err(SiteDataError::admission(SiteDataErrorKind::UnknownView)),
             };
-            if state.capture.is_some() {
+            if state.core.capture.is_some() {
                 return Err(SiteDataError::admission(SiteDataErrorKind::Busy));
             }
             let native = state
+                .core
                 .webview
                 .as_ref()
                 .ok_or_else(|| SiteDataError::admission(SiteDataErrorKind::NotReady))?;
@@ -1424,7 +971,7 @@ where
             .ok_or_else(|| SiteDataError::admission(SiteDataErrorKind::Unavailable))?;
             let wake = self.callbacks.borrow().wake.clone();
             let (operation, capture) = site_data::Capture::new(store, selection, wake);
-            state.capture = capture;
+            state.core.capture = capture;
             Ok(operation)
         }
         #[cfg(not(feature = "macos-webkit"))]
@@ -1513,7 +1060,8 @@ where
             for (&webview, view) in &self.views {
                 #[allow(irrefutable_let_patterns)]
                 if let MacOsView::System(state) = view {
-                    self.system_sink(webview, state.generation).invalidate();
+                    self.system_sink(webview, state.core.generation)
+                        .invalidate();
                 }
             }
             self.views.retain(|_, view| {
@@ -1574,7 +1122,7 @@ where
         #[cfg(feature = "macos-webkit")]
         {
             let generation = match self.views.get(&webview) {
-                Some(MacOsView::System(state)) => state.generation,
+                Some(MacOsView::System(state)) => state.core.generation,
                 _ => return Err(unknown_webview(webview)),
             };
             let sink = self.system_sink(webview, generation);
@@ -1658,7 +1206,7 @@ where
                     let result = {
                         match self.views.get(&webview) {
                             Some(MacOsView::System(state))
-                                if !self.system_sink(webview, state.generation).is_live() =>
+                                if !self.system_sink(webview, state.core.generation).is_live() =>
                             {
                                 Ok(Vec::new())
                             }
@@ -1786,7 +1334,7 @@ where
         #[cfg(feature = "macos-webkit")]
         {
             let state = system_state_mut(&mut self.views, webview)?;
-            let native = state.webview.as_ref().ok_or_else(|| {
+            let native = state.core.webview.as_ref().ok_or_else(|| {
                 HostError::new(format!(
                     "system webview {} has no attached WKWebView",
                     webview.raw()
@@ -1795,7 +1343,7 @@ where
             native.set_visible(false);
             #[cfg(feature = "macos-webkit-automation")]
             {
-                let target = (webview.raw(), state.generation);
+                let target = (webview.raw(), state.core.generation);
                 self.callbacks
                     .borrow_mut()
                     .views
@@ -1816,7 +1364,7 @@ where
                 .as_ref()
                 .expect("attached system webview has a container")
                 .detach();
-            state.viewport = None;
+            state.core.viewport = None;
             // The SDK container and native document survive independently of the
             // initial app slot. Release its lease only after leaving the hierarchy.
             let parent = state.destination_parent.take();
@@ -2026,7 +1574,7 @@ where
                 self.views.insert(webview, MacOsView::System(state));
             }
             if let Some(MacOsView::System(state)) = self.views.get(&webview) {
-                if !self.system_sink(webview, state.generation).is_live()
+                if !self.system_sink(webview, state.core.generation).is_live()
                     && !state.native_callback_is_active()
                 {
                     self.views.remove(&webview);
@@ -2038,6 +1586,7 @@ where
                 ));
             }
             let native = system_state_mut(&mut self.views, webview)?
+                .core
                 .webview
                 .as_ref()
                 .ok_or_else(|| HostError::new("system WebView has no native view yet"))?;
@@ -2068,7 +1617,7 @@ where
         }
         #[cfg(feature = "macos-webkit")]
         {
-            let generation = system_state_mut(&mut self.views, webview)?.generation;
+            let generation = system_state_mut(&mut self.views, webview)?.core.generation;
             navigation::resolve(&self.system_sink(webview, generation), navigation_id, allow)?;
             collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
@@ -2099,7 +1648,7 @@ where
         }
         #[cfg(feature = "macos-webkit")]
         {
-            let generation = system_state_mut(&mut self.views, webview)?.generation;
+            let generation = system_state_mut(&mut self.views, webview)?.core.generation;
             dialogs::resolve(
                 &self.system_sink(webview, generation),
                 dialog_id,
@@ -2185,10 +1734,10 @@ where
         {
             let state = system_state_mut(&mut self.views, webview)?;
             let sink = SystemCallbackSink {
-                target: (webview.raw(), state.generation),
+                target: (webview.raw(), state.core.generation),
                 callbacks: self.callbacks.clone(),
             };
-            if state.webview.is_some() && MainThreadMarker::new().is_none() {
+            if state.core.webview.is_some() && MainThreadMarker::new().is_none() {
                 return Err(HostError::new(
                     "system webview must evaluate on the AppKit main thread",
                 ));
@@ -2199,6 +1748,7 @@ where
                 return Ok(sink.drain());
             };
             let native = state
+                .core
                 .webview
                 .as_ref()
                 .expect("an eligible document has a native webview");
@@ -2359,16 +1909,21 @@ where
 {
     let (generation, pending_commands, has_native_view, inactive_scheduling_policy) = {
         let state = system_state_mut(&mut host.views, webview)?;
-        if state.viewport.is_some() {
+        if state.core.viewport.is_some() {
             return Err(HostError::new(format!(
                 "system webview {} already has an attached surface",
                 webview.raw()
             )));
         }
         (
-            state.generation,
-            state.pending_commands.iter().cloned().collect::<Vec<_>>(),
-            state.webview.is_some(),
+            state.core.generation,
+            state
+                .core
+                .pending_commands
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            state.core.webview.is_some(),
             state.inactive_scheduling_policy,
         )
     };
@@ -2397,6 +1952,7 @@ where
         let mut events = Vec::new();
         let state = system_state_mut(&mut host.views, webview)?;
         let native = state
+            .core
             .webview
             .as_ref()
             .expect("system webview presence was checked");
@@ -2411,7 +1967,7 @@ where
         }
         native.set_visible(true);
         for command in &pending_commands {
-            match apply_system_command(native, &sink, command) {
+            match apple::apply_system_command(native, &sink, command) {
                 Ok(command_events) => events.extend(command_events),
                 Err(error) => {
                     native.set_visible(false);
@@ -2420,8 +1976,8 @@ where
                 }
             }
         }
-        state.pending_commands.clear();
-        state.viewport = Some(viewport);
+        state.core.pending_commands.clear();
+        state.core.viewport = Some(viewport);
         #[cfg(feature = "macos-webkit-automation")]
         {
             host.callbacks
@@ -2477,43 +2033,43 @@ where
     let navigation = navigation::Registration::attach(native.webview(), sink.clone());
     let state = system_state_mut(&mut host.views, webview)?;
     state.ui_registration = Some(ui);
-    state.navigation = Some(navigation);
+    state.core.navigation = Some(navigation);
     state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
-    state.observation = Some(observation::Registration::attach(
+    state.core.observation = Some(observation::Registration::attach(
         native.webview(),
         sink.clone(),
     ));
-    state.webview = Some(native);
+    state.core.webview = Some(native);
     state.container = Some(container);
     let mut events = Vec::new();
     let result = (|| {
-        let native = state.webview.as_ref().unwrap();
+        let native = state.core.webview.as_ref().unwrap();
         let initial = WebViewCommand::LoadUrl(explorerkit_embedder::NavigationRequest {
             url: initial_url.to_owned(),
         });
-        apply_system_command(native, &sink, &initial)?;
+        apple::apply_system_command(native, &sink, &initial)?;
         for command in pending_commands
             .iter()
             .skip(usize::from(promoted_initial_load))
         {
-            events.extend(apply_system_command(native, &sink, command)?);
+            events.extend(apple::apply_system_command(native, &sink, command)?);
         }
         Ok::<_, HostError>(())
     })();
     if let Err(error) = result {
         let ui = state.ui_registration.take();
-        let navigation = state.navigation.take();
+        let navigation = state.core.navigation.take();
         let icon = state.icon_registration.take();
-        let observation = state.observation.take();
-        let native = state.webview.take();
+        let observation = state.core.observation.take();
+        let native = state.core.webview.take();
         let container = state.container.take();
         sink.invalidate();
         drop((ui, navigation, icon, observation, native, container));
         host.reset_system_generation(webview);
         return Err(error);
     }
-    state.pending_commands.clear();
-    state.viewport = Some(viewport);
+    state.core.pending_commands.clear();
+    state.core.viewport = Some(viewport);
     events.extend(collect_system_updates(
         &mut host.views,
         &host.callbacks,
@@ -2535,52 +2091,21 @@ fn build_system_webview(
     let eligible = automation::eligible(&sink);
     #[cfg(not(feature = "macos-webkit-automation"))]
     let _ = sink;
-    let configuration = match context {
-        Some(context) => context.configuration(),
-        None => {
-            let mtm = MainThreadMarker::new()
-                .ok_or_else(|| HostError::new("AppKit main thread required"))?;
-            // SAFETY: A new configuration on the main thread.
-            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-            // The app's named website data store, where macOS has them.
-            if configuration::named_stores_available() {
-                let identifier = objc2_foundation::NSUUID::from_bytes(data_store_identifier.0);
-                // SAFETY: Public WebKit API on the main thread (macOS 14 or later).
-                unsafe {
-                    configuration.setWebsiteDataStore(
-                        &objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(
-                            &identifier,
-                            mtm,
-                        ),
-                    );
-                }
-            }
-            configuration
-        }
-    };
-    if let Some(policy) = inactive_scheduling_policy {
-        let policy = match policy {
+    let configuration = apple::new_configuration(
+        context,
+        data_store_identifier.0,
+        inactive_scheduling_policy.map(|policy| match policy {
             WebKitInactiveSchedulingPolicy::None => WKInactiveSchedulingPolicy::None,
             WebKitInactiveSchedulingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle,
             WebKitInactiveSchedulingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend,
-        };
-        // SAFETY: Creation checks macOS availability. The configuration belongs to AppKit.
-        unsafe {
-            configuration
-                .preferences()
-                .setInactiveSchedulingPolicy(policy)
-        };
-    }
+        }),
+    )?;
     #[cfg(feature = "macos-webkit-automation")]
     if eligible {
         automation::native::configure(&configuration, true);
     }
     let native = appkit::SystemView::new(&container.0, viewport, &configuration)?;
-    if context.is_none() {
-        // SAFETY: The view was created on AppKit's thread.
-        let configuration = unsafe { native.webview().configuration() };
-        *context = Some(SystemWebViewContext::from_configuration(&configuration));
-    }
+    apple::remember_context(context, &native.webview());
     Ok(native)
 }
 
@@ -2592,121 +2117,11 @@ fn dispatch_system_command(
     command: &WebViewCommand,
 ) -> Result<Vec<HostEvent>, HostError> {
     let state = system_state_mut(views, webview)?;
-    if matches!(command, WebViewCommand::StopLoading) && state.webview.is_none() {
-        return Err(HostError::new("system WebView has no native view yet"));
-    }
-    if should_queue_system_command(state.webview.is_some(), state.viewport.is_some(), command) {
-        state.pending_commands.push_back(command.clone());
-        return Ok(Vec::new());
-    }
-    let native = state
-        .webview
-        .as_ref()
-        .expect("an attached system view has a native webview");
-
     let sink = SystemCallbackSink {
-        target: (webview.raw(), state.generation),
+        target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
-    let mut events = apply_system_command(native, &sink, command)?;
-    events.extend(collect_system_updates(views, callbacks, webview)?);
-    Ok(events)
-}
-
-#[cfg(feature = "macos-webkit")]
-fn should_queue_system_command(
-    has_native_view: bool,
-    has_surface: bool,
-    command: &WebViewCommand,
-) -> bool {
-    !has_native_view
-        || !has_surface && matches!(command, WebViewCommand::Focus | WebViewCommand::Blur)
-}
-
-/// The NSURL to load, with the load recorded as the app's. A URL WebKit
-/// cannot load records nothing.
-#[cfg(feature = "macos-webkit")]
-fn expect_load(
-    sink: &SystemCallbackSink,
-    url: &str,
-) -> Result<objc2::rc::Retained<objc2_foundation::NSURL>, HostError> {
-    let native = appkit::url(url)?;
-    sink.navigation_requested();
-    // WebKit reports the URL's absolute form in the navigation action.
-    let reported = native
-        .absoluteString()
-        .map_or_else(|| url.to_owned(), |url| url.to_string());
-    navigation::expect_app_navigation(sink, navigation::AppNavigation::Load(reported));
-    Ok(native)
-}
-
-#[cfg(feature = "macos-webkit")]
-fn apply_system_command(
-    native: &appkit::SystemView,
-    sink: &SystemCallbackSink,
-    command: &WebViewCommand,
-) -> Result<Vec<HostEvent>, HostError> {
-    let event = match command {
-        WebViewCommand::LoadUrl(request) => {
-            native.load(&*expect_load(sink, &request.url)?);
-            None
-        }
-        WebViewCommand::Reload => {
-            sink.navigation_requested();
-            navigation::expect_app_navigation(sink, navigation::AppNavigation::Reload);
-            // SAFETY: The retained view is used on its AppKit thread.
-            unsafe { native.webview().reload() };
-            None
-        }
-        WebViewCommand::StopLoading => {
-            MainThreadMarker::new().ok_or_else(|| {
-                HostError::new("system WebView must stop on the AppKit main thread")
-            })?;
-            // SAFETY: ExplorerKit retains this WKWebView and its delegates on the AppKit thread.
-            unsafe { native.webview().stopLoading() };
-            None
-        }
-        WebViewCommand::GoBack => {
-            sink.navigation_requested();
-            // SAFETY: The retained view is used on its AppKit thread.
-            unsafe { native.webview().goBack() };
-            None
-        }
-        WebViewCommand::GoForward => {
-            sink.navigation_requested();
-            // SAFETY: The retained view is used on its AppKit thread.
-            unsafe { native.webview().goForward() };
-            None
-        }
-        WebViewCommand::Focus => {
-            native.focus()?;
-            Some(HostEvent::FocusChanged { is_focused: true })
-        }
-        WebViewCommand::Blur => {
-            blur_system_webview(native)?;
-            Some(HostEvent::FocusChanged { is_focused: false })
-        }
-    };
-    Ok(event.into_iter().collect())
-}
-
-#[cfg(feature = "macos-webkit")]
-fn blur_system_webview(native: &appkit::SystemView) -> Result<(), HostError> {
-    let webview = native.webview();
-    // SAFETY: The WKWebView's ExplorerKit-owned container is retained, and an
-    // attached container's superview is the current app-owned parent.
-    let container = unsafe { webview.superview() };
-    let parent = container
-        .as_ref()
-        .and_then(|container| unsafe { container.superview() });
-    let Some(window) = parent.as_ref().and_then(|parent| parent.window()) else {
-        // Outside a window the view holds no focus.
-        return Ok(());
-    };
-    if !window.makeFirstResponder(parent.as_deref().map(|view| &**view)) {
-        window.makeFirstResponder(None);
-    }
-    Ok(())
+    state.core.dispatch(&sink, command)
 }
 
 #[cfg(feature = "macos-webkit")]
@@ -2715,51 +2130,12 @@ fn collect_system_updates(
     callbacks: &Rc<RefCell<SystemCallbacks>>,
     webview: WebViewHandle,
 ) -> Result<Vec<HostEvent>, HostError> {
-    let generation = match views.get(&webview) {
-        Some(MacOsView::System(state)) => state.generation,
-        #[cfg(feature = "servo")]
-        Some(MacOsView::Servo) => {
-            return Err(HostError::new(format!(
-                "webview {} is Servo-backed",
-                webview.raw()
-            )))
-        }
-        None => return Err(unknown_webview(webview)),
-    };
+    let state = system_state_mut(views, webview)?;
     let sink = SystemCallbackSink {
-        target: (webview.raw(), generation),
+        target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
-    let mut events = sink.drain();
-    let (url, navigation_state) = callbacks
-        .borrow()
-        .views
-        .get(&sink.target)
-        .map(|state| (state.observed_url.clone(), state.observed_navigation_state))
-        .unwrap_or_default();
-    let state = system_state_mut(views, webview)?;
-    if state.capture.as_mut().is_some_and(site_data::Capture::pump) {
-        state.capture.take();
-    }
-    // Diff the latest native observation at drain time, preserving burst coalescing
-    // and queued-result order without state or history reads from WebKit.
-    if let Some(url) = url {
-        if state.last_url.as_deref() != Some(url.as_str()) {
-            state.last_url = Some(url.clone());
-            events.push(HostEvent::UrlChanged { url });
-        }
-    }
-
-    if let Some(navigation_state) = navigation_state {
-        if state.last_navigation_state != Some(navigation_state) {
-            state.last_navigation_state = Some(navigation_state);
-            events.push(HostEvent::NavigationStateChanged {
-                can_go_back: navigation_state.0,
-                can_go_forward: navigation_state.1,
-            });
-        }
-    }
-    Ok(events)
+    Ok(state.core.collect_updates(&sink))
 }
 
 #[cfg(feature = "macos-webkit")]
@@ -2769,14 +2145,14 @@ fn update_system_viewport(
     viewport: SurfaceViewport,
 ) -> Result<Vec<HostEvent>, HostError> {
     let state = system_state_mut(views, webview)?;
-    let native = state.webview.as_ref().ok_or_else(|| {
+    let native = state.core.webview.as_ref().ok_or_else(|| {
         HostError::new(format!(
             "system webview {} has no attached WKWebView",
             webview.raw()
         ))
     })?;
     native.set_bounds(viewport)?;
-    state.viewport = Some(viewport);
+    state.core.viewport = Some(viewport);
     Ok(Vec::new())
 }
 
@@ -2786,7 +2162,7 @@ fn system_viewport(
     webview: WebViewHandle,
 ) -> Result<SurfaceViewport, HostError> {
     match views.get(&webview) {
-        Some(MacOsView::System(state)) => state.viewport.ok_or_else(|| {
+        Some(MacOsView::System(state)) => state.core.viewport.ok_or_else(|| {
             HostError::new(format!(
                 "system webview {} does not have an attached surface",
                 webview.raw()
@@ -2899,6 +2275,11 @@ fn appkit_parent_view(parent: &impl HasWindowHandle) -> Result<&NSView, HostErro
 #[cfg(all(test, feature = "macos-webkit"))]
 mod tests {
     use super::*;
+    use crate::webview::apple::{
+        javascript::{evaluation_event, NativeEvaluationError},
+        HistorySnapshot,
+    };
+    use explorerkit_embedder::{JavaScriptEvaluationErrorKind, LoadStatusKind};
 
     objc2::define_class!(
         #[unsafe(super(NSObject))]
@@ -2929,9 +2310,9 @@ mod tests {
                 state.document_navigation_pending,
             )
         };
-        assert!(expect_load(&sink, "http://a b").is_err());
+        assert!(apple::expect_load(&sink, "http://a b").is_err());
         assert_eq!(state(&callbacks), (0, false));
-        expect_load(&sink, "http://a/").unwrap();
+        apple::expect_load(&sink, "http://a/").unwrap();
         assert_eq!(state(&callbacks), (1, true));
     }
 
@@ -3062,7 +2443,10 @@ mod tests {
             .is_empty());
         sink.invalidate();
         let replacement = SystemCallbackSink::register(callbacks.clone(), view, 2);
-        system_state_mut(&mut host.views, view).unwrap().generation = 2;
+        system_state_mut(&mut host.views, view)
+            .unwrap()
+            .core
+            .generation = 2;
         sink.native_state_observed(Some("stale".into()), (false, true));
         assert!(replacement.drain().is_empty());
         assert!(collect_system_updates(&mut host.views, &callbacks, view)
@@ -3476,7 +2860,7 @@ mod tests {
         runtime.reload(nested).unwrap();
         assert!(host.borrow().pending_children.borrow().is_empty());
         assert!(
-            matches!(host.borrow().views.get(&nested), Some(MacOsView::System(state)) if state.pending_commands.back() == Some(&WebViewCommand::Reload))
+            matches!(host.borrow().views.get(&nested), Some(MacOsView::System(state)) if state.core.pending_commands.back() == Some(&WebViewCommand::Reload))
         );
         runtime.destroy_webview(source).unwrap();
         runtime.reload(child).unwrap();
@@ -3607,7 +2991,7 @@ mod tests {
             runtime.reload(source).unwrap();
             let host_ref = host.borrow();
             let generation = match host_ref.views.get(&source).unwrap() {
-                MacOsView::System(state) => state.generation,
+                MacOsView::System(state) => state.core.generation,
                 #[cfg(feature = "servo")]
                 _ => unreachable!(),
             };
@@ -3711,12 +3095,12 @@ mod tests {
                             let state = pending.get_mut(&candidate).unwrap();
                             state.destination_parent = Some(lease);
                             state.test_callback_depth.set(usize::from(active));
-                            state.generation
+                            state.core.generation
                         } else {
                             let state = system_state_mut(&mut host.views, candidate).unwrap();
                             state.destination_parent = Some(lease);
                             state.test_callback_depth.set(usize::from(active));
-                            state.generation
+                            state.core.generation
                         };
                         host.system_sink(candidate, generation).invalidate();
                         host.registrar.as_ref().unwrap().retire_webview(candidate);
@@ -3818,7 +3202,10 @@ mod tests {
                     count: count.clone(),
                 }));
                 if retired_count > 0 {
-                    let generation = system_state_mut(&mut host.views, first).unwrap().generation;
+                    let generation = system_state_mut(&mut host.views, first)
+                        .unwrap()
+                        .core
+                        .generation;
                     host.system_sink(first, generation).invalidate();
                     host.registrar.as_ref().unwrap().retire_webview(first);
                     // first stays in the host until second's view_is_servo calls
@@ -3828,6 +3215,7 @@ mod tests {
                     if retired_count == 2 {
                         let generation = system_state_mut(&mut host.views, second)
                             .unwrap()
+                            .core
                             .generation;
                         host.system_sink(second, generation).invalidate();
                         host.registrar.as_ref().unwrap().retire_webview(second);
@@ -4003,6 +3391,7 @@ mod tests {
         runtime.drain_events();
         let generation = system_state_mut(&mut host.borrow_mut().views, view)
             .unwrap()
+            .core
             .generation;
         assert!(runtime
             .stop_loading(view)
@@ -4016,15 +3405,15 @@ mod tests {
             .contains("no native view"));
         let mut host = host.borrow_mut();
         let state = system_state_mut(&mut host.views, view).unwrap();
-        assert_eq!(state.generation, generation);
-        assert_eq!(state.pending_commands.len(), 1);
+        assert_eq!(state.core.generation, generation);
+        assert_eq!(state.core.pending_commands.len(), 1);
         assert!(matches!(
-            state.pending_commands.front(),
+            state.core.pending_commands.front(),
             Some(WebViewCommand::LoadUrl(_))
         ));
-        assert!(state.webview.is_none());
+        assert!(state.core.webview.is_none());
         assert!(runtime.drain_events().is_empty());
-        assert!(!should_queue_system_command(
+        assert!(!apple::should_queue_system_command(
             true,
             false,
             &WebViewCommand::StopLoading
@@ -4033,17 +3422,17 @@ mod tests {
 
     #[test]
     fn detached_system_focus_and_blur_wait_for_reattach() {
-        assert!(should_queue_system_command(
+        assert!(apple::should_queue_system_command(
             true,
             false,
             &WebViewCommand::Focus
         ));
-        assert!(should_queue_system_command(
+        assert!(apple::should_queue_system_command(
             true,
             false,
             &WebViewCommand::Blur
         ));
-        assert!(!should_queue_system_command(
+        assert!(!apple::should_queue_system_command(
             true,
             true,
             &WebViewCommand::Focus

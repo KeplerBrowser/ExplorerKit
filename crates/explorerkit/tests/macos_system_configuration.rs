@@ -1,5 +1,5 @@
 #[cfg(target_os = "macos")]
-#[path = "../src/webview/macos/configuration.rs"]
+#[path = "../src/webview/apple/configuration.rs"]
 mod configuration;
 
 #[cfg(target_os = "macos")]
