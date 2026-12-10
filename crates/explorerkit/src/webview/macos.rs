@@ -2297,23 +2297,22 @@ mod tests {
     );
 
     #[test]
-    fn rejected_url_records_no_app_navigation() {
+    fn rejected_url_requests_no_navigation() {
         let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(std::sync::Arc::new(
             || {},
         ))));
         let sink = SystemCallbackSink::register_raw(callbacks.clone(), 1, 1);
-        let state = |callbacks: &Rc<RefCell<SystemCallbacks>>| {
-            let callbacks = callbacks.borrow();
-            let state = &callbacks.views[&(1, 1)];
-            (
-                state.app_navigations.len(),
-                state.document_navigation_pending,
-            )
+        let requested = |callbacks: &Rc<RefCell<SystemCallbacks>>| {
+            callbacks.borrow().views[&(1, 1)].document_navigation_pending
         };
         assert!(apple::expect_load(&sink, "http://a b").is_err());
-        assert_eq!(state(&callbacks), (0, false));
-        apple::expect_load(&sink, "http://a/").unwrap();
-        assert_eq!(state(&callbacks), (1, true));
+        assert!(!requested(&callbacks));
+        let (_, expected) = apple::expect_load(&sink, "http://a/").unwrap();
+        assert_eq!(
+            expected,
+            navigation::AppNavigation::Load("http://a/".to_owned())
+        );
+        assert!(requested(&callbacks));
     }
 
     #[test]

@@ -121,10 +121,10 @@ define_class!(
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn committed(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn committed(&self, view: &WKWebView, navigation: Option<&WKNavigation>) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
-            clear_app_navigations(sink);
+            app_navigation_ended(sink, navigation.map(|navigation| &**navigation));
             sink.document_committed();
             sink.history_observed(history(view));
         }
@@ -141,15 +141,13 @@ define_class!(
         fn provisional_failed(
             &self,
             view: &WKWebView,
-            _navigation: Option<&WKNavigation>,
+            navigation: Option<&WKNavigation>,
             error: &NSError,
         ) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
-            // A cancellation keeps the queue: it is usually a newer load
-            // superseding this one, and that load may be one the app queued.
+            app_navigation_ended(sink, navigation.map(|navigation| &**navigation));
             if let Some((url, code, message)) = load_error(error) {
-                clear_app_navigations(sink);
                 sink.load_failed(url, code, message);
             }
             sink.history_observed(history(view));
@@ -225,37 +223,70 @@ pub(in crate::webview) enum AppNavigation {
     Reload,
 }
 
-/// Records a load the app is about to start, so its decision is not asked.
+/// The app's queued loads and reloads, oldest first, each with the navigation
+/// object WebKit returned for it. Only that object's identity is used, to
+/// recognise the navigation when it commits or fails.
+pub(in crate::webview) type AppNavigations = VecDeque<(AppNavigation, Retained<NSObject>)>;
+
+/// Records a load or reload the app started, with the navigation WebKit
+/// returned for it, so its decision is not asked. WebKit asks for that
+/// decision only after the call returns. Without a navigation WebKit started
+/// none, and nothing is recorded.
 pub(in crate::webview) fn expect_app_navigation(
     sink: &SystemCallbackSink,
-    navigation: AppNavigation,
+    expected: AppNavigation,
+    started: Option<Retained<NSObject>>,
 ) {
+    let Some(started) = started else {
+        return;
+    };
     if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
-        state.app_navigations.push_back(navigation);
+        state.app_navigations.push_back((expected, started));
     }
 }
 
-fn clear_app_navigations(sink: &SystemCallbackSink) {
+/// Retires the app's loads up to `navigation`, which committed or failed. The
+/// loads the app queued after it still wait for their decisions. A navigation
+/// the app did not queue, or whose decision already matched, retires nothing.
+fn app_navigation_ended(sink: &SystemCallbackSink, navigation: Option<&NSObject>) {
+    let Some(navigation) = navigation else {
+        return;
+    };
     if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
-        state.app_navigations.clear();
+        drain_through(&mut state.app_navigations, |_, started| {
+            std::ptr::eq(started, navigation)
+        });
     }
 }
 
 /// Whether a main-frame decision is for a load the app queued. A match removes
 /// it and every older entry, which WebKit superseded without asking. Anything
 /// else is the page's, so a mismatch asks the app.
-fn app_started(queue: &mut VecDeque<AppNavigation>, kind: WKNavigationType, url: &str) -> bool {
-    let position = match kind {
-        WKNavigationType::Other => queue
-            .iter()
-            .position(|expected| matches!(expected, AppNavigation::Load(load) if load == url)),
+fn app_started(queue: &mut AppNavigations, kind: WKNavigationType, url: &str) -> bool {
+    match kind {
+        WKNavigationType::Other => drain_through(
+            queue,
+            |expected, _| matches!(expected, AppNavigation::Load(load) if load == url),
+        ),
         // WebKit reports a reload of a POST result as a form resubmission.
-        WKNavigationType::Reload | WKNavigationType::FormResubmitted => queue
-            .iter()
-            .position(|expected| *expected == AppNavigation::Reload),
-        _ => None,
-    };
-    position.map(|position| queue.drain(..=position)).is_some()
+        WKNavigationType::Reload | WKNavigationType::FormResubmitted => {
+            drain_through(queue, |expected, _| *expected == AppNavigation::Reload)
+        }
+        _ => false,
+    }
+}
+
+/// Removes the oldest entry that `matches` and every entry before it, and
+/// returns whether one matched.
+fn drain_through(
+    queue: &mut AppNavigations,
+    matches: impl Fn(&AppNavigation, &NSObject) -> bool,
+) -> bool {
+    queue
+        .iter()
+        .position(|(expected, started)| matches(expected, started))
+        .map(|position| queue.drain(..=position))
+        .is_some()
 }
 
 /// WebKit's handler for one navigation; WebKit requires exactly one call.
@@ -585,68 +616,106 @@ mod tests {
         AppNavigation::Load(url.to_owned())
     }
 
+    /// The app's loads, each with a navigation of its own.
+    fn queue<const N: usize>(loads: [AppNavigation; N]) -> AppNavigations {
+        loads
+            .into_iter()
+            .map(|expected| (expected, NSObject::new()))
+            .collect()
+    }
+
+    fn expected(queue: &AppNavigations) -> Vec<AppNavigation> {
+        queue.iter().map(|(expected, _)| expected.clone()).collect()
+    }
+
     #[test]
     fn app_loads_are_not_asked_and_a_mismatch_asks() {
         use WKNavigationType as Kind;
         // Two app loads in a row: WebKit may skip the first one's decision.
-        let mut queue = VecDeque::from([load("https://a.test/"), load("https://b.test/")]);
-        assert!(app_started(&mut queue, Kind::Other, "https://b.test/"));
-        assert!(queue.is_empty());
+        let mut loads = queue([load("https://a.test/"), load("https://b.test/")]);
+        assert!(app_started(&mut loads, Kind::Other, "https://b.test/"));
+        assert!(loads.is_empty());
 
         // An app load, then a reload.
-        let mut queue = VecDeque::from([load("https://a.test/"), AppNavigation::Reload]);
-        assert!(app_started(&mut queue, Kind::Other, "https://a.test/"));
-        assert!(app_started(&mut queue, Kind::Reload, "https://a.test/"));
-        assert!(queue.is_empty());
+        let mut loads = queue([load("https://a.test/"), AppNavigation::Reload]);
+        assert!(app_started(&mut loads, Kind::Other, "https://a.test/"));
+        assert!(app_started(&mut loads, Kind::Reload, "https://a.test/"));
+        assert!(loads.is_empty());
 
         // WebKit reports a reload of a POST result as a form resubmission.
-        let mut queue = VecDeque::from([AppNavigation::Reload]);
+        let mut loads = queue([AppNavigation::Reload]);
         assert!(app_started(
-            &mut queue,
+            &mut loads,
             Kind::FormResubmitted,
             "https://a.test/post"
         ));
-        assert!(queue.is_empty());
+        assert!(loads.is_empty());
 
         // A page navigation while an app load to another URL is queued.
-        let mut queue = VecDeque::from([load("https://a.test/")]);
-        assert!(!app_started(&mut queue, Kind::Other, "https://page.test/"));
+        let mut loads = queue([load("https://a.test/")]);
+        assert!(!app_started(&mut loads, Kind::Other, "https://page.test/"));
         assert!(!app_started(
-            &mut queue,
+            &mut loads,
             Kind::LinkActivated,
             "https://a.test/"
         ));
-        assert_eq!(queue, [load("https://a.test/")]);
+        assert_eq!(expected(&loads), [load("https://a.test/")]);
 
         // A page reload or resubmission with nothing queued is asked.
         assert!(!app_started(
-            &mut VecDeque::new(),
+            &mut queue([]),
             Kind::Reload,
             "https://a.test/"
         ));
         assert!(!app_started(
-            &mut VecDeque::new(),
+            &mut queue([]),
             Kind::FormResubmitted,
             "https://a.test/post"
         ));
     }
 
     #[test]
-    fn the_app_queue_is_empty_after_commit_and_termination() {
+    fn an_ended_navigation_retires_only_the_app_loads_up_to_it() {
         let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
         let queued = |sink: &SystemCallbackSink| {
-            sink.callbacks.borrow().views[&sink.target]
-                .app_navigations
-                .len()
+            expected(&sink.callbacks.borrow().views[&sink.target].app_navigations)
         };
-        expect_app_navigation(&sink, load("https://a.test/"));
-        expect_app_navigation(&sink, AppNavigation::Reload);
-        assert_eq!(queued(&sink), 2);
-        clear_app_navigations(&sink);
-        assert_eq!(queued(&sink), 0);
-        expect_app_navigation(&sink, AppNavigation::Reload);
+        let decided = |sink: &SystemCallbackSink, kind, url| {
+            let mut registry = sink.callbacks.borrow_mut();
+            let state = registry.views.get_mut(&sink.target).unwrap();
+            app_started(&mut state.app_navigations, kind, url)
+        };
+        let [blank, reload, a, b] = [(); 4].map(|_| NSObject::new());
+        expect_app_navigation(&sink, load("about:blank"), Some(blank.clone()));
+        expect_app_navigation(&sink, AppNavigation::Reload, Some(reload.clone()));
+        expect_app_navigation(&sink, load("https://a.test/"), Some(a.clone()));
+        expect_app_navigation(&sink, load("https://b.test/"), Some(b.clone()));
+        // WebKit started no navigation, so there is nothing to expect.
+        expect_app_navigation(&sink, load("https://c.test/"), None);
+        let after_blank = [
+            AppNavigation::Reload,
+            load("https://a.test/"),
+            load("https://b.test/"),
+        ];
+
+        // A first attach's about:blank commits after the app's next commands.
+        assert!(decided(&sink, WKNavigationType::Other, "about:blank"));
+        app_navigation_ended(&sink, Some(&blank));
+        assert_eq!(queued(&sink), after_blank);
+
+        // A navigation the app did not queue retires nothing.
+        app_navigation_ended(&sink, Some(&NSObject::new()));
+        app_navigation_ended(&sink, None);
+        assert_eq!(queued(&sink), after_blank);
+
+        // A load whose decision was skipped retires at its end with every
+        // older entry.
+        app_navigation_ended(&sink, Some(&a));
+        assert_eq!(queued(&sink), [load("https://b.test/")]);
+
+        // Process termination retires the rest.
         sink.process_terminated();
-        assert_eq!(queued(&sink), 0);
+        assert!(queued(&sink).is_empty());
     }
 
     #[test]
