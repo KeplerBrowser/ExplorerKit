@@ -17,12 +17,12 @@ use objc2::{
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSEvent, NSModalResponseOK, NSOpenPanel, NSResponder, NSView,
 };
-use objc2_foundation::{NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSString, NSURL};
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKOpenPanelParameters, WKWebView, WKWebViewConfiguration,
 };
 
-use crate::webview::apple::NativeView;
+use crate::webview::apple::{frame, NativeView};
 
 /// `NSEvent.buttonNumber` of the back and forward mouse buttons.
 const BACK_BUTTON: isize = 3;
@@ -226,25 +226,9 @@ fn frame_in(container: &NSView, viewport: SurfaceViewport) -> Result<NSRect, Hos
     ))
 }
 
-/// Logical points at the window's scale, rounded, measured from the top of a
-/// container `height` points tall.
-fn frame(height: f64, flipped: bool, scale: f64, viewport: SurfaceViewport) -> NSRect {
-    let logical = |pixels: f64| (pixels / scale).round();
-    let (x, y) = (
-        logical(f64::from(viewport.origin.x)),
-        logical(f64::from(viewport.origin.y)),
-    );
-    let size = NSSize::new(
-        logical(f64::from(viewport.size.width)),
-        logical(f64::from(viewport.size.height)),
-    );
-    let y = if flipped { y } else { height - y - size.height };
-    NSRect::new(NSPoint::new(x, y), size)
-}
-
 /// A file input's chooser: a modal open panel honouring the page's multiple
 /// and directory choices. Cancelling answers nil.
-pub(super) fn run_open_panel(
+pub(in crate::webview) fn run_open_panel(
     parameters: &WKOpenPanelParameters,
     completion: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
 ) {
@@ -264,49 +248,5 @@ pub(super) fn run_open_panel(
         completion.call((Retained::as_ptr(&urls).cast_mut(),));
     } else {
         completion.call((null_mut(),));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use explorerkit_host::{SurfacePoint, SurfaceSize};
-
-    use super::*;
-
-    fn rect(x: f64, y: f64, width: f64, height: f64) -> NSRect {
-        NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
-    }
-
-    #[test]
-    fn frames_are_rounded_logical_points_from_the_top() {
-        let viewport = |x, y, width, height| {
-            SurfaceViewport::with_origin(
-                SurfacePoint::new(x, y),
-                SurfaceSize::new(width, height),
-                1.0,
-            )
-        };
-        // Unflipped containers measure from the bottom.
-        assert_eq!(
-            frame(300.0, false, 2.0, viewport(20, 30, 300, 200)),
-            rect(10.0, 185.0, 150.0, 100.0)
-        );
-        // 5 / 2 rounds to 3, as Wry's conversion did.
-        assert_eq!(
-            frame(300.0, false, 2.0, viewport(10, 5, 250, 150)),
-            rect(5.0, 222.0, 125.0, 75.0)
-        );
-        assert_eq!(
-            frame(300.0, true, 2.0, viewport(10, 5, 250, 150)),
-            rect(5.0, 3.0, 125.0, 75.0)
-        );
-        assert_eq!(
-            frame(300.0, false, 1.0, viewport(20, 30, 300, 200)),
-            rect(20.0, 70.0, 300.0, 200.0)
-        );
-        assert_eq!(
-            frame(300.0, true, 1.0, viewport(20, 30, 300, 200)),
-            rect(20.0, 30.0, 300.0, 200.0)
-        );
     }
 }

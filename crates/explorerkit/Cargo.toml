@@ -131,10 +131,7 @@ required-features = ["windows-webview2"]
 base64 = { version = "=0.22.1", optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2-core-foundation = { workspace = true, optional = true }
-# objc2-foundation 0.3.2's NSUUID::as_bytes declares getUUIDBytes: with a
-# [16C] argument; __NSConcreteUUID reports char*, which fails objc2's debug
-# encoding check. Wry enabled this feature too.
-objc2 = { workspace = true, features = ["disable-encoding-assertions"], optional = true }
+objc2 = { workspace = true, optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSBundle", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSHTTPCookie", "NSJSONSerialization", "NSKeyValueObserving", "NSNull", "NSData", "NSPathUtilities", "NSProcessInfo", "NSSet", "NSString", "NSUserDefaults", "NSValue", "NSURL", "NSURLRequest"], optional = true }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "WKError", "WKContentWorld", "WKWebView", "WKSnapshotConfiguration", "WKBackForwardList", "WKBackForwardListItem", "WKHTTPCookieStore", "WKUIDelegate", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKWindowFeatures", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore", "WKProcessPool", "WKFrameInfo", "WKOpenPanelParameters", "WKSecurityOrigin"], optional = true }
 rusqlite = { version = "=0.38.0", optional = true }
@@ -147,6 +144,11 @@ url = { version = "2.5", optional = true }
 objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIResponder", "UIView"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# objc2-foundation 0.3.2's NSUUID::as_bytes declares getUUIDBytes: with a
+# [16C] argument; __NSConcreteUUID reports char*, which fails objc2's debug
+# encoding check. Wry enabled this feature too. The shared core names stores
+# by UUID string, so only macOS site data reads UUID bytes.
+objc2 = { workspace = true, features = ["disable-encoding-assertions"], optional = true }
 cocoa = { workspace = true, optional = true }
 core-foundation = { workspace = true, optional = true }
 core-video = { workspace = true, optional = true }

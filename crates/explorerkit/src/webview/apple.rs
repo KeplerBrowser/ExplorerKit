@@ -1,13 +1,14 @@
 //! The system WebKit view core: callback state, navigation policy, page
-//! dialogs, JavaScript evaluation, observation, site data, data-store
-//! selection and command application.
+//! dialogs, the UI delegate, JavaScript evaluation, observation, site data,
+//! data-store selection and command application.
 //!
 //! The AppKit shell in `macos` creates and places the `WKWebView` and
 //! implements [`NativeView`]. This module calls only Foundation, Core
 //! Foundation and WebKit APIs and no private WebKit interface. Core files
 //! name `WKWebView` through `wk_web_view`, which declares it on iOS. It
-//! reaches the macOS-only favicon and automation state only behind
-//! `target_os = "macos"`.
+//! reaches the macOS-only favicon, automation, open panel and child-view
+//! state only behind `target_os = "macos"`, where the UI delegate also
+//! answers automation's private window-frame query.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -19,12 +20,13 @@ use std::{
 };
 
 use explorerkit_embedder::{
-    HostError, HostEvent, JavaScriptEvaluationErrorKind, LoadStatusKind, WebViewCommand,
-    WebViewHandle,
+    HostError, HostEvent, JavaScriptEvaluationErrorKind, LoadStatusKind, NavigationRequest,
+    WebViewCommand, WebViewHandle, WebViewRegistrar,
 };
 use explorerkit_host::SurfaceViewport;
 use objc2::{rc::Retained, MainThreadMarker};
-use objc2_foundation::{NSString, NSURLRequest, NSURL};
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_foundation::{NSString, NSURLRequest, NSURL, NSUUID};
 use objc2_web_kit::{WKInactiveSchedulingPolicy, WKWebViewConfiguration, WKWebsiteDataStore};
 
 mod wk_web_view;
@@ -35,6 +37,7 @@ pub(in crate::webview) mod javascript;
 pub(in crate::webview) mod navigation;
 pub(in crate::webview) mod observation;
 pub(in crate::webview) mod site_data;
+pub(in crate::webview) mod ui_delegate;
 
 #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
 use super::macos::automation;
@@ -426,6 +429,26 @@ impl SystemCallbackSink {
         }
     }
 
+    /// Ends the view's lifetime at teardown: pending navigations are
+    /// cancelled, a pending dialog gets the engine default, and the queued
+    /// events reach the Runtime before later callbacks are ignored.
+    pub(in crate::webview) fn retire_into(
+        &self,
+        registrar: Option<&WebViewRegistrar>,
+        webview: WebViewHandle,
+    ) {
+        navigation::retire(self, false);
+        dialogs::retire(self);
+        // Runtime keeps terminal receipts, such as a read dialog's
+        // dismissal, across destroy.
+        if let Some(registrar) = registrar {
+            for event in self.drain() {
+                registrar.record_event(webview, event);
+            }
+        }
+        self.invalidate();
+    }
+
     pub(in crate::webview) fn invalidate(&self) {
         navigation::retire(self, false);
         #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
@@ -538,6 +561,117 @@ impl<V: NativeView> SystemViewState<V> {
         }
         events
     }
+
+    /// Starts a newly built native view with the queued commands. The first
+    /// queued load becomes its initial navigation; without one it loads
+    /// `about:blank`. The queue is cleared only on success; on error the
+    /// caller unwinds the native view.
+    pub(in crate::webview) fn start_queued(
+        &mut self,
+        sink: &SystemCallbackSink,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let native = self
+            .webview
+            .as_ref()
+            .expect("a started system view has a native webview");
+        let initial_url = match self.pending_commands.front() {
+            Some(WebViewCommand::LoadUrl(request)) => request.url.as_str(),
+            _ => "about:blank",
+        };
+        let promoted_initial_load = matches!(
+            self.pending_commands.front(),
+            Some(WebViewCommand::LoadUrl(_))
+        );
+        let initial = WebViewCommand::LoadUrl(NavigationRequest {
+            url: initial_url.to_owned(),
+        });
+        apply_system_command(native, sink, &initial)?;
+        let mut events = Vec::new();
+        for command in self
+            .pending_commands
+            .iter()
+            .skip(usize::from(promoted_initial_load))
+        {
+            events.extend(apply_system_command(native, sink, command)?);
+        }
+        self.pending_commands.clear();
+        Ok(events)
+    }
+
+    /// Replays the queued commands, in order, on a reattached native view.
+    /// The queue is cleared only on success.
+    pub(in crate::webview) fn replay_queued(
+        &mut self,
+        sink: &SystemCallbackSink,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let native = self
+            .webview
+            .as_ref()
+            .expect("a reattached system view has a native webview");
+        let mut events = Vec::new();
+        for command in &self.pending_commands {
+            events.extend(apply_system_command(native, sink, command)?);
+        }
+        self.pending_commands.clear();
+        Ok(events)
+    }
+
+    /// Evaluates `script` in the current document. A document that is not
+    /// ready fails at once.
+    pub(in crate::webview) fn evaluate(
+        &self,
+        sink: &SystemCallbackSink,
+        id: &str,
+        script: &str,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let Some(token) = sink.begin_evaluation(id)? else {
+            // Transfer the whole ordered queue, including this readiness failure,
+            // before a later construction attempt can reset the native generation.
+            return Ok(sink.drain());
+        };
+        let native = self
+            .webview
+            .as_ref()
+            .expect("an eligible document has a native webview");
+        javascript::evaluate(&native.webview(), sink.clone(), id, token, script);
+        Ok(Vec::new())
+    }
+}
+
+/// Logical points at `scale`, rounded, measured from the top of a parent
+/// `height` points tall.
+pub(in crate::webview) fn frame(
+    height: f64,
+    flipped: bool,
+    scale: f64,
+    viewport: SurfaceViewport,
+) -> CGRect {
+    let logical = |pixels: f64| (pixels / scale).round();
+    let (x, y) = (
+        logical(f64::from(viewport.origin.x)),
+        logical(f64::from(viewport.origin.y)),
+    );
+    let size = CGSize::new(
+        logical(f64::from(viewport.size.width)),
+        logical(f64::from(viewport.size.height)),
+    );
+    let y = if flipped { y } else { height - y - size.height };
+    CGRect::new(CGPoint::new(x, y), size)
+}
+
+/// `bytes` in the string form `initWithUUIDString:` reads back as the same
+/// UUID. objc2's UUID byte bindings need its debug encoding check off, which
+/// only macOS does.
+fn uuid_string(bytes: [u8; 16]) -> String {
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..]
+    )
 }
 
 /// A configuration for a new root view: the shared context's, or a new one
@@ -557,8 +691,10 @@ pub(in crate::webview) fn new_configuration(
             let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
             // The app's named website data store, where the system has them.
             if configuration::named_stores_available() {
-                let identifier = objc2_foundation::NSUUID::from_bytes(data_store_identifier);
-                // SAFETY: Public WebKit API on the main thread (macOS 14 or later).
+                let identifier =
+                    NSUUID::from_string(&NSString::from_str(&uuid_string(data_store_identifier)))
+                        .expect("a formatted UUID string parses");
+                // SAFETY: Public WebKit API on the main thread (macOS 14 or iOS 17 or later).
                 unsafe {
                     configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(
                         &identifier,
@@ -677,4 +813,71 @@ pub(in crate::webview) fn apply_system_command(
         }
     };
     Ok(event.into_iter().collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use explorerkit_host::{SurfacePoint, SurfaceSize};
+
+    use super::*;
+
+    fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
+        CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
+    }
+
+    #[test]
+    fn frames_are_rounded_logical_points_from_the_top() {
+        let viewport = |x, y, width, height| {
+            SurfaceViewport::with_origin(
+                SurfacePoint::new(x, y),
+                SurfaceSize::new(width, height),
+                1.0,
+            )
+        };
+        // Unflipped containers measure from the bottom.
+        assert_eq!(
+            frame(300.0, false, 2.0, viewport(20, 30, 300, 200)),
+            rect(10.0, 185.0, 150.0, 100.0)
+        );
+        // 5 / 2 rounds to 3, as Wry's conversion did.
+        assert_eq!(
+            frame(300.0, false, 2.0, viewport(10, 5, 250, 150)),
+            rect(5.0, 222.0, 125.0, 75.0)
+        );
+        assert_eq!(
+            frame(300.0, true, 2.0, viewport(10, 5, 250, 150)),
+            rect(5.0, 3.0, 125.0, 75.0)
+        );
+        assert_eq!(
+            frame(300.0, false, 1.0, viewport(20, 30, 300, 200)),
+            rect(20.0, 70.0, 300.0, 200.0)
+        );
+        assert_eq!(
+            frame(300.0, true, 1.0, viewport(20, 30, 300, 200)),
+            rect(20.0, 30.0, 300.0, 200.0)
+        );
+    }
+
+    // The string form names the same UUID as the bytes, so moving off
+    // `initWithUUIDBytes:` keeps every app's existing named store.
+    // `from_bytes` fails objc2's encoding check without
+    // `disable-encoding-assertions`, which only macOS enables.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn uuid_strings_name_the_same_store_as_uuid_bytes() {
+        for bytes in [
+            [0; 16],
+            [0xff; 16],
+            [
+                0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x0f, 0xed, 0xcb, 0xa9, 0x87, 0x65,
+                0x43, 0x21,
+            ],
+        ] {
+            let parsed = NSUUID::from_string(&NSString::from_str(&uuid_string(bytes)))
+                .expect("a formatted UUID string parses");
+            assert_eq!(parsed, NSUUID::from_bytes(bytes));
+            assert_eq!(parsed.as_bytes(), bytes);
+            assert_eq!(parsed.UUIDString().to_string(), uuid_string(bytes));
+        }
+    }
 }
