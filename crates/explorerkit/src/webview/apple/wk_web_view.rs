@@ -2,7 +2,7 @@
 //!
 //! macOS uses objc2-web-kit's binding. objc2-web-kit 0.3.2 binds `WKWebView`
 //! only for AppKit, so on iOS this file declares the class and only the
-//! methods the core calls, each copied from objc2-web-kit 0.3.2's macOS
+//! methods ExplorerKit calls, each copied from objc2-web-kit 0.3.2's macOS
 //! declaration in `src/generated/WKWebView.rs`. Delete the iOS declaration
 //! and re-export objc2-web-kit's type once it binds `WKWebView` for UIKit.
 
@@ -21,10 +21,11 @@ mod uikit {
     use block2::DynBlock;
     use objc2::{
         extern_class, extern_methods,
-        rc::Retained,
+        rc::{Allocated, Retained},
         runtime::{AnyObject, ProtocolObject},
         MainThreadOnly,
     };
+    use objc2_core_foundation::CGRect;
     use objc2_foundation::{NSError, NSObject, NSString, NSURLRequest, NSURL};
     use objc2_ui_kit::{UIResponder, UIView};
     use objc2_web_kit::{
@@ -73,12 +74,22 @@ mod uikit {
                 &self,
                 request: &NSURLRequest,
             ) -> Option<Retained<WKNavigation>>;
+            #[unsafe(method(initWithFrame:configuration:))]
+            #[unsafe(method_family = init)]
+            pub unsafe fn initWithFrame_configuration(
+                this: Allocated<Self>,
+                frame: CGRect,
+                configuration: &WKWebViewConfiguration,
+            ) -> Retained<Self>;
             #[unsafe(method(title))]
             #[unsafe(method_family = none)]
             pub unsafe fn title(&self) -> Option<Retained<NSString>>;
             #[unsafe(method(URL))]
             #[unsafe(method_family = none)]
             pub unsafe fn URL(&self) -> Option<Retained<NSURL>>;
+            #[unsafe(method(isLoading))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn isLoading(&self) -> bool;
             #[unsafe(method(canGoBack))]
             #[unsafe(method_family = none)]
             pub unsafe fn canGoBack(&self) -> bool;

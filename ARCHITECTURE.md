@@ -34,6 +34,7 @@ flowchart TD
   controller --> runtime
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
+  runtime -. "iOS: Rust apps" .-> webkit
   runtime -. "Linux: per view on X11" .-> webkit
   runtime -. "Windows: standalone host" .-> webview2((WebView2))
   controller -. "iOS: portable controller" .-> webkit
@@ -48,7 +49,9 @@ when their runtime supports both engines, or use the standalone WebKitGTK
 host. Windows apps can use Servo or create a standalone
 [WebView2 host](docs/platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
 Android uses Servo. On iOS, the
-portable Rust controller drives `WKWebView`.
+portable Rust controller drives `WKWebView`. A Rust iOS app can run system
+WebKit views under `Runtime` with `IosViewHost`. See
+[iOS system WebKit](docs/reference/capabilities.md#ios-system-webkit-rust).
 
 ## The layers
 

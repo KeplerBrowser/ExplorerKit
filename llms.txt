@@ -1,6 +1,6 @@
 # ExplorerKit
 
-> ExplorerKit embeds Servo, a web engine built for embedding, in native apps, like CEF. Where Servo isn't ready yet, a view can use the platform's own web view through a compatibility layer behind the same API; public APIs are designed for Servo first. Apps own windows, tabs, and layout; a Rust core owns browser logic (commands, events, page prompts) for Servo views and the iOS adapter; thin adapters connect Rust, Android/Kotlin, and React Native. Today: Servo or the system web view per view on macOS (Rust), Servo on Android, WKWebView on iOS. Experimental; nothing is published yet.
+> ExplorerKit embeds Servo, a web engine built for embedding, in native apps, like CEF. Where Servo isn't ready yet, a view can use the platform's own web view through a compatibility layer behind the same API; public APIs are designed for Servo first. Apps own windows, tabs, and layout; a Rust core owns browser logic (commands, events, page prompts) for Servo views and the iOS adapter; thin adapters connect Rust, Android/Kotlin, and React Native. Today: Servo or the system web view per view on macOS (Rust), Servo on Android, WKWebView on iOS (React Native, and Rust through `IosViewHost`). Experimental; nothing is published yet.
 
 Paths are relative to the repository root. Agents working in this repository must also follow AGENTS.md and the AGENTS.md file in the folder they change.
 

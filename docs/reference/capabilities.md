@@ -15,6 +15,8 @@ page wins, and the other page should be fixed.
 - Views that a macOS Rust app runs on the system web view have their own
   list in [macOS system web view](macos-system-webview.md).
 - The Linux X11 compatibility host has its own [capability list](#linux-webkitgtk).
+- Rust iOS apps on `IosViewHost` have their own
+  [capability list](#ios-system-webkit-rust).
 
 The React Native macOS prototype is left out: it uses the same Servo path as
 native Rust, but its React Native wiring is incomplete and not supported.
@@ -87,6 +89,29 @@ WebKitGTK views.
 
 Native Wayland, managed page-created views, synthetic input, frame export,
 and other system-WebView control APIs are unsupported on this host.
+
+### iOS system WebKit (Rust)
+
+A Rust iOS app can run system `WKWebView`s under `Runtime` with
+`IosViewHost`, in `UIView`s the app owns. Enable the `ios-webkit` feature on
+the `explorerkit` dependency. Servo is not built for iOS. A view can load a
+URL, report URL, title, history, and load events, go back and forward, take
+focus, and evaluate JavaScript. Navigations the page starts wait
+for the app to allow or block them, and `alert`, `confirm`, and `prompt` wait
+for the app's answer. When the app destroys a view, or the host shuts down,
+with a dialog open, the dialog ends: `alert` returns, `confirm` returns
+false, and `prompt` returns null. The app can move or
+resize the surface and detach or reattach the same page. Surface sizes are
+physical pixels; the host divides them by the parent view's scale.
+
+On iOS 17 and later, views use the named data store the app passes. Before
+iOS 17, they use WebKit's default persistent store and the name is unused.
+
+Favicons, site-data transfer, snapshots, native automation, forwarded input
+events, and managed page-created views are unavailable. The page takes native
+UIKit touch and keyboard input. A page's request for a new window is reported
+as denied and never opened. File inputs and camera and microphone requests use
+WebKit's own UI.
 
 ### Site-data transfer
 
