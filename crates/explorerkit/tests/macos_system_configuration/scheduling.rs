@@ -236,6 +236,15 @@ fn await_url(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle, 
     });
 }
 
+/// Waits until `view` shows the served page titled `title`.
+fn await_title(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle, title: &str) {
+    await_event(runtime, title, |event| {
+        (event.webview == view
+            && matches!(&event.event, HostEvent::PageTitleChanged { title: Some(changed) } if changed == title))
+        .then_some(())
+    });
+}
+
 /// Serves `METHOD PATH` titled pages with a POST form, and `/redirect?to=X`
 /// as a 302 to `X`, so the fixture can see redirects and form resubmission.
 fn serve() -> String {
@@ -323,6 +332,108 @@ fn exercise_navigation_cases(
         answered(view),
         Vec::<String>::new(),
         "the app's own load_url, reload, back and forward are not asked"
+    );
+
+    // A first attach with nothing queued starts about:blank. WebKit commits
+    // it after the app's next commands are queued.
+    let attach = |runtime: &mut Runtime<MacOsViewHost<Parent>>| {
+        let view = runtime
+            .create_webview_with_options(
+                session,
+                MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+            )
+            .unwrap();
+        runtime
+            .attach_surface_with_viewport(view, HostSurface::new("attached"), viewport)
+            .unwrap();
+        view
+    };
+    let attached = attach(runtime);
+    runtime.load_url(attached, at("/attached")).unwrap();
+    await_title(runtime, attached, "GET /attached");
+    assert_eq!(
+        answered(attached),
+        Vec::<String>::new(),
+        "the app's load right after attach is not asked"
+    );
+    runtime.destroy_webview(attached).unwrap();
+    let attached = attach(runtime);
+    runtime.reload(attached).unwrap();
+    runtime.load_url(attached, at("/first")).unwrap();
+    runtime.load_url(attached, at("/attached")).unwrap();
+    await_title(runtime, attached, "GET /attached");
+    assert_eq!(
+        answered(attached),
+        Vec::<String>::new(),
+        "the app's reload and two loads right after attach are not asked"
+    );
+    runtime.destroy_webview(attached).unwrap();
+
+    // WebKit decides the app's load or reload even when the app goes back or
+    // stops at once, so none is left to match the page's own navigation.
+    let with_history = |runtime: &mut Runtime<MacOsViewHost<Parent>>| {
+        let view = attach(runtime);
+        runtime.load_url(view, at("/a")).unwrap();
+        await_title(runtime, view, "GET /a");
+        runtime.load_url(view, at("/b")).unwrap();
+        await_title(runtime, view, "GET /b");
+        view
+    };
+    let page_asks = |runtime: &mut Runtime<MacOsViewHost<Parent>>,
+                     view: WebViewHandle,
+                     script: &str,
+                     url: String,
+                     message: &str| {
+        runtime
+            .evaluate_javascript(view, "go", format!("{script}; true"))
+            .unwrap();
+        let (id, asked) = await_navigation_request(runtime, view);
+        assert_eq!(asked, url, "{message}");
+        allow(runtime, view, &id);
+        runtime.destroy_webview(view).unwrap();
+    };
+    let to_x = format!("location = '{}'", at("/x"));
+    let history = with_history(runtime);
+    runtime.reload(history).unwrap();
+    runtime.go_back(history).unwrap();
+    await_title(runtime, history, "GET /a");
+    page_asks(
+        runtime,
+        history,
+        "location.reload()",
+        at("/a"),
+        "a page reload after the app's reload and back is asked",
+    );
+    let history = with_history(runtime);
+    runtime.load_url(history, at("/x")).unwrap();
+    runtime.go_back(history).unwrap();
+    await_title(runtime, history, "GET /a");
+    page_asks(
+        runtime,
+        history,
+        &to_x,
+        at("/x"),
+        "a page load of the URL the app loaded before going back is asked",
+    );
+    let history = with_history(runtime);
+    runtime.load_url(history, at("/x")).unwrap();
+    runtime.stop_loading(history).unwrap();
+    page_asks(
+        runtime,
+        history,
+        &to_x,
+        at("/x"),
+        "a page load of the URL of the app's stopped load is asked",
+    );
+    let history = with_history(runtime);
+    runtime.reload(history).unwrap();
+    runtime.stop_loading(history).unwrap();
+    page_asks(
+        runtime,
+        history,
+        "location.reload()",
+        at("/b"),
+        "a page reload after the app's stopped reload is asked",
     );
 
     runtime

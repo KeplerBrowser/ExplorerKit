@@ -458,9 +458,11 @@ and a stalled page. It also checks [navigation policy](macos-system-webview.md#n
 an allowed and a denied link click, independent ids on two views, a stale
 answer, and a view destroyed with an unanswered request (cancelled). Against
 a local HTTP server it checks that the app's own load, reload, back, forward
-and reload of a POST result are not asked, and that a script `location`
-change, a form submission, a fragment click, a server redirect's target and a
-popup's first load are. It answers a real `alert`, both `confirm` answers and
+and reload of a POST result are not asked, including a reload and loads issued
+right after a first attach. It checks that a script `location` change, a form
+submission, a fragment click, a server redirect's target and a popup's first
+load are asked, as is the page repeating a load or reload the app stopped or
+left with back at once. It answers a real `alert`, both `confirm` answers and
 three `prompt` answers (typed, default, cancelled) through the Runtime, and
 destroys a view with a dialog still pending. Rerun it after changing snapshot admission, navigation policy, WebKit
 configuration, pixel conversion, native view ownership, or the WebKit

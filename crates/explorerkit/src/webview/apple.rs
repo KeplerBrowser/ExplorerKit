@@ -98,7 +98,7 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) next_dialog: u64,
     pub(in crate::webview) navigation_decisions: HashMap<String, navigation::Decision>,
     pub(in crate::webview) next_navigation: u64,
-    pub(in crate::webview) app_navigations: VecDeque<navigation::AppNavigation>,
+    pub(in crate::webview) app_navigations: navigation::AppNavigations,
     pub(in crate::webview) events: VecDeque<HostEvent>,
     pub(in crate::webview) document_ready: bool,
     pub(in crate::webview) document_navigation_pending: bool,
@@ -607,20 +607,20 @@ pub(in crate::webview) fn url(url: &str) -> Result<Retained<NSURL>, HostError> {
         .ok_or_else(|| HostError::new(format!("WebKit cannot load the URL {url:?}")))
 }
 
-/// The NSURL to load, with the load recorded as the app's. A URL WebKit
-/// cannot load records nothing.
+/// The NSURL to load and the app navigation to expect for it, which the caller
+/// records with the navigation WebKit returns. A URL WebKit cannot load
+/// requests no navigation.
 pub(in crate::webview) fn expect_load(
     sink: &SystemCallbackSink,
     url: &str,
-) -> Result<Retained<NSURL>, HostError> {
+) -> Result<(Retained<NSURL>, navigation::AppNavigation), HostError> {
     let native = self::url(url)?;
     sink.navigation_requested();
     // WebKit reports the URL's absolute form in the navigation action.
     let reported = native
         .absoluteString()
         .map_or_else(|| url.to_owned(), |url| url.to_string());
-    navigation::expect_app_navigation(sink, navigation::AppNavigation::Load(reported));
-    Ok(native)
+    Ok((native, navigation::AppNavigation::Load(reported)))
 }
 
 pub(in crate::webview) fn apply_system_command(
@@ -630,16 +630,22 @@ pub(in crate::webview) fn apply_system_command(
 ) -> Result<Vec<HostEvent>, HostError> {
     let event = match command {
         WebViewCommand::LoadUrl(request) => {
-            let request = NSURLRequest::requestWithURL(&*expect_load(sink, &request.url)?);
+            let (url, expected) = expect_load(sink, &request.url)?;
+            let request = NSURLRequest::requestWithURL(&url);
             // SAFETY: The retained view is used on its main thread.
-            unsafe { native.webview().loadRequest(&request) };
+            let started = unsafe { native.webview().loadRequest(&request) };
+            navigation::expect_app_navigation(sink, expected, started.map(Retained::into_super));
             None
         }
         WebViewCommand::Reload => {
             sink.navigation_requested();
-            navigation::expect_app_navigation(sink, navigation::AppNavigation::Reload);
             // SAFETY: The retained view is used on its main thread.
-            unsafe { native.webview().reload() };
+            let started = unsafe { native.webview().reload() };
+            navigation::expect_app_navigation(
+                sink,
+                navigation::AppNavigation::Reload,
+                started.map(Retained::into_super),
+            );
             None
         }
         WebViewCommand::StopLoading => {
