@@ -35,6 +35,16 @@ required-features = ["macos-webkit-automation"]
 [features]
 windows-webview2 = ["dep:wry", "dep:raw-window-handle", "dep:windows"]
 default = []
+ios-webkit = [
+    "dep:block2",
+    "dep:objc2",
+    "dep:objc2-core-foundation",
+    "dep:objc2-foundation",
+    "dep:objc2-ui-kit",
+    "dep:objc2-web-kit",
+    "dep:raw-window-handle",
+    "dep:serde_json",
+]
 linux-system-webview = ["servo", "linux-webkit"]
 linux-webkit = [
     "dep:gdkx11",
@@ -73,7 +83,6 @@ macos-webkit = [
     "dep:objc2",
     "dep:objc2-app-kit",
     "dep:objc2-foundation",
-    "dep:objc2-ui-kit",
     "dep:objc2-web-kit",
     "dep:rusqlite",
     "dep:serde_json",
@@ -128,20 +137,18 @@ required-features = ["windows-webview2"]
 
 # The shared Apple WebKit core (src/webview/apple) uses these.
 [target.'cfg(target_vendor = "apple")'.dependencies]
-base64 = { version = "=0.22.1", optional = true }
 block2 = { version = "0.6.2", optional = true }
 objc2-core-foundation = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "block2", "NSArray", "NSBundle", "NSDate", "NSDictionary", "NSEnumerator", "NSError", "NSFileManager", "NSHTTPCookie", "NSJSONSerialization", "NSKeyValueObserving", "NSNull", "NSData", "NSPathUtilities", "NSProcessInfo", "NSSet", "NSString", "NSUserDefaults", "NSValue", "NSURL", "NSURLRequest"], optional = true }
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-core-foundation", "WKError", "WKContentWorld", "WKWebView", "WKSnapshotConfiguration", "WKBackForwardList", "WKBackForwardListItem", "WKHTTPCookieStore", "WKUIDelegate", "WKNavigation", "WKNavigationAction", "WKNavigationDelegate", "WKNavigationResponse", "WKWindowFeatures", "WKPreferences", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore", "WKProcessPool", "WKFrameInfo", "WKOpenPanelParameters", "WKSecurityOrigin"], optional = true }
-rusqlite = { version = "=0.38.0", optional = true }
 serde_json = { version = "1", optional = true }
-sha2 = { version = "=0.10.9", optional = true }
-url = { version = "2.5", optional = true }
 
 [target.'cfg(target_os = "ios")'.dependencies]
-# WKWebView's UIView side, declared in src/webview/apple/wk_web_view.rs.
-objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "UIResponder", "UIView"], optional = true }
+# WKWebView's UIView side, declared in src/webview/apple/wk_web_view.rs, and
+# the app's parent view, which the iOS host takes as a UIKit window handle.
+objc2-ui-kit = { version = "0.3.2", default-features = false, features = ["std", "objc2-core-foundation", "UIResponder", "UIView", "UIWindow"], optional = true }
+raw-window-handle = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # objc2-foundation 0.3.2's NSUUID::as_bytes declares getUUIDBytes: with a
@@ -161,6 +168,11 @@ mime = { version = "0.3.17", optional = true }
 objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "NSColor", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"], optional = true }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"], optional = true }
 surfman = { workspace = true, optional = true }
+# Site data, which only the macOS host offers, uses these.
+base64 = { version = "=0.22.1", optional = true }
+rusqlite = { version = "=0.38.0", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+url = { version = "2.5", optional = true }
 # WKWebView's NSView side, for the AppKit shell.
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["objc2-app-kit"], optional = true }
 

@@ -11,17 +11,18 @@ pub mod linux;
 /// WebView2 child views for app-owned Win32 windows.
 pub mod windows;
 
-// The system WebKit view core shared by Apple hosts. Only the macOS host uses
-// it so far; iOS compiles it so its build stays checked.
-#[cfg(all(feature = "macos-webkit", any(target_os = "macos", target_os = "ios")))]
-#[cfg_attr(
-    target_os = "ios",
-    expect(dead_code, reason = "no iOS host calls the core")
-)]
+// The system WebKit view core shared by the macOS and iOS hosts.
+#[cfg(any(
+    all(feature = "macos-webkit", target_os = "macos"),
+    all(feature = "ios-webkit", target_os = "ios")
+))]
 mod apple;
 
 // Apple hosts re-export the identifier; a Servo-only macOS host takes one too.
-#[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
+#[cfg(any(
+    all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"),
+    all(feature = "ios-webkit", target_os = "ios")
+))]
 mod data_store {
     /// Stable WKWebView website-data store identity supplied by the host.
     ///
@@ -34,3 +35,7 @@ mod data_store {
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;
+
+#[cfg(all(feature = "ios-webkit", target_os = "ios"))]
+/// System WebKit views for app-owned UIKit views.
+pub mod ios;

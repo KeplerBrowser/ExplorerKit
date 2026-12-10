@@ -2,13 +2,13 @@
 //! dialogs, the UI delegate, JavaScript evaluation, observation, site data,
 //! data-store selection and command application.
 //!
-//! The AppKit shell in `macos` creates and places the `WKWebView` and
-//! implements [`NativeView`]. This module calls only Foundation, Core
-//! Foundation and WebKit APIs and no private WebKit interface. Core files
-//! name `WKWebView` through `wk_web_view`, which declares it on iOS. It
-//! reaches the macOS-only favicon, automation, open panel and child-view
-//! state only behind `target_os = "macos"`, where the UI delegate also
-//! answers automation's private window-frame query.
+//! The AppKit shell in `macos` and the UIKit shell in `ios` create and place
+//! the `WKWebView` and implement [`NativeView`]. This module calls only
+//! Foundation, Core Foundation and WebKit APIs and no private WebKit
+//! interface. Core files name `WKWebView` through `wk_web_view`, which
+//! declares it on iOS. It reaches the macOS-only favicon, automation, open
+//! panel and child-view state only behind `target_os = "macos"`, where the
+//! UI delegate also answers automation's private window-frame query.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -36,6 +36,8 @@ pub(in crate::webview) mod dialogs;
 pub(in crate::webview) mod javascript;
 pub(in crate::webview) mod navigation;
 pub(in crate::webview) mod observation;
+// Site data capture and initialization are macOS host features.
+#[cfg(target_os = "macos")]
 pub(in crate::webview) mod site_data;
 pub(in crate::webview) mod ui_delegate;
 
@@ -423,6 +425,13 @@ impl SystemCallbackSink {
             .unwrap_or_default()
     }
 
+    #[cfg_attr(
+        target_os = "ios",
+        expect(
+            dead_code,
+            reason = "the iOS host has nothing to clear after a failed build"
+        )
+    )]
     pub(in crate::webview) fn clear(&self) {
         if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
             state.events.clear();
@@ -484,6 +493,7 @@ pub(in crate::webview) struct SystemViewState<V> {
     pub(in crate::webview) viewport: Option<SurfaceViewport>,
     pub(in crate::webview) last_url: Option<String>,
     pub(in crate::webview) last_navigation_state: Option<(bool, bool)>,
+    #[cfg(target_os = "macos")]
     pub(in crate::webview) capture: Option<site_data::Capture>,
 }
 
@@ -498,6 +508,7 @@ impl<V: NativeView> SystemViewState<V> {
             viewport: None,
             last_url: None,
             last_navigation_state: None,
+            #[cfg(target_os = "macos")]
             capture: None,
         }
     }
@@ -538,6 +549,7 @@ impl<V: NativeView> SystemViewState<V> {
             .get(&sink.target)
             .map(|state| (state.observed_url.clone(), state.observed_navigation_state))
             .unwrap_or_default();
+        #[cfg(target_os = "macos")]
         if self.capture.as_mut().is_some_and(site_data::Capture::pump) {
             self.capture.take();
         }

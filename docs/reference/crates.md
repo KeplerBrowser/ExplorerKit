@@ -27,7 +27,7 @@ flowchart TD
 Rules for this graph:
 
 - `explorerkit-host` depends on no other ExplorerKit crate.
-- Nothing depends back up on `explorerkit` except desktop hosts and apps.
+- Nothing depends back up on `explorerkit` except native hosts and apps (desktop and iOS).
 - Servo is only reachable through the `servo` feature. `explorerkit-controller-ffi`
   never turns it on.
 - Do not add crates named `explorerkit-core`, `explorerkit-protocol`, or
@@ -39,7 +39,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 
 | Crate | Purpose | Must not contain |
 | --- | --- | --- |
-| `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, and `host` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
+| `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, and `host` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). On iOS, `IosViewHost` runs system WebKit views in app-owned `UIView`s; see [iOS system WebKit](capabilities.md#ios-system-webkit-rust). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, which shows no UI. | The public Rust API or React Native APIs |
@@ -72,7 +72,8 @@ not a semver-stable SDK yet.
 | `explorerkit/src/surface_host.rs` | `SurfaceHost`: Servo rendering contexts for native and offscreen targets |
 | `explorerkit/src/surface/macos/exportable.rs` | The macOS exportable `RenderingContext` and its IOSurface pool |
 | `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view, and the AppKit shell for system views |
-| `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, calling only Foundation and WebKit APIs and no private WebKit interfaces. On iOS, `apple/wk_web_view.rs` declares `WKWebView`, which objc2-web-kit binds only for AppKit |
+| `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, calling only Foundation and WebKit APIs and no private WebKit interfaces. The AppKit shell in `macos` and the UIKit shell in `ios` place its views; `apple/ui_delegate.rs` holds the shared `WKUIDelegate`. On iOS, `apple/wk_web_view.rs` declares `WKWebView`, which objc2-web-kit binds only for AppKit |
+| `explorerkit/src/webview/ios.rs` | `IosViewHost`: system WebKit views in app-owned `UIView`s, with the UIKit shell in `ios/uikit.rs` |
 | `explorerkit-host-android/src/android_backend.rs` | Android rendering context, clipboard, and platform services |
 
 The Servo APIs ExplorerKit builds on:

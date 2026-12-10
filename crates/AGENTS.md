@@ -18,7 +18,7 @@ principles every change must respect.
 Dependency rules:
 
 - `explorerkit-host` must not depend on any other ExplorerKit crate.
-- Only desktop hosts and apps may depend on `explorerkit`.
+- Only native hosts and apps (desktop and iOS) may depend on `explorerkit`.
 - Servo code must sit behind the `servo` feature. `explorerkit-controller-ffi`
   must never turn it on, and the always-compiled modules of
   `explorerkit-embedder` (`controller_command`, `host_event_bridge`,
@@ -71,9 +71,9 @@ cargo fmt --manifest-path crates/Cargo.toml --all --check
 # Lints for the crate you changed
 cargo clippy --manifest-path crates/Cargo.toml -p <crate> --all-targets --locked -- -D warnings
 
-# The Apple WebKit core on iOS, after changes under explorerkit/src/webview/apple
+# The Apple WebKit core and the iOS host, after changes under explorerkit/src/webview/apple or webview/ios
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --no-default-features --features macos-webkit --target "$target" --all-targets --locked -- -D warnings
+  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --no-default-features --features ios-webkit --target "$target" --all-targets --locked -- -D warnings
 done
 ```
 

@@ -328,18 +328,24 @@ cleanup after failed creation. The WebKit-only run also retains the system
 callback, evaluation and lifecycle regressions. Run the portable quick checks
 above to preserve the no-engine configuration.
 
-The shared Apple WebKit core also compiles for iOS, though no iOS host uses
-it. After changes under `crates/explorerkit/src/webview/apple`, check both iOS
-targets:
+The shared Apple WebKit core also compiles for iOS, where `IosViewHost` uses
+it. After changes under `crates/explorerkit/src/webview/apple` or
+`crates/explorerkit/src/webview/ios`, check both iOS targets:
 
 ```sh
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim  # once
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --locked \
-    --no-default-features --features macos-webkit --target "$target" \
+    --no-default-features --features ios-webkit --target "$target" \
     --all-targets -- -D warnings
 done
 ```
+
+The iOS host's behaviour in [capabilities](capabilities.md#ios-system-webkit-rust)
+rests on a one-time simulator run, recorded in the pull request that added
+`IosViewHost` with its revision, runtimes and results. Before claiming more
+for the iOS host, or after changing its attach, prompt or teardown paths, run
+a simulator check again and record it the same way.
 
 For native acceptance, compile the same app-owned `MacOsViewHost` consumer
 source in the three engine configurations. Keep its constructor, delegate,
