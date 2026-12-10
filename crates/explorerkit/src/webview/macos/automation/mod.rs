@@ -25,7 +25,7 @@ use std::{
     rc::{Rc, Weak},
 };
 
-pub(super) mod script_messages;
+pub(in crate::webview) mod script_messages;
 pub use script_messages::WebKitScriptMessageSubscription;
 pub(super) mod native;
 mod transport;
@@ -277,12 +277,12 @@ pub(in crate::webview::macos) fn eligible(sink: &SystemCallbackSink) -> bool {
 }
 
 #[derive(Default)]
-pub(super) struct ViewState {
-    pub(super) born: u64,
+pub(in crate::webview) struct ViewState {
+    pub(in crate::webview) born: u64,
     pub(super) eligible: bool,
     pub(super) attached: bool,
     pub(super) claimed: bool,
-    pub(super) handle: Option<WebViewHandle>,
+    pub(in crate::webview) handle: Option<WebViewHandle>,
     pub(super) native: Option<NativeWeak<WKWebView>>,
     pub(super) context: Option<WebKitAutomationContext>,
     pub(super) owner: Weak<State>,
@@ -345,7 +345,10 @@ impl State {
             }),
         })
     }
-    fn target(&self, handle: WebViewHandle) -> Result<super::CallbackTarget, HostError> {
+    fn target(
+        &self,
+        handle: WebViewHandle,
+    ) -> Result<crate::webview::apple::CallbackTarget, HostError> {
         self.callbacks
             .borrow()
             .views
@@ -390,7 +393,7 @@ impl State {
         }
         self.register(sink.target, native);
     }
-    fn register(&self, target: super::CallbackTarget, view: &WKWebView) {
+    fn register(&self, target: crate::webview::apple::CallbackTarget, view: &WKWebView) {
         let session = self.data.borrow().session.clone();
         let eligible = self
             .callbacks
@@ -426,7 +429,7 @@ impl State {
         data.status = WebKitAutomationStatus::AwaitingSession;
         Ok(())
     }
-    fn eligible_views(&self) -> Vec<(super::CallbackTarget, Retained<WKWebView>)> {
+    fn eligible_views(&self) -> Vec<(crate::webview::apple::CallbackTarget, Retained<WKWebView>)> {
         self.callbacks
             .borrow()
             .views

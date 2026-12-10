@@ -20,15 +20,16 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{WKBackForwardListItem, WKContentWorld, WKWebView};
 
-use super::{
+use crate::webview::apple::{
     javascript::{native_error, NativeEvaluationError},
     SystemCallbackSink,
 };
 
 mod selection;
 mod svg;
-pub(super) use selection::{decline, Candidate, Selection};
-use selection::{Key, Pending};
+pub(super) use selection::Candidate;
+use selection::Key;
+pub(in crate::webview) use selection::{decline, Pending, Selection};
 
 type DataCompletion = Block<dyn Fn(*mut NSData)>;
 type LoadDecision = Block<dyn Fn(*mut DataCompletion)>;
@@ -487,7 +488,7 @@ impl PartialEq for NativeItem {
 }
 impl Eq for NativeItem {}
 
-pub(super) struct IconState {
+pub(in crate::webview) struct IconState {
     // Never create WKWebView -> delegate -> sink -> WKWebView ownership cycles.
     view: Weak<WKWebView>,
     history: History<NativeItem>,
@@ -501,7 +502,7 @@ impl IconState {
         }
     }
 
-    pub(super) fn observe(
+    pub(in crate::webview) fn observe(
         &mut self,
         committed: bool,
         allow_activation: bool,
@@ -542,8 +543,95 @@ impl IconState {
         self.history.retain(bytes);
     }
 
-    pub(super) fn clear(&mut self) {
+    pub(in crate::webview) fn clear(&mut self) {
         self.history = History::default();
+    }
+}
+
+// The favicon side of a system view's callbacks; its state lives in
+// `SystemCallbackState` behind `cfg(target_os = "macos")`.
+impl SystemCallbackSink {
+    pub(super) fn enable_favicons(&self, view: &objc2_web_kit::WKWebView) {
+        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
+            state.favicons = Some(IconState::new(view));
+        }
+    }
+
+    pub(in crate::webview) fn observe_favicon_history(&self) {
+        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
+            if state.document_ready {
+                if let Some(favicons) = &mut state.favicons {
+                    favicons.observe(false, !state.document_navigation_pending);
+                }
+            }
+        }
+    }
+
+    pub(super) fn complete_native_favicon(
+        &self,
+        token: u64,
+        image: explorerkit_embedder::FaviconImage,
+        bytes: Vec<u8>,
+        candidate: Candidate,
+    ) {
+        self.publish(|state| {
+            if state.document_ready
+                && state.favicon_request == token
+                && state
+                    .favicon_selection
+                    .accept(candidate, image.width, image.height)
+            {
+                if let Some(favicons) = &mut state.favicons {
+                    favicons.retain(bytes, !state.document_navigation_pending);
+                }
+                state
+                    .events
+                    .push_back(explorerkit_embedder::HostEvent::FaviconChanged {
+                        favicon: Some(image),
+                    });
+                return true;
+            }
+            false
+        });
+    }
+
+    pub(super) fn begin_favicon(&self) -> Option<u64> {
+        let callbacks = self.callbacks.borrow();
+        let state = callbacks.views.get(&self.target)?;
+        state.document_ready.then_some(state.favicon_request)
+    }
+
+    pub(super) fn favicon_lifetime_error(&self, token: u64) {
+        let mut pending = Vec::new();
+        self.publish(|state| {
+            if !state.document_ready || state.favicon_request != token {
+                return false;
+            }
+            state.document_ready = false;
+            state.favicon_request = state.favicon_request.wrapping_add(1);
+            pending = state.favicon_selection.retire();
+            if let Some(favicons) = &mut state.favicons {
+                favicons.clear();
+            }
+            state.retire_evaluations(
+                explorerkit_embedder::JavaScriptEvaluationErrorKind::InternalError,
+            );
+            true
+        });
+        decline(pending);
+    }
+
+    pub(super) fn favicon_is_current(&self, token: u64) -> bool {
+        self.callbacks
+            .borrow()
+            .views
+            .get(&self.target)
+            .is_some_and(|state| state.document_ready && state.favicon_request == token)
+    }
+
+    #[cfg(test)]
+    pub(super) fn complete_favicon(&self, token: u64, image: explorerkit_embedder::FaviconImage) {
+        self.complete_native_favicon(token, image, Vec::new(), Candidate::Compatibility);
     }
 }
 
@@ -641,7 +729,7 @@ mod tests {
 
     #[test]
     fn old_metadata_cannot_release_or_retire_a_new_document_queue() {
-        use super::super::SystemCallbacks;
+        use crate::webview::apple::SystemCallbacks;
         use std::cell::Cell;
         let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(std::sync::Arc::new(
             || {},
@@ -681,7 +769,7 @@ mod tests {
 
     #[test]
     fn retirement_consumes_held_decisions_once_without_callback_borrows() {
-        use super::super::{NativeEvaluationError, SystemCallbacks};
+        use crate::webview::apple::{javascript::NativeEvaluationError, SystemCallbacks};
         use std::cell::Cell;
         for reason in ["commit", "process", "evaluation", "metadata", "destroy"] {
             let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(std::sync::Arc::new(

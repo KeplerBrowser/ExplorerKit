@@ -22,6 +22,8 @@ use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKOpenPanelParameters, WKWebView, WKWebViewConfiguration,
 };
 
+use crate::webview::apple::NativeView;
+
 /// `NSEvent.buttonNumber` of the back and forward mouse buttons.
 const BACK_BUTTON: isize = 3;
 const FORWARD_BUTTON: isize = 4;
@@ -131,10 +133,6 @@ impl SystemView {
         *self.0.ivars().0.borrow_mut() = Some(Box::new(hook));
     }
 
-    pub(super) fn webview(&self) -> Retained<WKWebView> {
-        Retained::into_super(self.0.clone())
-    }
-
     pub(super) fn set_bounds(&self, viewport: SurfaceViewport) -> Result<(), HostError> {
         // SAFETY: The retained view is used on its AppKit thread.
         let container = unsafe { self.0.superview() }
@@ -146,19 +144,36 @@ impl SystemView {
     pub(super) fn set_visible(&self, visible: bool) {
         self.0.setHidden(!visible);
     }
+}
 
-    pub(super) fn load(&self, url: &NSURL) {
-        let request = objc2_foundation::NSURLRequest::requestWithURL(url);
-        // SAFETY: The retained view is used on its AppKit thread.
-        unsafe { self.0.loadRequest(&request) };
+impl NativeView for SystemView {
+    fn webview(&self) -> Retained<WKWebView> {
+        Retained::into_super(self.0.clone())
     }
 
-    pub(super) fn focus(&self) -> Result<(), HostError> {
+    fn focus(&self) -> Result<(), HostError> {
         let window = self
             .0
             .window()
             .ok_or_else(|| HostError::new("system webview is not in a window"))?;
         window.makeFirstResponder(Some(&self.0));
+        Ok(())
+    }
+
+    fn blur(&self) -> Result<(), HostError> {
+        // SAFETY: The WKWebView's ExplorerKit-owned container is retained, and an
+        // attached container's superview is the current app-owned parent.
+        let container = unsafe { self.0.superview() };
+        let parent = container
+            .as_ref()
+            .and_then(|container| unsafe { container.superview() });
+        let Some(window) = parent.as_ref().and_then(|parent| parent.window()) else {
+            // Outside a window the view holds no focus.
+            return Ok(());
+        };
+        if !window.makeFirstResponder(parent.as_deref().map(|view| &**view)) {
+            window.makeFirstResponder(None);
+        }
         Ok(())
     }
 }
@@ -195,12 +210,6 @@ fn configure(configuration: &WKWebViewConfiguration) {
             ];
         }
     }
-}
-
-/// The URL WebKit would load for `url`, or an error when NSURL rejects it.
-pub(super) fn url(url: &str) -> Result<Retained<NSURL>, HostError> {
-    NSURL::URLWithString(&NSString::from_str(url))
-        .ok_or_else(|| HostError::new(format!("WebKit cannot load the URL {url:?}")))
 }
 
 /// The view's frame in `container` for a physical-pixel `viewport`.

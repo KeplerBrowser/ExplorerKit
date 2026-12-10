@@ -17,6 +17,7 @@ use objc2_web_kit::WKSnapshotConfiguration;
 
 use super::{system_state_mut, AppKitViewDelegate, MacOsViewHost};
 use crate::surface::{SurfaceDelegate, SurfaceFrame};
+use crate::webview::apple::NativeView;
 
 impl<S> WebKitSnapshotHost for MacOsViewHost<S>
 where
@@ -33,6 +34,7 @@ where
         })?;
         self.sync_views();
         let native = system_state_mut(&mut self.views, webview)?
+            .core
             .webview
             .as_ref()
             .ok_or_else(|| HostError::new("system WebView has no native view yet"))?;

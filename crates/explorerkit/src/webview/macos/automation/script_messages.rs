@@ -66,7 +66,7 @@ impl Drop for WebKitScriptMessageSubscription {
     }
 }
 
-pub(in crate::webview::macos) struct Registration {
+pub(in crate::webview) struct Registration {
     view: NativeWeak<WKWebView>,
     controller: NativeWeak<WKUserContentController>,
     world: Retained<WKContentWorld>,
@@ -296,7 +296,7 @@ pub(super) fn install(
     Ok(WebKitScriptMessageSubscription(registration))
 }
 
-pub(in crate::webview::macos) fn retire(sink: &SystemCallbackSink, reason: &'static str) {
+pub(in crate::webview) fn retire(sink: &SystemCallbackSink, reason: &'static str) {
     let registration = sink
         .callbacks
         .borrow_mut()

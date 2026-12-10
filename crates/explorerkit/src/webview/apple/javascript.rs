@@ -13,13 +13,13 @@ use serde_json::{Map, Number, Value};
 use super::SystemCallbackSink;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum NativeEvaluationError {
+pub(in crate::webview) enum NativeEvaluationError {
     ProcessTerminated,
     ViewInvalidated,
     Result(JavaScriptEvaluationErrorKind),
 }
 
-pub(super) fn evaluate(
+pub(in crate::webview) fn evaluate(
     native: &WKWebView,
     sink: SystemCallbackSink,
     id: &str,
@@ -38,7 +38,7 @@ pub(super) fn evaluate(
         };
         sink.complete_evaluation(&id, token, result);
     });
-    // SAFETY: the host checks the AppKit thread and committed-document eligibility.
+    // SAFETY: the host checks the main thread and committed-document eligibility.
     // WebKit copies the block for asynchronous use.
     // The block retains only the callback sink, never the WKWebView or its owner.
     unsafe {
@@ -46,7 +46,7 @@ pub(super) fn evaluate(
     }
 }
 
-pub(super) fn native_error(error: &NSError) -> NativeEvaluationError {
+pub(in crate::webview) fn native_error(error: &NSError) -> NativeEvaluationError {
     use JavaScriptEvaluationErrorKind as Kind;
     // SAFETY: WKErrorDomain is WebKit's immutable framework constant.
     if &*error.domain() != unsafe { WKErrorDomain } {
@@ -130,7 +130,7 @@ fn tag(kind: &str, value: Option<Value>) -> Value {
     Value::Object(object)
 }
 
-pub(super) fn evaluation_event(
+pub(in crate::webview) fn evaluation_event(
     id: impl Into<String>,
     result: Result<String, JavaScriptEvaluationErrorKind>,
 ) -> HostEvent {

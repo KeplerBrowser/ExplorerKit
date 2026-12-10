@@ -7,21 +7,19 @@ use block2::{DynBlock, RcBlock};
 use explorerkit_embedder::{SimpleDialogKind, SimpleDialogRequest};
 use objc2_foundation::NSString;
 
-pub(in crate::webview::macos) enum Completion {
+pub(in crate::webview) enum Completion {
     Alert(RcBlock<dyn Fn()>),
     Confirm(RcBlock<dyn Fn(objc2::runtime::Bool)>),
     Prompt(RcBlock<dyn Fn(*mut NSString)>),
 }
 impl Completion {
-    pub(in crate::webview::macos) fn alert(block: &DynBlock<dyn Fn()>) -> Self {
+    pub(in crate::webview) fn alert(block: &DynBlock<dyn Fn()>) -> Self {
         Self::Alert(block.copy())
     }
-    pub(in crate::webview::macos) fn confirm(
-        block: &DynBlock<dyn Fn(objc2::runtime::Bool)>,
-    ) -> Self {
+    pub(in crate::webview) fn confirm(block: &DynBlock<dyn Fn(objc2::runtime::Bool)>) -> Self {
         Self::Confirm(block.copy())
     }
-    pub(in crate::webview::macos) fn prompt(block: &DynBlock<dyn Fn(*mut NSString)>) -> Self {
+    pub(in crate::webview) fn prompt(block: &DynBlock<dyn Fn(*mut NSString)>) -> Self {
         Self::Prompt(block.copy())
     }
     fn finish(self, confirmed: bool, value: Option<&str>) {
@@ -38,7 +36,7 @@ impl Completion {
         }
     }
 }
-pub(in crate::webview::macos) struct PendingDialog {
+pub(in crate::webview) struct PendingDialog {
     id: String,
     completion: Option<Completion>,
 }
@@ -58,7 +56,7 @@ impl Drop for PendingDialog {
         }
     }
 }
-pub(in crate::webview::macos) fn capture(
+pub(in crate::webview) fn capture(
     sink: &SystemCallbackSink,
     kind: SimpleDialogKind,
     message: String,
@@ -108,8 +106,8 @@ fn flush(sink: &SystemCallbackSink) {
     });
 }
 // The automation session's dialog queries read the same pending entry.
-#[cfg(any(test, feature = "macos-webkit-automation"))]
-pub(in crate::webview::macos) fn pending(sink: &SystemCallbackSink) -> Option<SimpleDialogRequest> {
+#[cfg(any(test, all(target_os = "macos", feature = "macos-webkit-automation")))]
+pub(in crate::webview) fn pending(sink: &SystemCallbackSink) -> Option<SimpleDialogRequest> {
     let registry = sink.callbacks.borrow();
     let state = registry.views.get(&sink.target)?;
     state
@@ -117,8 +115,8 @@ pub(in crate::webview::macos) fn pending(sink: &SystemCallbackSink) -> Option<Si
         .pending_simple_dialog(&state.dialog.as_ref()?.id)
         .cloned()
 }
-#[cfg(feature = "macos-webkit-automation")]
-pub(in crate::webview::macos) fn current_input(sink: &SystemCallbackSink) -> Option<String> {
+#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+pub(in crate::webview) fn current_input(sink: &SystemCallbackSink) -> Option<String> {
     let registry = sink.callbacks.borrow();
     let state = registry.views.get(&sink.target)?;
     state
@@ -126,8 +124,8 @@ pub(in crate::webview::macos) fn current_input(sink: &SystemCallbackSink) -> Opt
         .simple_dialog_value(&state.dialog.as_ref()?.id)
         .map(str::to_owned)
 }
-#[cfg(feature = "macos-webkit-automation")]
-pub(in crate::webview::macos) fn set_input(sink: &SystemCallbackSink, input: String) {
+#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+pub(in crate::webview) fn set_input(sink: &SystemCallbackSink, input: String) {
     let mut registry = sink.callbacks.borrow_mut();
     if let Some(state) = registry.views.get_mut(&sink.target) {
         if let Some(dialog) = &state.dialog {
@@ -138,12 +136,15 @@ pub(in crate::webview::macos) fn set_input(sink: &SystemCallbackSink, input: Str
 /// Who answered a dialog. The app learns of its own answer from its call, so
 /// only a WebDriver answer is reported back as `SimpleDialogDismissed`.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::webview::macos) enum Answerer {
+pub(in crate::webview) enum Answerer {
     App,
-    #[cfg_attr(not(feature = "macos-webkit-automation"), allow(dead_code))]
+    #[cfg_attr(
+        not(all(target_os = "macos", feature = "macos-webkit-automation")),
+        allow(dead_code)
+    )]
     Driver,
 }
-pub(in crate::webview::macos) fn resolve(
+pub(in crate::webview) fn resolve(
     sink: &SystemCallbackSink,
     id: &str,
     confirmed: bool,
@@ -186,7 +187,7 @@ pub(in crate::webview::macos) fn resolve(
 /// acknowledged, confirm and prompt cancelled. Used at teardown, process
 /// termination and before a newer dialog. A request the app has not drained
 /// yet is withdrawn with its dismissal, so it never sees an unanswerable id.
-pub(in crate::webview::macos) fn retire(sink: &SystemCallbackSink) {
+pub(in crate::webview) fn retire(sink: &SystemCallbackSink) {
     let completion = {
         let mut registry = sink.callbacks.borrow_mut();
         let Some(state) = registry.views.get_mut(&sink.target) else {
