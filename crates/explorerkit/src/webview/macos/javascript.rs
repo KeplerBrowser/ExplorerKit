@@ -7,9 +7,8 @@ use objc2_core_foundation::{CFBoolean, CFType};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSJSONSerialization, NSNull, NSNumber, NSString,
 };
-use objc2_web_kit::{WKErrorCode, WKErrorDomain};
+use objc2_web_kit::{WKErrorCode, WKErrorDomain, WKWebView};
 use serde_json::{Map, Number, Value};
-use wry::{WebView, WebViewExtMacOS};
 
 use super::SystemCallbackSink;
 
@@ -21,7 +20,7 @@ pub(super) enum NativeEvaluationError {
 }
 
 pub(super) fn evaluate(
-    native: &WebView,
+    native: &WKWebView,
     sink: SystemCallbackSink,
     id: &str,
     token: u64,
@@ -40,12 +39,10 @@ pub(super) fn evaluate(
         sink.complete_evaluation(&id, token, result);
     });
     // SAFETY: the host checks the AppKit thread and committed-document eligibility.
-    // Use WRY's retained WKWebView; WebKit copies the block for asynchronous use.
+    // WebKit copies the block for asynchronous use.
     // The block retains only the callback sink, never the WKWebView or its owner.
     unsafe {
-        native
-            .webview()
-            .evaluateJavaScript_completionHandler(&NSString::from_str(script), Some(&completion));
+        native.evaluateJavaScript_completionHandler(&NSString::from_str(script), Some(&completion));
     }
 }
 

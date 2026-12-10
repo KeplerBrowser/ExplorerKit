@@ -1,5 +1,5 @@
 // Durable native acceptance: public ExplorerKit host API + unchanged standard driver.
-// Run after changes to automation, native lifetimes/dialogs, WRY, driver pin or OS.
+// Run after changes to automation, native lifetimes/dialogs, WebKit, driver pin or OS.
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { mkdir, writeFile } from 'node:fs/promises';

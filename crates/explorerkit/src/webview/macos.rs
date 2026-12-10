@@ -5,16 +5,10 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 #[cfg(feature = "macos-webkit")]
 use std::collections::VecDeque;
-#[cfg(feature = "macos-webkit")]
-use std::ffi::c_void;
-#[cfg(feature = "macos-webkit")]
-use std::ptr::NonNull;
 use std::rc::Rc;
 #[cfg(feature = "macos-webkit")]
 use std::rc::Weak;
 
-#[cfg(feature = "macos-webkit")]
-use dpi::{PhysicalPosition, PhysicalSize};
 use explorerkit_embedder::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
     SiteDataSnapshot, SiteDataWriteSummary,
@@ -30,19 +24,14 @@ use explorerkit_host::{
     HostSurface, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceSize, SurfaceViewport,
 };
 #[cfg(feature = "macos-webkit")]
-use objc2::{msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly, Message};
+use objc2::{msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
 #[cfg(feature = "macos-webkit")]
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
 #[cfg(feature = "macos-webkit")]
 use objc2_foundation::{NSObject, NSObjectProtocol, NSProcessInfo};
 use raw_window_handle::HasWindowHandle;
 #[cfg(feature = "macos-webkit")]
-use raw_window_handle::{AppKitWindowHandle, HandleError, RawWindowHandle, WindowHandle};
-#[cfg(feature = "macos-webkit")]
-use wry::{
-    PermissionResponse, Rect, WebView, WebViewBuilder, WebViewBuilderExtDarwin,
-    WebViewBuilderExtMacos, WebViewExtMacOS,
-};
+use raw_window_handle::{HandleError, RawWindowHandle, WindowHandle};
 
 #[cfg(feature = "macos-webkit")]
 use crate::surface::SurfaceEventLoopWaker;
@@ -50,6 +39,8 @@ use crate::surface::{SurfaceFrame, SurfaceHostOptions};
 #[cfg(feature = "servo")]
 use crate::{input::KeyboardEvent, surface::SurfaceHost};
 
+#[cfg(feature = "macos-webkit")]
+mod appkit;
 #[cfg(feature = "macos-webkit")]
 mod configuration;
 #[cfg(feature = "macos-webkit")]
@@ -101,7 +92,7 @@ pub enum MacOsWebViewKind {
     /// Create the existing Servo-backed view.
     #[default]
     Servo,
-    /// Create a WRY-owned child WKWebView.
+    /// Create a child WKWebView owned by ExplorerKit.
     SystemWebView,
 }
 
@@ -260,7 +251,7 @@ impl MacOsViewHostOptions {
 /// Supplies the app-owned AppKit parent view used by a system-WebView attachment.
 ///
 /// The returned [`NativeSurface`] is borrowed from the host. ExplorerKit creates a
-/// WRY/WKWebView child inside it and never takes ownership of the app window.
+/// WKWebView child inside it and never takes ownership of the app window.
 pub trait AppKitViewDelegate: SurfaceDelegate {
     /// Returns the live AppKit parent for this app-owned surface slot.
     fn appkit_parent(
@@ -572,6 +563,9 @@ impl SystemCallbackSink {
         favicon::decline(pending);
     }
 
+    /// Runs before every app or mouse back, forward, load or reload:
+    /// goBack/goForward may update currentItem synchronously, before WebKit
+    /// calls the navigation policy delegate. Preserve the departing identity.
     fn navigation_requested(&self) {
         // Capture silent same-document aliases before policy guards the departing page.
         self.observe_favicon_history();
@@ -727,7 +721,7 @@ struct SystemWebViewState {
     test_callback_depth: Cell<usize>,
     icon_registration: Option<favicon::IconRegistration>,
     observation: Option<observation::Registration>,
-    webview: Option<WebView>,
+    webview: Option<appkit::SystemView>,
     container: Option<AppKitContainer>,
     destination_parent: Option<Rc<dyn HasWindowHandle>>,
     handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
@@ -918,15 +912,13 @@ impl SystemNewWebView {
         };
         let built = (|| {
             let container = AppKitContainer::new(&destination.parent)?;
-            let native = system_webview_builder()
-                .with_webview_configuration(configuration.retain())
-                .with_bounds(wry_rect(destination.viewport))
-                .with_focused(false)
-                .build_as_child(&container)
-                .map_err(wry_error)?;
-            let ui = SystemUiDelegateRegistration::attach(&native, callbacks)?;
-            let navigation =
-                navigation::Registration::attach(native.webview().into_super(), sink.clone());
+            // WebKit requires the child to use the configuration it supplies.
+            let native =
+                appkit::SystemView::new(&container.0, destination.viewport, configuration)?;
+            let hook = sink.clone();
+            native.set_history_hook(move || hook.navigation_requested());
+            let ui = SystemUiDelegateRegistration::attach(native.webview(), callbacks);
+            let navigation = navigation::Registration::attach(native.webview(), sink.clone());
             Ok::<_, HostError>((ui, navigation, native, container))
         })();
         let (ui, navigation, native, container) = match built {
@@ -936,7 +928,7 @@ impl SystemNewWebView {
                 return Err(error);
             }
         };
-        let native_view = native.webview().into_super();
+        let native_view = native.webview();
         #[cfg(feature = "macos-webkit-automation")]
         if let Some((owner, _)) = automation {
             if let Some(owner) = owner.upgrade() {
@@ -954,8 +946,8 @@ impl SystemNewWebView {
         };
         state.ui_registration = Some(ui);
         state.navigation = Some(navigation);
-        state.icon_registration = favicon::IconRegistration::attach(&native, sink.clone());
-        state.observation = Some(observation::Registration::attach(&native, sink));
+        state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
+        state.observation = Some(observation::Registration::attach(native.webview(), sink));
         state.webview = Some(native);
         state.container = Some(container);
         state.destination_parent = Some(destination.parent);
@@ -1026,7 +1018,7 @@ fn window_features(features: &WKWindowFeatures) -> Option<String> {
 }
 
 /// One macOS runtime host that owns view lifetimes for the compiled Servo
-/// and/or WRY/WKWebView integrations.
+/// and/or system WKWebView integrations.
 ///
 /// The application still owns its top-level window, layout slot, chrome, tabs,
 /// and engine-selection policy. Each [`WebViewHandle`] identifies exactly one
@@ -1295,7 +1287,7 @@ impl<S> Drop for MacOsViewHost<S> {
                     self.system_sink(webview, state.generation).invalidate();
                 }
             }
-            // WRY removes each WKWebView from its AppKit superview on drop. Do that
+            // Each WKWebView is removed from its AppKit superview on drop. Do that
             // while the delegate owning those parent views is still alive.
             self.views.clear();
             drop(pending);
@@ -1800,7 +1792,7 @@ where
                     webview.raw()
                 ))
             })?;
-            native.set_visible(false).map_err(wry_error)?;
+            native.set_visible(false);
             #[cfg(feature = "macos-webkit-automation")]
             {
                 let target = (webview.raw(), state.generation);
@@ -2052,7 +2044,7 @@ where
             MainThreadMarker::new().ok_or_else(|| {
                 HostError::new("system WebView must be queried on the AppKit main thread")
             })?;
-            // SAFETY: the retained WRY view is accessed on its AppKit owning thread.
+            // SAFETY: the retained view is accessed on its AppKit owning thread.
             Ok(unsafe { native.webview().isLoading() })
         }
     }
@@ -2210,7 +2202,7 @@ where
                 .webview
                 .as_ref()
                 .expect("an eligible document has a native webview");
-            javascript::evaluate(native, sink, evaluation_id, token, script);
+            javascript::evaluate(&native.webview(), sink, evaluation_id, token, script);
             Ok(Vec::new())
         }
         #[cfg(not(feature = "macos-webkit"))]
@@ -2413,18 +2405,16 @@ where
             .as_ref()
             .expect("system webview presence was checked");
         container.attach(&parent)?;
-        if let Err(error) = native
-            .set_bounds(wry_rect(viewport))
-            .and_then(|()| native.set_visible(true))
-        {
+        if let Err(error) = native.set_bounds(viewport) {
             container.detach();
-            return Err(wry_error(error));
+            return Err(error);
         }
+        native.set_visible(true);
         for command in &pending_commands {
             match apply_system_command(native, &sink, command) {
                 Ok(command_events) => events.extend(command_events),
                 Err(error) => {
-                    let _ = native.set_visible(false);
+                    native.set_visible(false);
                     container.detach();
                     return Err(error);
                 }
@@ -2479,22 +2469,20 @@ where
         }
     };
 
-    let ui = match SystemUiDelegateRegistration::attach(&native, new_window) {
-        Ok(ui) => ui,
-        Err(error) => {
-            drop(native);
-            host.reset_system_generation(webview);
-            return Err(error);
-        }
-    };
+    let hook = sink.clone();
+    native.set_history_hook(move || hook.navigation_requested());
+    let ui = SystemUiDelegateRegistration::attach(native.webview(), new_window);
     #[cfg(feature = "macos-webkit-automation")]
     host.automation.attached(&sink, webview, &native.webview());
-    let navigation = navigation::Registration::attach(native.webview().into_super(), sink.clone());
+    let navigation = navigation::Registration::attach(native.webview(), sink.clone());
     let state = system_state_mut(&mut host.views, webview)?;
     state.ui_registration = Some(ui);
     state.navigation = Some(navigation);
-    state.icon_registration = favicon::IconRegistration::attach(&native, sink.clone());
-    state.observation = Some(observation::Registration::attach(&native, sink.clone()));
+    state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
+    state.observation = Some(observation::Registration::attach(
+        native.webview(),
+        sink.clone(),
+    ));
     state.webview = Some(native);
     state.container = Some(container);
     let mut events = Vec::new();
@@ -2536,79 +2524,64 @@ where
 
 #[cfg(feature = "macos-webkit")]
 fn build_system_webview(
-    parent: &impl HasWindowHandle,
+    container: &AppKitContainer,
     viewport: SurfaceViewport,
     data_store_identifier: WebKitDataStoreIdentifier,
     sink: SystemCallbackSink,
     context: &mut Option<SystemWebViewContext>,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
-) -> Result<WebView, HostError> {
+) -> Result<appkit::SystemView, HostError> {
     #[cfg(feature = "macos-webkit-automation")]
     let eligible = automation::eligible(&sink);
     #[cfg(not(feature = "macos-webkit-automation"))]
     let _ = sink;
-    let mut builder = system_webview_builder()
-        .with_bounds(wry_rect(viewport))
-        .with_data_store_identifier(data_store_identifier.0);
-    let needs_configuration = inactive_scheduling_policy.is_some();
-    #[cfg(feature = "macos-webkit-automation")]
-    let needs_configuration = needs_configuration || eligible;
-    let configuration = if let Some(context) = context {
-        Some(context.configuration())
-    } else if needs_configuration {
-        let mtm =
-            MainThreadMarker::new().ok_or_else(|| HostError::new("AppKit main thread required"))?;
-        // WRY skips named-store selection when it receives an explicit configuration.
-        let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-        if configuration::named_stores_available() {
-            let identifier = objc2_foundation::NSUUID::from_bytes(data_store_identifier.0);
-            unsafe {
-                configuration.setWebsiteDataStore(
-                    &objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(&identifier, mtm),
-                );
+    let configuration = match context {
+        Some(context) => context.configuration(),
+        None => {
+            let mtm = MainThreadMarker::new()
+                .ok_or_else(|| HostError::new("AppKit main thread required"))?;
+            // SAFETY: A new configuration on the main thread.
+            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
+            // The app's named website data store, where macOS has them.
+            if configuration::named_stores_available() {
+                let identifier = objc2_foundation::NSUUID::from_bytes(data_store_identifier.0);
+                // SAFETY: Public WebKit API on the main thread (macOS 14 or later).
+                unsafe {
+                    configuration.setWebsiteDataStore(
+                        &objc2_web_kit::WKWebsiteDataStore::dataStoreForIdentifier(
+                            &identifier,
+                            mtm,
+                        ),
+                    );
+                }
             }
+            configuration
         }
-        Some(configuration)
-    } else {
-        None
     };
-    if let Some(configuration) = configuration {
-        if let Some(policy) = inactive_scheduling_policy {
-            let policy = match policy {
-                WebKitInactiveSchedulingPolicy::None => WKInactiveSchedulingPolicy::None,
-                WebKitInactiveSchedulingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle,
-                WebKitInactiveSchedulingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend,
-            };
-            // SAFETY: Creation checks macOS availability. The configuration belongs to AppKit.
-            unsafe {
-                configuration
-                    .preferences()
-                    .setInactiveSchedulingPolicy(policy)
-            };
-        }
-        #[cfg(feature = "macos-webkit-automation")]
-        if eligible {
-            automation::native::configure(&configuration, true);
-        }
-        builder = builder.with_webview_configuration(configuration);
+    if let Some(policy) = inactive_scheduling_policy {
+        let policy = match policy {
+            WebKitInactiveSchedulingPolicy::None => WKInactiveSchedulingPolicy::None,
+            WebKitInactiveSchedulingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle,
+            WebKitInactiveSchedulingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend,
+        };
+        // SAFETY: Creation checks macOS availability. The configuration belongs to AppKit.
+        unsafe {
+            configuration
+                .preferences()
+                .setInactiveSchedulingPolicy(policy)
+        };
     }
-    let native = builder.build_as_child(parent).map_err(wry_error)?;
+    #[cfg(feature = "macos-webkit-automation")]
+    if eligible {
+        automation::native::configure(&configuration, true);
+    }
+    let native = appkit::SystemView::new(&container.0, viewport, &configuration)?;
     if context.is_none() {
-        // SAFETY: WRY constructed this native view on AppKit's thread.
+        // SAFETY: The view was created on AppKit's thread.
         let configuration = unsafe { native.webview().configuration() };
         *context = Some(SystemWebViewContext::from_configuration(&configuration));
     }
     Ok(native)
-}
-
-#[cfg(feature = "macos-webkit")]
-/// Wry still creates the view; ExplorerKit installs its own navigation delegate
-/// and title observer before the first navigation, so none of Wry's navigation,
-/// page-load, title or process-termination handlers is set here.
-fn system_webview_builder() -> WebViewBuilder<'static> {
-    WebViewBuilder::new()
-        .with_accept_first_mouse(true)
-        .with_permission_handler(|_| PermissionResponse::Default)
 }
 
 #[cfg(feature = "macos-webkit")]
@@ -2635,17 +2608,6 @@ fn dispatch_system_command(
         target: (webview.raw(), state.generation),
         callbacks: callbacks.clone(),
     };
-    if matches!(
-        command,
-        WebViewCommand::LoadUrl(_)
-            | WebViewCommand::Reload
-            | WebViewCommand::GoBack
-            | WebViewCommand::GoForward
-    ) {
-        // goBack/goForward may update currentItem synchronously, before WebKit
-        // calls the navigation policy delegate. Preserve the departing identity.
-        sink.navigation_requested();
-    }
     let mut events = apply_system_command(native, &sink, command)?;
     events.extend(collect_system_updates(views, callbacks, webview)?);
     Ok(events)
@@ -2661,47 +2623,63 @@ fn should_queue_system_command(
         || !has_surface && matches!(command, WebViewCommand::Focus | WebViewCommand::Blur)
 }
 
+/// The NSURL to load, with the load recorded as the app's. A URL WebKit
+/// cannot load records nothing.
+#[cfg(feature = "macos-webkit")]
+fn expect_load(
+    sink: &SystemCallbackSink,
+    url: &str,
+) -> Result<objc2::rc::Retained<objc2_foundation::NSURL>, HostError> {
+    let native = appkit::url(url)?;
+    sink.navigation_requested();
+    // WebKit reports the URL's absolute form in the navigation action.
+    let reported = native
+        .absoluteString()
+        .map_or_else(|| url.to_owned(), |url| url.to_string());
+    navigation::expect_app_navigation(sink, navigation::AppNavigation::Load(reported));
+    Ok(native)
+}
+
 #[cfg(feature = "macos-webkit")]
 fn apply_system_command(
-    native: &WebView,
+    native: &appkit::SystemView,
     sink: &SystemCallbackSink,
     command: &WebViewCommand,
 ) -> Result<Vec<HostEvent>, HostError> {
     let event = match command {
         WebViewCommand::LoadUrl(request) => {
-            // WRY loads `NSURL URLWithString:`; WebKit reports that URL's form.
-            let url = objc2_foundation::NSURL::URLWithString(
-                &objc2_foundation::NSString::from_str(&request.url),
-            )
-            .and_then(|url| url.absoluteString())
-            .map_or_else(|| request.url.clone(), |url| url.to_string());
-            navigation::expect_app_navigation(sink, navigation::AppNavigation::Load(url));
-            native.load_url(&request.url).map_err(wry_error)?;
+            native.load(&*expect_load(sink, &request.url)?);
             None
         }
         WebViewCommand::Reload => {
+            sink.navigation_requested();
             navigation::expect_app_navigation(sink, navigation::AppNavigation::Reload);
-            native.reload().map_err(wry_error)?;
+            // SAFETY: The retained view is used on its AppKit thread.
+            unsafe { native.webview().reload() };
             None
         }
         WebViewCommand::StopLoading => {
             MainThreadMarker::new().ok_or_else(|| {
                 HostError::new("system WebView must stop on the AppKit main thread")
             })?;
-            // SAFETY: WRY retains this WKWebView and its delegates on the AppKit thread.
+            // SAFETY: ExplorerKit retains this WKWebView and its delegates on the AppKit thread.
             unsafe { native.webview().stopLoading() };
             None
         }
         WebViewCommand::GoBack => {
-            native.go_back().map_err(wry_error)?;
+            sink.navigation_requested();
+            // SAFETY: The retained view is used on its AppKit thread.
+            unsafe { native.webview().goBack() };
             None
         }
         WebViewCommand::GoForward => {
-            native.go_forward().map_err(wry_error)?;
+            sink.navigation_requested();
+            // SAFETY: The retained view is used on its AppKit thread.
+            unsafe { native.webview().goForward() };
             None
         }
         WebViewCommand::Focus => {
-            native.focus().map_err(wry_error)?;
+            native.focus()?;
             Some(HostEvent::FocusChanged { is_focused: true })
         }
         WebViewCommand::Blur => {
@@ -2713,16 +2691,17 @@ fn apply_system_command(
 }
 
 #[cfg(feature = "macos-webkit")]
-fn blur_system_webview(native: &WebView) -> Result<(), HostError> {
+fn blur_system_webview(native: &appkit::SystemView) -> Result<(), HostError> {
     let webview = native.webview();
-    // SAFETY: WRY retains the WKWebView's ExplorerKit-owned container, and an
+    // SAFETY: The WKWebView's ExplorerKit-owned container is retained, and an
     // attached container's superview is the current app-owned parent.
     let container = unsafe { webview.superview() };
     let parent = container
         .as_ref()
         .and_then(|container| unsafe { container.superview() });
     let Some(window) = parent.as_ref().and_then(|parent| parent.window()) else {
-        return native.focus_parent().map_err(wry_error);
+        // Outside a window the view holds no focus.
+        return Ok(());
     };
     if !window.makeFirstResponder(parent.as_deref().map(|view| &**view)) {
         window.makeFirstResponder(None);
@@ -2796,7 +2775,7 @@ fn update_system_viewport(
             webview.raw()
         ))
     })?;
-    native.set_bounds(wry_rect(viewport)).map_err(wry_error)?;
+    native.set_bounds(viewport)?;
     state.viewport = Some(viewport);
     Ok(Vec::new())
 }
@@ -2838,14 +2817,6 @@ fn system_state_mut(
     }
 }
 
-#[cfg(feature = "macos-webkit")]
-fn wry_rect(viewport: SurfaceViewport) -> Rect {
-    Rect {
-        position: PhysicalPosition::new(viewport.origin.x, viewport.origin.y).into(),
-        size: PhysicalSize::new(viewport.size.width, viewport.size.height).into(),
-    }
-}
-
 fn unknown_webview(webview: WebViewHandle) -> HostError {
     HostError::new(format!("webview {} is not registered", webview.raw()))
 }
@@ -2860,11 +2831,6 @@ fn system_unsupported(webview: WebViewHandle, capability: &str) -> HostError {
         "system webview {} does not support {capability}",
         webview.raw()
     ))
-}
-
-#[cfg(feature = "macos-webkit")]
-fn wry_error(error: wry::Error) -> HostError {
-    HostError::new(error.to_string())
 }
 
 #[cfg(feature = "macos-webkit")]
@@ -2916,15 +2882,6 @@ impl Drop for AppKitContainer {
 }
 
 #[cfg(feature = "macos-webkit")]
-impl HasWindowHandle for AppKitContainer {
-    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        let handle = AppKitWindowHandle::new(NonNull::from(&*self.0).cast::<c_void>());
-        // SAFETY: the returned handle borrows the retained NSView owned by self.
-        Ok(unsafe { WindowHandle::borrow_raw(RawWindowHandle::AppKit(handle)) })
-    }
-}
-
-#[cfg(feature = "macos-webkit")]
 fn appkit_parent_view(parent: &impl HasWindowHandle) -> Result<&NSView, HostError> {
     let handle = parent
         .window_handle()
@@ -2957,6 +2914,26 @@ mod tests {
             }
         }
     );
+
+    #[test]
+    fn rejected_url_records_no_app_navigation() {
+        let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(std::sync::Arc::new(
+            || {},
+        ))));
+        let sink = SystemCallbackSink::register_raw(callbacks.clone(), 1, 1);
+        let state = |callbacks: &Rc<RefCell<SystemCallbacks>>| {
+            let callbacks = callbacks.borrow();
+            let state = &callbacks.views[&(1, 1)];
+            (
+                state.app_navigations.len(),
+                state.document_navigation_pending,
+            )
+        };
+        assert!(expect_load(&sink, "http://a b").is_err());
+        assert_eq!(state(&callbacks), (0, false));
+        expect_load(&sink, "http://a/").unwrap();
+        assert_eq!(state(&callbacks), (1, true));
+    }
 
     #[test]
     fn native_popup_preference_preserves_bool_and_missing_selector() {

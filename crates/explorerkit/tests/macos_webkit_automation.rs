@@ -1,4 +1,4 @@
-//! Native public-API acceptance. Rerun when the macOS adapter, WRY/WebKit runtime,
+//! Native public-API acceptance. Rerun when the macOS adapter, WebKit runtime,
 //! compatible minidriver, or view/prompt ownership changes. The helper is supplied
 //! by the host; ordinary quick tests do not download or build it.
 #![allow(deprecated)]

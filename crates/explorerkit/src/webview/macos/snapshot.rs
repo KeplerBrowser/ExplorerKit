@@ -15,8 +15,6 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSError, NSNumber};
 use objc2_web_kit::WKSnapshotConfiguration;
 
-use wry::WebViewExtMacOS;
-
 use super::{system_state_mut, AppKitViewDelegate, MacOsViewHost};
 use crate::surface::{SurfaceDelegate, SurfaceFrame};
 

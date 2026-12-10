@@ -23,8 +23,10 @@ use explorerkit::{
 };
 use objc2::{rc::autoreleasepool, rc::Retained, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSBackingStoreType, NSEventMask, NSView, NSWindow, NSWindowStyleMask,
+    NSApplication, NSBackingStoreType, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+    NSView, NSWindow, NSWindowStyleMask,
 };
+use objc2_core_graphics::{CGEvent, CGEventField};
 use objc2_foundation::{
     NSDate, NSDefaultRunLoopMode, NSError, NSPoint, NSProcessInfo, NSRect, NSSize, NSString, NSUUID,
 };
@@ -396,6 +398,103 @@ fn exercise_navigation_cases(
     assert_eq!(back_to_post, Vec::<String>::new());
     runtime.destroy_webview(view).unwrap();
     println!("WebKit navigation cases passed");
+}
+
+/// An extra-button event at the middle of `view`, with AppKit's `buttonNumber`.
+fn other_mouse(view: &WKWebView, kind: NSEventType, button: i64) -> Retained<NSEvent> {
+    let bounds = view.bounds();
+    let center = NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0);
+    let window = view.window().expect("fixture window");
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind,
+        view.convertPoint_toView(center, None),
+        NSEventModifierFlags::empty(),
+        0.0,
+        window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+    .unwrap();
+    let native = event.CGEvent().unwrap();
+    CGEvent::set_integer_value_field(Some(&native), CGEventField::MouseEventButtonNumber, button);
+    let event = NSEvent::eventWithCGEvent(&native).unwrap();
+    assert_eq!(event.buttonNumber(), button as isize);
+    event
+}
+
+/// The mouse back and forward buttons step through history as the app's own
+/// commands do, unasked; a middle click reaches the page as itself.
+fn exercise_mouse_buttons(
+    runtime: &mut Runtime<MacOsViewHost<Parent>>,
+    session: explorerkit::SessionHandle,
+    viewport: SurfaceViewport,
+    parent: &NSView,
+) {
+    let base = serve();
+    let at = |path: &str| format!("{base}{path}");
+    let view = runtime
+        .create_webview_with_options(
+            session,
+            MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+        )
+        .unwrap();
+    runtime.load_url(view, at("/start")).unwrap();
+    runtime
+        .attach_surface_with_viewport(view, HostSurface::new("buttons"), viewport)
+        .unwrap();
+    await_load(runtime, view);
+    runtime.load_url(view, at("/second")).unwrap();
+    await_load(runtime, view);
+    let native = last_native(parent);
+    let window = native.window().unwrap();
+    evaluate(
+        runtime,
+        view,
+        "window.seen = []; for (const kind of ['mousedown', 'mouseup', 'auxclick', 'click']) \
+         addEventListener(kind, (event) => seen.push(`${kind}:${event.button}`)); true",
+    );
+
+    for kind in [NSEventType::OtherMouseDown, NSEventType::OtherMouseUp] {
+        window.sendEvent(&other_mouse(&native, kind, 2));
+    }
+    settle(runtime, Duration::from_millis(200));
+    let middle = evaluate(runtime, view, "seen.join(' ')");
+    assert_eq!(
+        middle, "mousedown:1 mouseup:1 auxclick:1",
+        "a middle click reaches the page as the middle button"
+    );
+
+    answered(view);
+    // SAFETY: The fixture's view and events are used on the main thread.
+    unsafe {
+        let _: () = objc2::msg_send![&*native, otherMouseDown: &*other_mouse(&native, NSEventType::OtherMouseDown, 3)];
+    }
+    settle(runtime, Duration::from_millis(100));
+    assert_eq!(
+        evaluate(runtime, view, "seen.join(' ')"),
+        middle,
+        "the back button's press reaches neither the page nor history"
+    );
+    // SAFETY: As above.
+    unsafe {
+        let _: () = objc2::msg_send![&*native, otherMouseUp: &*other_mouse(&native, NSEventType::OtherMouseUp, 3)];
+    }
+    await_url(runtime, view, &at("/start"));
+    // SAFETY: As above.
+    unsafe {
+        let _: () = objc2::msg_send![&*native, otherMouseDown: &*other_mouse(&native, NSEventType::OtherMouseDown, 4)];
+        let _: () = objc2::msg_send![&*native, otherMouseUp: &*other_mouse(&native, NSEventType::OtherMouseUp, 4)];
+    }
+    await_url(runtime, view, &at("/second"));
+    assert_eq!(
+        answered(view),
+        Vec::<String>::new(),
+        "mouse back and forward are not asked, like the app's own"
+    );
+    runtime.destroy_webview(view).unwrap();
+    println!("WebKit mouse buttons passed");
 }
 
 fn await_dialog(
@@ -923,6 +1022,7 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
     exercise_navigation_delegate(&mut runtime, session, viewport, &parent);
     exercise_navigation_policy(&mut runtime, session, viewport, &parent);
     exercise_navigation_cases(&mut runtime, session, viewport);
+    exercise_mouse_buttons(&mut runtime, session, viewport, &parent);
     exercise_dialogs(&mut runtime, session, viewport);
 
     if NSProcessInfo::processInfo()

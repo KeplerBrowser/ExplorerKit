@@ -87,10 +87,9 @@ Servo-only; these choices apply to the native Rust facade.
 
 ## How system views behave
 
-- **Ownership.** A system view is a child `WKWebView` owned by
-  [WRY](https://github.com/tauri-apps/wry). The `Runtime` still owns every
-  view's lifetime. Your app still owns the window, the layout slot, the
-  chrome, and which engine to pick.
+- **Ownership.** A system view is a child `WKWebView` that ExplorerKit creates
+  and owns. The `Runtime` owns every view's lifetime. Your app still owns the
+  window, the layout slot, the chrome, and which engine to pick.
   A both-engine build can place Servo and system views together in that layout.
   ExplorerKit does not manage a pool of interchangeable browser processes:
   Servo owns its engine execution, and WebKit manages its native processes.
@@ -101,7 +100,17 @@ Servo-only; these choices apply to the native Rust facade.
   navigations wait for your answer, as on Servo views; see
   [navigation policy](#navigation-policy).
 - **Input.** AppKit delivers input straight to the view. ExplorerKit rejects
-  `HostInputEvent`s forwarded to a system view.
+  `HostInputEvent`s forwarded to a system view. The first click into an
+  inactive window reaches the page. Cmd-key shortcuts go to your app's menu,
+  not the page. The mouse back and forward buttons go back and forward in the
+  view's history; the page receives no event for them. Other extra mouse
+  buttons reach the page as WebKit reports them: a middle click arrives as
+  button 1 with `auxclick`, not as a click. A drag over the view shows the
+  drag operation WebKit answers, including none.
+- **Page settings.** Media, audible media included, may play without a user
+  gesture. Elements may enter fullscreen. Tab also moves focus to links.
+  Swipe gestures do not navigate history; link previews are on. Debug builds
+  let Safari's Web Inspector attach. ExplorerKit injects no script into pages.
 - **Defaults.** WebKit applies its own defaults for permissions. New windows are denied unless explicitly enabled as described
   below. Downloads are denied: ExplorerKit cancels a navigation that WebKit
   would turn into a download.
@@ -115,7 +124,7 @@ Servo-only; these choices apply to the native Rust facade.
   them. Servo and WebKit use separate stores. Apps can use
   [explicit site-data transfer](site-data.md) for selected cookies and
   localStorage.
-- **Detach and reattach.** WRY is parented to an ExplorerKit-owned container
+- **Detach and reattach.** The view sits in an ExplorerKit-owned container
   view. Detaching removes the container from your view but keeps the browser
   alive. Reattaching can move the same container under a different live
   parent. Destroying a view, or dropping the host normally, removes system
@@ -124,9 +133,7 @@ Servo-only; these choices apply to the native Rust facade.
 ## Load status, title, and history
 
 ExplorerKit installs its own `WKNavigationDelegate` and title observer on each
-system view, root and child, before its first navigation. WRY still creates
-the `WKWebView`, but none of WRY's navigation, page-load, title, or
-process-termination handlers is used. The three load-status rows follow the
+system view, root and child, before its first navigation. The three load-status rows follow the
 iOS adapter's mapping of the same WebKit callbacks; the iOS adapter has no
 counterpart for the error and crash rows.
 
@@ -297,8 +304,7 @@ If you construct `MacOsWebViewOptions` with a Rust struct literal, provide
 
 ## Stop loading
 
-`Runtime::stop_loading(view)` calls `WKWebView.stopLoading` through Wry's
-published native handle. Success means the native call returned; observe
+`Runtime::stop_loading(view)` calls `WKWebView.stopLoading`. Success means the native call returned; observe
 `Runtime::system_webview_is_loading(view)` on later owning-thread turns to
 read the current native content-loading flag. A false sample does not identify
 a navigation, cancellation cause or successful load, or prove that every page
@@ -389,15 +395,13 @@ the next Runtime update releases its native owner, including when no live
 views remain. Keep pumping AppKit and Runtime during cleanup.
 
 ExplorerKit installs its own UI delegate before the first navigation and on
-each child. It handles creation, close and [page dialogs](#page-dialogs), and
-forwards WRY's existing file-panel and media-permission callbacks with their
-native arguments and completion blocks: WRY shows its own `NSOpenPanel`, and
-answers media capture with WebKit's prompt. WRY continues to own the web view; ExplorerKit owns its navigation
-callbacks (see [load status, title, and history](#load-status-title-and-history)).
-Recheck this forwarding list when updating WRY. Because WRY's own navigation
-delegate is not attached, WRY's `evaluate_script` queue for scripts sent
-before the first commit is never flushed; ExplorerKit does not use it. Favicon loading uses its separate
-delegate and keeps the same behavior below.
+each child. It handles creation, close, [page dialogs](#page-dialogs), file
+inputs and media capture. A file input shows a modal `NSOpenPanel` that
+honours the input's multiple and directory choices; cancelling chooses
+nothing. Camera and microphone requests get WebKit's own prompt. Your app is
+not asked about either yet. ExplorerKit also owns the navigation callbacks
+(see [load status, title, and history](#load-status-title-and-history)).
+Favicon loading uses its separate delegate and keeps the same behavior below.
 
 ## Favicons
 
@@ -488,7 +492,7 @@ keeps it, and process invalidation or destruction releases it.
 
 `Runtime::evaluate_javascript(view, evaluation_id, script)` works for both
 engines. Servo views use Servo's `WebView::evaluate_javascript`. System views
-call WebKit's `evaluateJavaScript:completionHandler:` on the same WRY-owned
+call WebKit's `evaluateJavaScript:completionHandler:` on the view's
 `WKWebView`, on the AppKit thread. Either way, the result arrives later as a
 `HostEvent::JavaScriptEvaluationResult` inside a `ExplorerKitEvent`.
 
