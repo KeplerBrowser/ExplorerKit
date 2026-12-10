@@ -20,6 +20,17 @@ pub mod windows;
 )]
 mod apple;
 
+// Apple hosts re-export the identifier; a Servo-only macOS host takes one too.
+#[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
+mod data_store {
+    /// Stable WKWebView website-data store identity supplied by the host.
+    ///
+    /// The identifier belongs only to WebKit. It is not a Servo profile and does
+    /// not imply storage or credential transfer between engines.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub struct WebKitDataStoreIdentifier(pub [u8; 16]);
+}
+
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;

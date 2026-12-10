@@ -28,7 +28,7 @@ mod uikit {
     use objc2_foundation::{NSError, NSObject, NSString, NSURLRequest, NSURL};
     use objc2_ui_kit::{UIResponder, UIView};
     use objc2_web_kit::{
-        WKBackForwardList, WKNavigation, WKNavigationDelegate, WKWebViewConfiguration,
+        WKBackForwardList, WKNavigation, WKNavigationDelegate, WKUIDelegate, WKWebViewConfiguration,
     };
 
     extern_class!(
@@ -54,6 +54,15 @@ mod uikit {
             pub unsafe fn setNavigationDelegate(
                 &self,
                 navigation_delegate: Option<&ProtocolObject<dyn WKNavigationDelegate>>,
+            );
+            #[unsafe(method(UIDelegate))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn UIDelegate(&self) -> Option<Retained<ProtocolObject<dyn WKUIDelegate>>>;
+            #[unsafe(method(setUIDelegate:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn setUIDelegate(
+                &self,
+                ui_delegate: Option<&ProtocolObject<dyn WKUIDelegate>>,
             );
             #[unsafe(method(backForwardList))]
             #[unsafe(method_family = none)]
