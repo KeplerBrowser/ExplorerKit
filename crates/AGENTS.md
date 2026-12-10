@@ -70,6 +70,11 @@ cargo fmt --manifest-path crates/Cargo.toml --all --check
 
 # Lints for the crate you changed
 cargo clippy --manifest-path crates/Cargo.toml -p <crate> --all-targets --locked -- -D warnings
+
+# The Apple WebKit core on iOS, after changes under explorerkit/src/webview/apple
+for target in aarch64-apple-ios aarch64-apple-ios-sim; do
+  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --no-default-features --features macos-webkit --target "$target" --all-targets --locked -- -D warnings
+done
 ```
 
 Servo-backed, Android, and C boundary checks are in

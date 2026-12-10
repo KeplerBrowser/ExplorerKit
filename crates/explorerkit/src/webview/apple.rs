@@ -3,9 +3,11 @@
 //! selection and command application.
 //!
 //! The AppKit shell in `macos` creates and places the `WKWebView` and
-//! implements [`NativeView`]. This module uses only Foundation, Core
-//! Foundation and WebKit types and no private WebKit interface. It reaches the
-//! macOS-only favicon and automation state only behind `target_os = "macos"`.
+//! implements [`NativeView`]. This module calls only Foundation, Core
+//! Foundation and WebKit APIs and no private WebKit interface. Core files
+//! name `WKWebView` through `wk_web_view`, which declares it on iOS. It
+//! reaches the macOS-only favicon and automation state only behind
+//! `target_os = "macos"`.
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -23,10 +25,10 @@ use explorerkit_embedder::{
 use explorerkit_host::SurfaceViewport;
 use objc2::{rc::Retained, MainThreadMarker};
 use objc2_foundation::{NSString, NSURLRequest, NSURL};
-use objc2_web_kit::{
-    WKInactiveSchedulingPolicy, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore,
-};
+use objc2_web_kit::{WKInactiveSchedulingPolicy, WKWebViewConfiguration, WKWebsiteDataStore};
 
+mod wk_web_view;
+pub(in crate::webview) use wk_web_view::WKWebView;
 pub(in crate::webview) mod configuration;
 pub(in crate::webview) mod dialogs;
 pub(in crate::webview) mod javascript;

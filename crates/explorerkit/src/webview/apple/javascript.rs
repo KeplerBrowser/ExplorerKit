@@ -7,10 +7,10 @@ use objc2_core_foundation::{CFBoolean, CFType};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSJSONSerialization, NSNull, NSNumber, NSString,
 };
-use objc2_web_kit::{WKErrorCode, WKErrorDomain, WKWebView};
+use objc2_web_kit::{WKErrorCode, WKErrorDomain};
 use serde_json::{Map, Number, Value};
 
-use super::SystemCallbackSink;
+use super::{SystemCallbackSink, WKWebView};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(in crate::webview) enum NativeEvaluationError {
