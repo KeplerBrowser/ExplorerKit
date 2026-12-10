@@ -80,9 +80,10 @@ Inspector from the context menu.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
 With `linux-system-webview`, one Runtime and session can own both Servo and
-WebKitGTK views. The app chooses the engine at creation. A native X11 click
-can focus a WebKitGTK text field for typing. Runtime focus, blur, and synthetic
-input are unsupported on WebKitGTK views.
+WebKitGTK views. The app chooses the engine at creation. So far only WebKitGTK
+views have been tested on Linux. A native X11 click can focus a WebKitGTK text
+field for typing. Runtime focus, blur, and synthetic input are unsupported on
+WebKitGTK views.
 
 Native Wayland, managed page-created views, synthetic input, frame export,
 and other system-WebView control APIs are unsupported on this host.

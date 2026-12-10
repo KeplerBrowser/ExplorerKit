@@ -1,38 +1,33 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
-    <img alt="ExplorerKit: a new kind of web explorer, built on Servo." src="docs/assets/banner-light.svg" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hero-dark.svg">
+    <img alt="ExplorerKit: embed web engines in your app, Servo first." src="docs/assets/hero-light.svg" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <a href="#status"><img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-f97316?style=flat-square"></a>
-  <a href="https://crates.io/crates/servo"><img alt="Servo 0.6" src="https://img.shields.io/badge/servo-0.6-0ea5e9?style=flat-square"></a>
-  <a href="#built-by-ai-agents"><img alt="Built by AI agents" src="https://img.shields.io/badge/built_by-AI_agents-8b5cf6?style=flat-square"></a>
-  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-22c55e?style=flat-square"></a>
+  <a href="#status"><img alt="Status: experimental" src="https://img.shields.io/badge/status-experimental-57606a?style=flat-square"></a>
+  <a href="https://crates.io/crates/servo"><img alt="Servo 0.6" src="https://img.shields.io/badge/servo-0.6-57606a?style=flat-square"></a>
+  <a href="#built-by-ai-agents"><img alt="Built by AI agents" src="https://img.shields.io/badge/built_by-AI_agents-57606a?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-57606a?style=flat-square"></a>
 </p>
 
 <p align="center">
   <a href="docs/getting-started.md"><b>Get started</b></a> ·
   <a href="docs/README.md"><b>Docs</b></a> ·
   <a href="ARCHITECTURE.md"><b>How it works</b></a> ·
-  <a href="CONTRIBUTING.md"><b>Contribute</b></a>
+  <a href="CONTRIBUTING.md"><b>Contribute</b></a> ·
+  <a href="#built-for-kepler"><b>Built for Kepler</b></a>
 </p>
 
-**ExplorerKit is a new kind of web explorer: the web as a view inside your
-app, instead of a browser window around it.** It runs
-[Servo](https://servo.org), the independent web engine built for embedding.
-Where Servo isn't ready yet, a view can use the platform's own web view
-instead, behind the same API.
-
-You build the app: its windows, tabs, and buttons. ExplorerKit runs the engine,
-draws web pages into a view you own, and gives you one small API to control it
-from Rust, Kotlin, or React Native.
+You build the app: its windows, tabs, and buttons. ExplorerKit runs the web
+engine, draws pages into a view you own, and gives you one small API to
+control them from Rust on desktop, Kotlin on Android, or React Native on
+Android and iOS.
 
 If you know [CEF](https://github.com/chromiumembedded/cef), it's the same
-idea, built on Servo. Servo can't render every website yet, so ExplorerKit also
-has a compatibility layer that runs a view on the system web view. Views move
-to Servo as it matures.
+idea, designed around [Servo](https://servo.org), the independent web engine
+made for embedding.
 
 ## Why ExplorerKit
 
@@ -49,17 +44,39 @@ to Servo as it matures.
 - **One API across platforms.** React Native apps get one `<ExplorerView>`. Rust
   apps get one `Runtime`.
 
+## How it fits together
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/overview-dark.svg">
+    <img alt="Your app sits on top, written in Rust (macOS, Linux, Windows), Kotlin (Android) or React Native (Android, iOS). ExplorerKit sits in the middle: thin platform adapters and a Rust core written once. Underneath, each web view runs on Servo first or, where Servo isn't ready yet, on the system web view: WKWebView on macOS and iOS, WebKitGTK on Linux, WebView2 on Windows." src="docs/assets/overview-light.svg" width="100%">
+  </picture>
+</p>
+
+Your app asks for a web view. ExplorerKit creates the page on Servo, or on
+the system web view where Servo isn't ready yet, and draws it into the window
+or view you gave it. Page events, such as a new title, come back as the
+same event types whichever engine runs the view.
+[What works where](docs/reference/capabilities.md) lists what each platform
+reports, and [How it works](ARCHITECTURE.md) covers the layers and the rules.
+
 ## Where it runs
 
 | Platform | Engine today | Status |
 | --- | --- | --- |
-| macOS: Rust | Servo or the system web view, per view | 🧪 Experimental |
+| macOS: Rust | Servo or the system web view (`WKWebView`), chosen per view | 🧪 Experimental |
+| Linux X11: Rust | The system web view (WebKitGTK), or Servo per view¹ | 🧪 Experimental |
 | Android: Kotlin or React Native | Servo | 🧪 Experimental |
-| iOS: React Native | System web view (WebKit)¹ | 🧪 Experimental |
+| iOS: React Native | The system web view (`WKWebView`)² | 🧪 Experimental |
+| Windows: Rust | The system web view (WebView2), in a standalone host | 🧪 Experimental |
+| Windows: Rust | Servo | 🚧 Should build; not verified yet |
 | macOS: React Native | Servo | 🔬 Prototype, not supported |
-| Windows and Linux: Rust | Servo | 🚧 Should build; not verified yet |
 
-¹ Apple requires WebKit for most iOS apps, and Servo doesn't support iOS
+¹ A Linux app can [mix Servo and WebKitGTK views](docs/platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime)
+in one runtime. [What works where](docs/reference/capabilities.md#linux-webkitgtk)
+says which of them have been tested.
+
+² Apple requires WebKit for most iOS apps, and Servo doesn't support iOS
 yet. On iOS, ExplorerKit keeps the same `<ExplorerView>` API and the same Rust
 browser logic, and drives `WKWebView` underneath.
 
@@ -177,21 +194,53 @@ accessibility.
 
 ExplorerKit was called ServoKit until October 2026.
 
+## Built for Kepler
+
+ExplorerKit is made by the team behind [Kepler](https://keplerbrowser.com),
+a spatial browser where web pages live side by side on an infinite canvas.
+Kepler's desktop app shows its live pages through ExplorerKit. What Kepler
+needs from a web engine is built
+here, in the open, for any app to use.
+
 ## Credits
 
-ExplorerKit is glue. The hard parts come from these projects:
+ExplorerKit is glue. The hard parts come from these projects, and we're
+grateful to the people who build them.
 
-- [Servo](https://servo.org): the web engine.
-- [WRY](https://github.com/tauri-apps/wry): drives the system web view on
-  Windows.
+**Web engines**
+
+- [Servo](https://servo.org): the independent, embeddable web engine that
+  ExplorerKit is designed around.
+- [WebKit](https://webkit.org): the system web view on Apple platforms
+  (`WKWebView`) and on Linux ([WebKitGTK](https://webkitgtk.org)).
+- [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/): the
+  system web view on Windows, driven through
+  [Wry](https://github.com/tauri-apps/wry).
+
+**Native bindings**
+
+- [objc2](https://github.com/madsmtm/objc2): Rust bindings to AppKit and
+  WebKit.
+- [windows-rs](https://github.com/microsoft/windows-rs): Rust bindings to
+  Win32.
+- [gtk-rs](https://gtk-rs.org), [webkit2gtk-rs](https://github.com/tauri-apps/webkit2gtk-rs),
+  and [x11rb](https://github.com/psychon/x11rb): GTK, WebKitGTK, and X11 on
+  Linux.
 - [surfman](https://github.com/servo/surfman) and
   [raw-window-handle](https://github.com/rust-windowing/raw-window-handle):
   GPU surfaces and native window handles.
+
+**App frameworks**
+
 - [React Native](https://reactnative.dev): the `<ExplorerView>` component.
 - [winit](https://github.com/rust-windowing/winit) and
-  [GPUI](https://www.gpui.rs): used by the desktop examples.
+  [GPUI](https://www.gpui.rs): the desktop examples.
 
-ExplorerKit is an independent community project, not affiliated with the Servo
+The README art is set in [Inter](https://github.com/rsms/inter) and
+[JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) (SIL Open Font
+License 1.1).
+
+ExplorerKit is an independent project, not affiliated with the Servo
 project. Licenses are listed in
 [Dependencies](docs/reference/dependencies.md#licenses).
 
