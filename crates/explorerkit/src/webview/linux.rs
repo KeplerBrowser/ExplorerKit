@@ -12,9 +12,8 @@ use std::{
 use gtk::{gdk, glib::Propagation, prelude::*};
 use webkit2gtk::{
     AutoplayPolicy, BackForwardList, BackForwardListExt, BackForwardListItemExt, CookieManagerExt,
-    CookiePersistentStorage, DownloadExt, InputMethodContextExt, LoadEvent, PermissionRequestExt,
-    SettingsExt, URIRequestExt, WebContext, WebContextExt, WebView, WebViewBuilder, WebViewExt,
-    WebsitePolicies,
+    CookiePersistentStorage, DownloadExt, LoadEvent, PermissionRequestExt, SettingsExt,
+    URIRequestExt, WebContext, WebContextExt, WebView, WebViewBuilder, WebViewExt, WebsitePolicies,
 };
 use x11rb::{
     connection::Connection,
@@ -401,10 +400,6 @@ impl NativeView {
             .autoplay(AutoplayPolicy::Allow)
             .build();
         let page = builder.website_policies(&autoplay).build();
-        // The input method draws composition text itself instead of sending it to the page.
-        if let Some(input) = page.input_method_context() {
-            input.set_enable_preedit(false);
-        }
         // Debug builds offer the Web Inspector from the page's context menu.
         if let Some(settings) = WebViewExt::settings(&page) {
             settings.set_enable_developer_extras(cfg!(debug_assertions));
