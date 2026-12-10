@@ -105,7 +105,7 @@ revision and verify it remains readable after updating.
 The durable native test exercises the public Rust API and standard driver
 commands together. It owns the adapter's existing-view lifetime, session-local
 mapping, native creation/error retirement, shared dialog and teardown guarantees.
-Rerun it when the macOS adapter, WRY, installed WebKit, minidriver pin/patches, or
+Rerun it when the macOS adapter, installed WebKit, minidriver pin/patches, or
 view/prompt ownership changes. It needs an interactive macOS desktop, Bun and a
 compatible local helper; it never downloads or builds that helper.
 
@@ -431,7 +431,7 @@ change, a form submission, a fragment click, a server redirect's target and a
 popup's first load are. It answers a real `alert`, both `confirm` answers and
 three `prompt` answers (typed, default, cancelled) through the Runtime, and
 destroys a view with a dialog still pending. Rerun it after changing snapshot admission, navigation policy, WebKit
-configuration, pixel conversion, native view ownership, or the WRY or WebKit
+configuration, pixel conversion, native view ownership, or the WebKit
 runtime. The fixture needs an interactive macOS desktop.
 
 These cover callback and runtime queue ordering, retiring pending requests on a
@@ -482,12 +482,12 @@ Servo animation pacing and does not remove the host's own AppKit/input work.
 4. Load `https://www.youtube.com/watch?v=aqz-KE-bpKQ`. On macOS 26.5.1, Servo
    shows YouTube's "Your browser can't play this video" message at `0:00`,
    while the system view plays the video.
-5. For JavaScript evaluation, use a real app with WRY-owned views. Cover
+5. For JavaScript evaluation, use a real app with runtime system views. Cover
    calls before the first commit, during loading, on cookie-gated and changing
    pages, with two views at once, on hidden views, and across navigation,
    reload, history traversal, failed navigation, and single-page-app changes.
    A standalone `WKWebView` demo or a successful compile is not enough.
-6. For favicon changes, use two WRY-owned runtime views with distinct declared
+6. For favicon changes, use two runtime system views with distinct declared
    PNG/ICO icons, including relative and cross-origin URLs. Inspect the owning
    view handle, pixel channels, row order and semitransparent pixels. Exercise
    reload, failed navigation, icon-free destinations, delayed loads,
@@ -520,8 +520,8 @@ Servo animation pacing and does not remove the host's own AppKit/input work.
    detach/reattach, a request from a detached source, and independent source
    and child close. Check that native close reports the correct handle once,
    rejects later commands, and releases the last container on an empty Runtime
-   update. Confirm UI-selector availability still matches WRY's file/media
-   callbacks and that root and child favicons still arrive on their own handles.
+   update. Confirm a file input still opens the open panel, a camera
+   request still gets WebKit's prompt, and that root and child favicons still arrive on their own handles.
 
 Record the final URL and title, the input results, the event order, and the
 exact revision and OS in the pull request. This evidence covers macOS only.

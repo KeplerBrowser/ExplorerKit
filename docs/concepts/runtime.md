@@ -166,8 +166,8 @@ interception.
 ## Native macOS: Servo or system WebKit per view
 
 On macOS, a native Rust host can use `MacOsViewHost` and pick an engine for
-each view when it creates it: `Servo`, or `SystemWebView` (a `WKWebView` owned
-by [WRY](https://github.com/tauri-apps/wry)). The runtime still owns every
+each view when it creates it: `Servo`, or `SystemWebView` (a `WKWebView`
+that ExplorerKit creates). The runtime still owns every
 view's lifetime, and your app still owns the window, layout, and selection.
 The two engines use separate stores. See the
 [macOS system web view guide](../reference/macos-system-webview.md).

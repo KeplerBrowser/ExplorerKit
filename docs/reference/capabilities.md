@@ -239,6 +239,9 @@ The page asks before following a link or loading a frame (Servo's
   and `InputMethodRequested` events. You can commit a picker value as
   `HostInputEvent::ImeCommit`, but the `Runtime` cannot answer select or file
   requests yet.
+- **Native Rust with macOS system WebKit:** a file input shows a modal
+  `NSOpenPanel`; your app is not asked. See
+  [macOS system web view](macos-system-webview.md#popups-and-new-windows).
 - Test pages: `controls/select-elements.html`, `controls/file-input.html`,
   `controls/pickers.html`.
 
@@ -250,6 +253,8 @@ The page asks before following a link or loading a frame (Servo's
 - **iOS:** not supported.
 - **Native Rust:** you receive `PermissionRequested`, but cannot answer it
   through the `Runtime` yet.
+- **Native Rust with macOS system WebKit:** camera and microphone requests get
+  WebKit's own prompt; your app is not asked.
 - Test page: `controls/permissions.html`.
 
 ### Keyboard, IME, and focus

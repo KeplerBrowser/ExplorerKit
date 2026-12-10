@@ -565,7 +565,7 @@ pub trait Host {
     /// Forward ExplorerKit's JavaScript evaluation operation to the owning engine.
     ///
     /// Servo provenance is `WebView::evaluate_javascript` and its completion callback.
-    /// The macOS system host uses its WRY-owned WKWebView's native
+    /// The macOS system host uses its WKWebView's native
     /// `evaluateJavaScript:completionHandler:` in the main document's page world.
     /// Immediate host dispatch failure returns [`HostError`]; accepted evaluation
     /// success or script/serialization failure completes asynchronously as

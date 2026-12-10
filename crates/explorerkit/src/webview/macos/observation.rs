@@ -13,7 +13,6 @@ use objc2_foundation::{
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
 };
 use objc2_web_kit::WKWebView;
-use wry::{WebView, WebViewExtMacOS};
 
 use super::SystemCallbackSink;
 
@@ -71,8 +70,7 @@ pub(super) struct Registration {
 }
 
 impl Registration {
-    pub(super) fn attach(native: &WebView, sink: SystemCallbackSink) -> Self {
-        let view = native.webview().into_super();
+    pub(super) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Self {
         let observer = Observer::alloc(view.mtm()).set_ivars(Observation {
             sink,
             view: Weak::new(&view),

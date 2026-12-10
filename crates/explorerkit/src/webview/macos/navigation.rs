@@ -456,7 +456,7 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         // SAFETY: Remove our observation and clear only our weak property while
-        // the retained native view is live, before the host releases Wry's owner.
+        // the retained native view is live, before the host releases the view.
         unsafe {
             self.view
                 .removeObserver_forKeyPath(&self.delegate, &NSString::from_str("title"));

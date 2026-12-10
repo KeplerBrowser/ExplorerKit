@@ -19,7 +19,6 @@ use objc2_foundation::{
     NSData, NSDictionary, NSError, NSObject, NSObjectProtocol, NSString, NSURL,
 };
 use objc2_web_kit::{WKBackForwardListItem, WKContentWorld, WKWebView};
-use wry::{WebView, WebViewExtMacOS};
 
 use super::{
     javascript::{native_error, NativeEvaluationError},
@@ -218,10 +217,9 @@ pub(super) struct IconRegistration {
 }
 
 impl IconRegistration {
-    pub(super) fn attach(native: &WebView, sink: SystemCallbackSink) -> Option<Self> {
-        let view = native.webview().into_super();
+    pub(super) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Option<Self> {
         // SAFETY: the private property is weak. Keep a separate strong delegate,
-        // without replacing WRY's navigation/UI delegates, for this native lifetime.
+        // beside the navigation and UI delegates, for this native lifetime.
         unsafe {
             if !icon_loading_available(&view) {
                 return None;
