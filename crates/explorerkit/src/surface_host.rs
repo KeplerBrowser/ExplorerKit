@@ -8,8 +8,8 @@ use std::rc::Rc;
 use dpi::PhysicalSize;
 use explorerkit_embedder::{
     ContextMenuAction, Host, HostCall, HostError, HostEvent, HostInputEvent, KeyboardEvent,
-    NewWebViewDecision, NewWebViewRequest, PopupCreated, PopupRequestPolicy, ServoRuntime,
-    ServoWebView, ServoWebViewInit, SessionHandle, WebViewCommand, WebViewHandle, WebViewRegistrar,
+    NewWebViewDecision, NewWebViewRequest, PopupRequestPolicy, ServoRuntime, ServoWebView,
+    ServoWebViewInit, SessionHandle, WebViewCommand, WebViewHandle, WebViewRegistrar,
 };
 use explorerkit_host::{
     HostSurface, NativeSurface, OffscreenSurface, SurfaceDelegate, SurfaceError, SurfaceMode,
@@ -27,6 +27,8 @@ use crate::site_data::{
 };
 #[cfg(target_os = "macos")]
 use crate::surface::macos::ExportableRenderingContext;
+#[cfg(any(target_os = "macos", test))]
+use explorerkit_embedder::PopupCreated;
 
 #[derive(Debug, Clone, Copy)]
 enum RenderTarget<'a> {
@@ -148,8 +150,10 @@ struct AttachedSurface {
 #[derive(Clone)]
 struct SurfaceRuntimeBinding {
     webview: WebViewHandle,
+    #[cfg(target_os = "macos")]
     session: SessionHandle,
     registrar: WebViewRegistrar,
+    #[cfg(any(target_os = "macos", test))]
     adoptions: std::rc::Weak<RefCell<Vec<AdoptedSurfaceWebView>>>,
     navigation_state_events: bool,
 }
@@ -560,10 +564,12 @@ impl<S> SurfaceHost<S> {
         &self.calls
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn set_navigation_state_events(&mut self) {
         self.navigation_state_events = true;
     }
 
+    #[cfg(target_os = "macos")]
     pub(crate) fn native_view_handles(&mut self) -> Vec<WebViewHandle> {
         self.sync_native_views();
         self.created_webviews.keys().copied().collect()
@@ -996,8 +1002,10 @@ impl<S: SurfaceHostServices> Host for SurfaceHost<S> {
                         rollback.surface_webview().bind_runtime(
                             SurfaceRuntimeBinding {
                                 webview,
+                                #[cfg(target_os = "macos")]
                                 session: self.created_webviews[&webview],
                                 registrar,
+                                #[cfg(any(target_os = "macos", test))]
                                 adoptions: Rc::downgrade(&self.adoptions),
                                 navigation_state_events: self.navigation_state_events,
                             },
@@ -1368,7 +1376,7 @@ impl ActiveRenderTarget {
         target: RenderTarget<'_>,
         viewport: SurfaceViewport,
         refresh_driver: Rc<SurfaceRefreshDriver>,
-        options: &SurfaceHostOptions,
+        #[cfg(target_os = "macos")] options: &SurfaceHostOptions,
     ) -> Result<Self, HostError> {
         match target {
             RenderTarget::Native(native_surface) => {
@@ -1647,8 +1655,13 @@ impl SurfaceWebView {
         runtime: &RefCell<Option<ServoRuntime>>,
     ) -> Result<Self, HostError> {
         let refresh_driver = Rc::new(SurfaceRefreshDriver::default());
-        let render_target =
-            ActiveRenderTarget::new(target, viewport, refresh_driver.clone(), options)?;
+        let render_target = ActiveRenderTarget::new(
+            target,
+            viewport,
+            refresh_driver.clone(),
+            #[cfg(target_os = "macos")]
+            options,
+        )?;
         let rendering_context = render_target.rendering_context();
         let webview_size = render_target.webview_size(viewport)?;
         let existing_runtime = runtime.borrow().clone();
@@ -1980,6 +1993,7 @@ impl ServoWebViewDriver for SurfaceWebView {
                 return;
             };
             let mut frame = SurfaceFrame::new(
+                #[cfg(target_os = "macos")]
                 webview,
                 rendering_context.as_ref(),
                 viewport,
