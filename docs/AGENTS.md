@@ -18,9 +18,11 @@ apply to every Markdown file in the repository, not only this folder.
 - Prefer a table or a list over a long paragraph. Prefer one example over
   three sentences of description.
 - Use Mermaid for diagrams. Don't add image-only diagrams, because they drift
-  from their source. The one exception is the README banner in
-  `docs/assets`, which `docs/assets/generate.mjs` generates. Edit the script
-  and regenerate; never hand-edit the banner SVG files.
+  from their source. The one exception is the README's art in `docs/assets`
+  (the hero and the overview diagram), which `docs/assets/generate.mjs`
+  draws. Edit the script and regenerate; never hand-edit those SVG files.
+  When a platform or engine changes, update the overview, and its alt text
+  in the README, in the same pull request.
 
 ## One fact, one home
 
