@@ -72,7 +72,7 @@ not a semver-stable SDK yet.
 | `explorerkit/src/surface_host.rs` | `SurfaceHost`: Servo rendering contexts for native and offscreen targets |
 | `explorerkit/src/surface/macos/exportable.rs` | The macOS exportable `RenderingContext` and its IOSurface pool |
 | `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view, and the AppKit shell for system views |
-| `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, using only Foundation and WebKit types and no private WebKit interfaces |
+| `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, calling only Foundation and WebKit APIs and no private WebKit interfaces. On iOS, `apple/wk_web_view.rs` declares `WKWebView`, which objc2-web-kit binds only for AppKit |
 | `explorerkit-host-android/src/android_backend.rs` | Android rendering context, clipboard, and platform services |
 
 The Servo APIs ExplorerKit builds on:

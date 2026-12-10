@@ -12,9 +12,8 @@ use objc2_foundation::{
     NSDictionary, NSKeyValueChangeKey, NSKeyValueObservingOptions, NSObject,
     NSObjectNSKeyValueObserverRegistration, NSObjectProtocol, NSString,
 };
-use objc2_web_kit::WKWebView;
 
-use super::SystemCallbackSink;
+use super::{SystemCallbackSink, WKWebView};
 
 pub(in crate::webview) struct Observation {
     sink: SystemCallbackSink,

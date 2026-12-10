@@ -12,8 +12,12 @@ pub mod linux;
 pub mod windows;
 
 // The system WebKit view core shared by Apple hosts. Only the macOS host uses
-// it so far.
-#[cfg(all(feature = "macos-webkit", target_os = "macos"))]
+// it so far; iOS compiles it so its build stays checked.
+#[cfg(all(feature = "macos-webkit", any(target_os = "macos", target_os = "ios")))]
+#[cfg_attr(
+    target_os = "ios",
+    expect(dead_code, reason = "no iOS host calls the core")
+)]
 mod apple;
 
 #[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]

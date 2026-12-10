@@ -22,10 +22,10 @@ use objc2_foundation::{
 };
 use objc2_web_kit::{
     WKNavigation, WKNavigationAction, WKNavigationActionPolicy, WKNavigationDelegate,
-    WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType, WKWebView,
+    WKNavigationResponse, WKNavigationResponsePolicy, WKNavigationType,
 };
 
-use super::{HistorySnapshot, HostError, SystemCallbackSink};
+use super::{HistorySnapshot, HostError, SystemCallbackSink, WKWebView};
 
 pub(in crate::webview) struct NavigationState {
     sink: SystemCallbackSink,

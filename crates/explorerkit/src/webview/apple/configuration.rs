@@ -1,6 +1,8 @@
 use objc2::{rc::Retained, runtime::AnyClass, sel, MainThreadOnly};
 #[allow(deprecated)]
-use objc2_web_kit::{WKProcessPool, WKWebView, WKWebViewConfiguration, WKWebsiteDataStore};
+use objc2_web_kit::{WKProcessPool, WKWebViewConfiguration, WKWebsiteDataStore};
+
+use super::WKWebView;
 
 #[allow(
     dead_code,

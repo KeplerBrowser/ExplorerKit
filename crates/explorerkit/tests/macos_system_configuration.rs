@@ -1,3 +1,7 @@
+// `configuration` names the core's `super::WKWebView`.
+#[cfg(target_os = "macos")]
+use objc2_web_kit::WKWebView;
+
 #[cfg(target_os = "macos")]
 #[path = "../src/webview/apple/configuration.rs"]
 mod configuration;
