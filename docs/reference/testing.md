@@ -100,6 +100,11 @@ send one same-origin message to its opener and close. Check the opener and
 sibling handles, the child's single `Closed` event, and removal of its X11 slot.
 Run this through both the standalone and mixed Runtime hosts.
 
+For Linux WebKitGTK close handling, call `window.close()` in an app-created
+view whose history has one entry. Verify one `Closed` event, removal of its
+X11 slot, and `UnknownWebView` from a later `load_url`. Repeat after a second
+navigation and verify the view stays live. Run this through both hosts.
+
 For Linux WebKitGTK storage changes, verify the standalone and mixed hosts
 against a local HTTP origin. Set one persistent and one session cookie with
 `HttpOnly` in the first view. Check the second live view's request for both

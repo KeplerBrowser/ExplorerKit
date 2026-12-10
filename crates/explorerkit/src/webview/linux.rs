@@ -420,7 +420,7 @@ impl NativeView {
             request.deny();
             true
         });
-        // WebKit only asks for the page to close. Destroying it retires a child below.
+        // WebKit only asks for the page to close. Destroying it retires the view below.
         page.connect_close(|page| unsafe { page.destroy() });
         // WebKitGTK hands the page the back and forward mouse buttons as unnamed clicks.
         // Take them and move through history instead.
@@ -490,25 +490,25 @@ impl NativeView {
                     }
                 }
             });
-
-            // Keep the Rust owner and X11 slot of a destroyed page until GTK
-            // returns to the host update loop.
-            let live = Rc::downgrade(&closed);
-            let close_events = events.clone();
-            page.connect_destroy(move |_| {
-                let Some(live) = live.upgrade() else { return };
-                if live.replace(true) {
-                    return;
-                }
-                if let Some(registrar) = &registrar {
-                    let events = std::mem::take(&mut *close_events.borrow_mut());
-                    for event in events {
-                        registrar.record_event(source, event);
-                    }
-                    registrar.retire_webview(source);
-                }
-            });
         }
+
+        // Keep the Rust owner and X11 slot of a destroyed page until GTK
+        // returns to the host update loop.
+        let live = Rc::downgrade(&closed);
+        let close_events = events.clone();
+        page.connect_destroy(move |_| {
+            let Some(live) = live.upgrade() else { return };
+            if live.replace(true) {
+                return;
+            }
+            if let Some(registrar) = &registrar {
+                let events = std::mem::take(&mut *close_events.borrow_mut());
+                for event in events {
+                    registrar.record_event(source, event);
+                }
+                registrar.retire_webview(source);
+            }
+        });
 
         Self {
             closed,

@@ -182,6 +182,12 @@ in physical pixels relative to the parent. On layout change call
 app has no redraw pending. Call `drain_events` to read URL, title, and load
 events. Detach or destroy the view before closing its parent window.
 
+A page can close its own view with `window.close()` when the
+[HTML rules](https://html.spec.whatwg.org/multipage/nav-history-apis.html#script-closable)
+allow it, for example while its history has a single entry. The view then
+reports `Closed`, its handle stops working, and its X11 slot is removed.
+Create a fresh view to show a page there again.
+
 Ordinary WebKitGTK views in a host share cookies. WebKitGTK saves persistent
 cookies in `$XDG_DATA_HOME/<program>/explorerkit/cookies.sqlite`, using
 `~/.local/share` when `XDG_DATA_HOME` is unset. The program name is GTK's
