@@ -275,8 +275,46 @@ beside a sibling, runtime destroy, and last-error truncation.
 It also compiles and links `macos_native_lifecycle.mm`, which attaches a
 real AppKit view, loads a page, resizes, sends input, detaches, reattaches,
 and replaces the runtime, checking the view's retain count after each attach,
-detach and runtime destroy. It opens a window, so it runs only with
+detach and runtime destroy. Then it attaches two views to one runtime, checks
+that each reports only its own events, and destroys one while the other keeps
+working. It opens a window, so it runs only with
 `EXPLORERKIT_RUN_APPKIT_LIFECYCLE=1` in an interactive macOS session.
+
+### ExplorerKitFFI (iOS)
+
+```sh
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --target aarch64-apple-ios --all-targets --locked -- -D warnings
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings
+```
+
+On iOS the boundary drives `IosViewHost`, so every view is a system WebKit
+view. The unit tests run on macOS only. The simulator check below runs the iOS
+static library through the C header alone:
+
+```sh
+xcrun simctl boot <simulator UDID>
+crates/explorerkit-ffi/tests/run_ios_simulator_lifecycle.sh <simulator UDID>
+```
+
+The script takes a booted simulator's name or UDID, builds the library for
+`aarch64-apple-ios-sim`, compiles `ios_simulator_lifecycle.mm` into a UIKit
+app, installs and runs it, and passes only when the app prints
+`EXPLORERKIT_IOS_FFI_PROOF PASS`. The app serves its own fixtures from a local
+HTTP server. It checks wrong-thread calls, Servo refused as unsupported, an
+unknown engine, attach to a `UIView` and a second attach, a load, input
+refused as unsupported, a denied and an allowed navigation request, the
+viewport width, real `alert`, `confirm` and `prompt` dialogs answered by
+command, events tagged per view on two views, a view destroyed with a prompt
+open (the page gets null), detach and reattach, and runtime destroy leaving
+stale handles. It does not check the parent's retain count, a page closing
+itself, a failed view, or recovery after a panic.
+
+It protects the guarantee that ExplorerKitFFI on iOS keeps the same handles,
+statuses, threading and event JSON as on macOS while driving system WebKit
+views. The FFI boundary owns it. Rerun it on the oldest and newest supported
+iOS simulators after changing the FFI crate, the iOS host, or the shared
+Apple WebKit core. It needs a booted simulator, so plain `cargo test` and CI
+do not run it.
 
 ## Test pages
 

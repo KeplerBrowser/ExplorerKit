@@ -16,7 +16,8 @@ extern "C" {
 
 /*
  * ExplorerKitFFI is package-private glue for ExplorerKit's native adapters,
- * not a public C SDK. This build hosts Servo views on macOS.
+ * not a public C SDK. It hosts Servo views on macOS and system WebKit views on
+ * iOS.
  *
  * Handles. A runtime holds many views. Runtime and view handles come from one
  * process-wide counter: they are never reused, 0 means none, and they stay at
@@ -46,10 +47,10 @@ extern "C" {
  * stops and every handle it held becomes stale. After a non-OK status,
  * explorerkit_ffi_copy_last_error describes the failure.
  *
- * Servo. One runtime per process owns Servo: the first runtime that tries to
- * attach a Servo view, until it is destroyed. Another runtime's attach returns
- * RUNTIME_ERROR and leaves its view usable. Create sibling views in the owning
- * runtime.
+ * Servo. On macOS one runtime per process owns Servo: the first runtime that
+ * tries to attach a Servo view, until it is destroyed. Another runtime's attach
+ * returns RUNTIME_ERROR and leaves its view usable. Create sibling views in the
+ * owning runtime. iOS runtimes have no such limit.
  */
 
 typedef uint32_t ExplorerKitFFIStatus;
@@ -70,8 +71,9 @@ typedef uint64_t ExplorerKitFFIView;
 
 typedef uint32_t ExplorerKitFFIEngine;
 enum {
+  /* macOS only; UNSUPPORTED on iOS. */
   EXPLORERKIT_FFI_ENGINE_SERVO = 1,
-  /* Returns UNSUPPORTED in this build. */
+  /* iOS only; UNSUPPORTED on macOS. */
   EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT = 2,
 };
 
@@ -173,9 +175,10 @@ typedef struct ExplorerKitFFIInput {
 } ExplorerKitFFIInput;
 
 /*
- * Creates a runtime. store_id names 16 bytes of website-data store identity;
- * Servo views ignore it. wake may be NULL. Writes 0 to *out_runtime on
- * failure.
+ * Creates a runtime. store_id names 16 bytes of website-data store identity.
+ * Servo views ignore it. On iOS 17 and later it names the system WebKit views'
+ * data store; before iOS 17 they use the default persistent store. wake may be
+ * NULL. Writes 0 to *out_runtime on failure.
  */
 ExplorerKitFFIStatus explorerkit_ffi_runtime_create(
     ExplorerKitFFIWakeCallback wake, void *context, const uint8_t store_id[16],
@@ -186,7 +189,8 @@ ExplorerKitFFIStatus explorerkit_ffi_runtime_create(
  * UTF-8 JSON array, not NUL-terminated:
  *   [{"view":<view handle>,"event":{"name":...,"payload":{...}}}, ...]
  * Each event is the shared host-event bridge encoding. Favicon events are
- * left out. On OK and on RUNTIME_ERROR, *out_bytes and *out_length hold the
+ * left out. System WebKit views on iOS also report navigationStateChanged,
+ * which Servo views do not send. On OK and on RUNTIME_ERROR, *out_bytes and *out_length hold the
  * array; free it with explorerkit_ffi_bytes_free. RUNTIME_ERROR reports a
  * failed update, but the array still carries every event drained, and events
  * not drained stay queued for a later update. On other statuses *out_bytes is
@@ -231,12 +235,12 @@ ExplorerKitFFIStatus explorerkit_ffi_view_create(ExplorerKitFFIRuntime runtime,
                                                  ExplorerKitFFIView *out_view);
 
 /*
- * Attaches the view to parent, an NSView *. The boundary retains parent from a
- * successful attach until a detach or destroy of the view, a closed event, or
- * the runtime's destroy or retirement. After VIEW_FAILED it may keep parent
- * until the view is destroyed. Any other failure does not retain it. Detach
- * when the parent leaves its window, not in its deinit or dealloc. An attached
- * view returns INVALID_ARGUMENT.
+ * Attaches the view to parent, an NSView * on macOS or a UIView * on iOS. The
+ * boundary retains parent from a successful attach until a detach or destroy
+ * of the view, a closed event, or the runtime's destroy or retirement. After
+ * VIEW_FAILED it may keep parent until the view is destroyed. Any other
+ * failure does not retain it. Detach when the parent leaves its window, not in
+ * its deinit or dealloc. An attached view returns INVALID_ARGUMENT.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_attach(
     ExplorerKitFFIView view, void *parent, ExplorerKitFFIViewport viewport);
@@ -259,13 +263,17 @@ ExplorerKitFFIStatus explorerkit_ffi_view_detach(ExplorerKitFFIView view);
 ExplorerKitFFIStatus explorerkit_ffi_view_dispatch_command(
     ExplorerKitFFIView view, const uint8_t *command, size_t command_length);
 
-/* Dispatches one input event to a Servo view. */
+/*
+ * Dispatches one input event to a Servo view. System WebKit views on iOS take
+ * native UIKit input: a valid event returns UNSUPPORTED there, and an invalid
+ * one INVALID_ARGUMENT, as on macOS.
+ */
 ExplorerKitFFIStatus explorerkit_ffi_view_dispatch_input(
     ExplorerKitFFIView view, ExplorerKitFFIInput input);
 
 /*
- * Destroys the view, failed or not; its handle is stale on OK. Destroy fails
- * only while GPU frames are held.
+ * Destroys the view, failed or not; its handle is stale on OK. On macOS,
+ * destroy fails only while GPU frames are held.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_destroy(ExplorerKitFFIView view);
 

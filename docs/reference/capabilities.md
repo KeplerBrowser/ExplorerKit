@@ -126,6 +126,9 @@ UIKit touch and keyboard input. A page's request for a new window is reported
 as denied and never opened. File inputs and camera and microphone requests use
 WebKit's own UI.
 
+ExplorerKitFFI exposes the same views to C, Objective-C, and Swift on iOS
+through `EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT`.
+
 ### Site-data transfer
 
 | Operation | Native macOS Rust host | Cargo features |
