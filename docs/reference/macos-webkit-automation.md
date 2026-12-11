@@ -11,7 +11,7 @@ For supported operations, tested runtimes and known native defects, see
 ## Enable the adapter
 
 Enable `macos-webkit-automation` on the `explorerkit` dependency. It includes
-`macos-webkit`; it does not include Servo. Adding `servo` includes both engines,
+system WebKit on macOS. Adding `servo` includes both engines,
 but this automation connection still controls only eligible system views.
 
 ```toml

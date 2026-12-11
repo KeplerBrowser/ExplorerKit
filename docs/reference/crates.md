@@ -61,6 +61,32 @@ instead of moving Android code up.
 The `explorerkit` API is stable enough for this repository's examples, but it is
 not a semver-stable SDK yet.
 
+## Rust browser features
+
+The `explorerkit` default feature set is empty. Enable `servo` for the Servo
+backend on supported targets. Enable `system-webview` for the native host on
+your target.
+
+| Target | Host selected by `system-webview` |
+| --- | --- |
+| macOS | [AppKit WebKit](macos-system-webview.md#set-up) |
+| iOS | [UIKit WebKit](capabilities.md#ios-system-webkit-rust) |
+| Linux | [WebKitGTK](../platforms/desktop.md#package-webkitgtk-on-linux) |
+| Windows | [WebView2](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2) |
+
+On other targets, `system-webview` adds no native host. Enable both `servo`
+and `system-webview` to build the two backends on macOS and Linux. On Windows,
+the flags let you build both backends and use their separate hosts.
+
+Existing manifests can keep their platform flags. When migrating to
+`system-webview`, keep any separate `servo` opt-in. If you use one of the
+mixed flags below, add `servo` explicitly.
+
+| Existing feature | Backends on its target |
+| --- | --- |
+| `macos-webkit`, `ios-webkit`, `linux-webkit`, `windows-webview2` | The named native backend |
+| `macos-system-webview`, `linux-system-webview` | The named native backend and Servo |
+
 ## Where Servo integration lives
 
 | File | What it does |

@@ -92,7 +92,7 @@ composition events. WebKit draws the scrollbars. Debug builds offer the Web
 Inspector from the context menu.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
-With `linux-system-webview`, one Runtime and session can own both Servo and
+With `servo` and `system-webview`, one Runtime and session can own both Servo and
 WebKitGTK views. The app chooses the engine at creation. On X11, the window
 system delivers click and keyboard input. Runtime focus, blur, and synthetic
 input remain unsupported on the X11 WebKitGTK path.
@@ -106,7 +106,7 @@ and WebKit GPU export are outside this mode.
 ### iOS system WebKit (Rust)
 
 A Rust iOS app can run system `WKWebView`s under `Runtime` with
-`IosViewHost`, in `UIView`s the app owns. Enable the `ios-webkit` feature on
+`IosViewHost`, in `UIView`s the app owns. Enable the `system-webview` feature on
 the `explorerkit` dependency. Servo is not built for iOS. A view can load a
 URL, report URL, title, history, and load events, go back and forward, take
 focus, and evaluate JavaScript. Navigations the page starts wait
@@ -130,9 +130,9 @@ WebKit's own UI.
 
 | Operation | Native macOS Rust host | Cargo features |
 | --- | --- | --- |
-| Select a persistent store per root and inherit it in native popups | macOS system WebKit on systems with named-store support | `macos-webkit` or `macos-system-webview` |
-| Capture from a named WebKit store on macOS 14 or later | `MacOsViewHost` with an attached system view | `macos-webkit` or `macos-system-webview` |
-| Initialize the process Servo store | `SurfaceHost` or `MacOsViewHost` with an attached blank Servo view | `servo` or `macos-system-webview` |
+| Select a persistent store per root and inherit it in native popups | macOS system WebKit on systems with named-store support | `system-webview` |
+| Capture from a named WebKit store on macOS 14 or later | `MacOsViewHost` with an attached system view | `system-webview` |
+| Initialize the process Servo store | `SurfaceHost` or `MacOsViewHost` with an attached blank Servo view | `servo` |
 
 For per-view selection, ExplorerKit checks whether WebKit provides
 `dataStoreForIdentifier:` at runtime. Native tests on arm64 macOS 27.0.1

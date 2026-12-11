@@ -73,7 +73,7 @@ cargo clippy --manifest-path crates/Cargo.toml -p <crate> --all-targets --locked
 
 # The Apple WebKit core and the iOS host, after changes under explorerkit/src/webview/apple or webview/ios
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --no-default-features --features ios-webkit --target "$target" --all-targets --locked -- -D warnings
+  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --no-default-features --features system-webview --target "$target" --all-targets --locked -- -D warnings
 done
 ```
 

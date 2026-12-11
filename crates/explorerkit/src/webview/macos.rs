@@ -4235,7 +4235,7 @@ fn servo_not_compiled() -> HostError {
 #[cfg(not(feature = "macos-webkit"))]
 fn system_not_compiled() -> HostError {
     HostError::new(
-        "SystemWebView backend is not compiled; enable explorerkit feature 'macos-webkit'",
+        "SystemWebView backend is not compiled; enable explorerkit feature 'system-webview'",
     )
 }
 
@@ -4367,7 +4367,7 @@ mod build_selection_tests {
         #[cfg(not(feature = "macos-webkit"))]
         let (absent, message) = (
             MacOsWebViewKind::SystemWebView,
-            "SystemWebView backend is not compiled; enable explorerkit feature 'macos-webkit'",
+            "SystemWebView backend is not compiled; enable explorerkit feature 'system-webview'",
         );
         let error = runtime
             .create_webview_with_options(session, MacOsWebViewOptions::new(absent))
