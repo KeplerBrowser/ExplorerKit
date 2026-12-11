@@ -1,16 +1,14 @@
-//! Package-private desktop bridge for the React Native AppKit and Win32 adapters.
+//! Package-private desktop bridge for the React Native AppKit adapter.
 //!
 //! This crate intentionally exposes only a C ABI for package-owned native code. It is not part of
 //! the public ExplorerKit Rust facade or a general-purpose C SDK.
 
-#![cfg(any(target_os = "macos", target_os = "windows"))]
+#![cfg(target_os = "macos")]
 
 use std::cell::UnsafeCell;
 use std::collections::{HashMap, VecDeque};
 use std::ffi::{c_char, c_void, CStr, CString};
 use std::mem;
-#[cfg(target_os = "windows")]
-use std::num::NonZeroIsize;
 use std::num::NonZeroU64;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
@@ -32,11 +30,10 @@ use explorerkit::surface::{
 };
 use explorerkit::webview::{WebViewCommand, WebViewHandle};
 use explorerkit_embedder::{encode_host_event_bridge, ControllerCommand};
-#[cfg(target_os = "macos")]
-use raw_window_handle::{AppKitDisplayHandle, AppKitWindowHandle};
-use raw_window_handle::{DisplayHandle, RawDisplayHandle, RawWindowHandle, WindowHandle};
-#[cfg(target_os = "windows")]
-use raw_window_handle::{Win32WindowHandle, WindowsDisplayHandle};
+use raw_window_handle::{
+    AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, RawDisplayHandle, RawWindowHandle,
+    WindowHandle,
+};
 
 const SURFACE_ID: &str = "react-native-desktop-explorer-view";
 const INPUT_POINTER_MOVE: u32 = 0;
@@ -115,11 +112,12 @@ pub struct ExplorerKitDesktopPrivateCallbacks {
     pub wake: Option<WakeCallback>,
 }
 
-/// AppKit `NSView` or Win32 `HWND` plus the optional Win32 `HINSTANCE`.
+/// AppKit `NSView` to attach.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct ExplorerKitDesktopPrivateNativeSurface {
     pub window: *mut c_void,
+    /// Reserved to keep the C layout stable. The bridge ignores it; pass NULL.
     pub display: *mut c_void,
 }
 
@@ -232,8 +230,6 @@ impl<H: Host> Controller<H> {
 #[derive(Clone, Copy)]
 struct NativeSurface {
     window: NonNull<c_void>,
-    #[cfg(target_os = "windows")]
-    display: *mut c_void,
 }
 
 #[derive(Default)]
@@ -275,7 +271,6 @@ impl SurfaceDelegate for DesktopSurface {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn native_child_surface(native: &NativeSurface) -> Result<ServoNativeSurface<'_>, SurfaceError> {
     let display =
         unsafe { DisplayHandle::borrow_raw(RawDisplayHandle::AppKit(AppKitDisplayHandle::new())) };
@@ -284,19 +279,6 @@ fn native_child_surface(native: &NativeSurface) -> Result<ServoNativeSurface<'_>
             native.window,
         )))
     };
-    Ok(ServoNativeSurface::new(display, window))
-}
-
-#[cfg(target_os = "windows")]
-fn native_child_surface(native: &NativeSurface) -> Result<ServoNativeSurface<'_>, SurfaceError> {
-    let hwnd = NonZeroIsize::new(native.window.as_ptr() as isize)
-        .ok_or_else(|| SurfaceError::new("Win32 child HWND must not be null"))?;
-    let mut raw_window = Win32WindowHandle::new(hwnd);
-    raw_window.hinstance = NonZeroIsize::new(native.display as isize);
-    let display = unsafe {
-        DisplayHandle::borrow_raw(RawDisplayHandle::Windows(WindowsDisplayHandle::new()))
-    };
-    let window = unsafe { WindowHandle::borrow_raw(RawWindowHandle::Win32(raw_window)) };
     Ok(ServoNativeSurface::new(display, window))
 }
 
@@ -725,8 +707,6 @@ fn native_surface(value: ExplorerKitDesktopPrivateNativeSurface) -> BridgeResult
     Ok(NativeSurface {
         window: NonNull::new(value.window)
             .ok_or(ExplorerKitDesktopPrivateStatus::InvalidArgument)?,
-        #[cfg(target_os = "windows")]
-        display: value.display,
     })
 }
 
@@ -887,47 +867,16 @@ fn named_key(code: u32) -> BridgeResult<KeyboardNamedKey> {
     }
 }
 
-#[cfg(target_os = "macos")]
 extern "C" {
     fn pthread_main_np() -> std::ffi::c_int;
 }
 
-#[cfg(target_os = "macos")]
 fn platform_ui_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
 }
 
-#[cfg(target_os = "windows")]
-fn platform_ui_thread() -> bool {
-    true
-}
-
-#[cfg(target_os = "macos")]
 fn validate_native_surface_thread(_native: NativeSurface) -> BridgeResult {
     if platform_ui_thread() {
-        Ok(())
-    } else {
-        Err(ExplorerKitDesktopPrivateStatus::WrongThread)
-    }
-}
-
-#[cfg(target_os = "windows")]
-#[link(name = "user32")]
-extern "system" {
-    fn GetWindowThreadProcessId(window: *mut c_void, process_id: *mut u32) -> u32;
-}
-
-#[cfg(target_os = "windows")]
-#[link(name = "kernel32")]
-extern "system" {
-    fn GetCurrentThreadId() -> u32;
-}
-
-#[cfg(target_os = "windows")]
-fn validate_native_surface_thread(native: NativeSurface) -> BridgeResult {
-    let owner = unsafe { GetWindowThreadProcessId(native.window.as_ptr(), ptr::null_mut()) };
-    let current = unsafe { GetCurrentThreadId() };
-    if owner != 0 && owner == current {
         Ok(())
     } else {
         Err(ExplorerKitDesktopPrivateStatus::WrongThread)
@@ -956,9 +905,8 @@ fn build_host(
 
 /// Create one Rust-owned ExplorerKit controller and return its opaque generation token.
 ///
-/// AppKit callers must create on the application main thread. Win32 callers must create on the
-/// thread that owns the child `HWND`. The callback context must remain valid until accepted
-/// destroy or a host-consuming failure returns. A detached/state-precondition viewport
+/// Callers must create on the AppKit main thread. The callback context must remain valid until
+/// accepted destroy or a host-consuming failure returns. A detached/state-precondition viewport
 /// [`RuntimeError`] is nonterminal and leaves the token valid; a host failure after accepted
 /// viewport preflight consumes the token, deactivates callbacks, and makes every later export
 /// stale. Wake callbacks may run off the UI thread. Foreign callbacks must contain every
@@ -1151,7 +1099,7 @@ pub unsafe extern "C" fn explorerkit_desktop_private_dispatch_controller_command
     })
 }
 
-/// Translate AppKit/Win32 UI input into ExplorerKit's existing `HostInputEvent` vocabulary.
+/// Translate AppKit UI input into ExplorerKit's existing `HostInputEvent` vocabulary.
 ///
 /// # Safety
 ///

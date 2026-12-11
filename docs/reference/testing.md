@@ -233,7 +233,7 @@ method return or synthesize a load-complete event. Record the fixture revision,
 commands, timings, results and limits in the PR; remove the one-time machinery.
 This does not prove per-navigation outcome attribution or all-network quiescence.
 
-### Desktop C boundary (macOS and Windows)
+### Desktop C boundary (macOS)
 
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-desktop --test c_boundary --locked
@@ -246,7 +246,7 @@ null native handle, exact command byte handling (including bad UTF-8, bad
 JSON, and oversized input), wrong tokens, repeated detach, event draining, and
 destroy. It needs a C++17 compiler. It uses an invalid native handle on
 purpose, so it does not prove that real attachment works. That needs a manual
-check with a real AppKit view or Win32 window.
+check with a real AppKit view.
 
 ## Test pages
 
