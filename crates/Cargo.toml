@@ -3,9 +3,9 @@ members = [
     "explorerkit",
     "explorerkit-controller-ffi",
     "explorerkit-embedder",
+    "explorerkit-ffi",
     "explorerkit-host",
     "explorerkit-host-android",
-    "explorerkit-host-desktop",
 ]
 resolver = "2"
 

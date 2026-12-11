@@ -220,7 +220,7 @@ current state independent of queued completion events.
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-controller-ffi --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features macos-system-webview --lib --locked -- --test-threads=1
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-host-desktop --lib --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-ffi --lib --locked
 ```
 
 Native acceptance also uses a temporary local HTTP fixture with held headers,
@@ -236,7 +236,7 @@ This does not prove per-navigation outcome attribution or all-network quiescence
 ### Desktop C boundary (macOS)
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-desktop --test c_boundary --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --test c_boundary --locked
 ```
 
 This builds the static library, then compiles the private C header as C++17,

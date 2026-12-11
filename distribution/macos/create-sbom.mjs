@@ -31,10 +31,10 @@ const packageById = new Map(
 );
 const nodeById = new Map(metadata.resolve.nodes.map((node) => [node.id, node]));
 const roots = metadata.packages.filter(
-  (cargoPackage) => cargoPackage.name === 'explorerkit-host-desktop'
+  (cargoPackage) => cargoPackage.name === 'explorerkit-ffi'
 );
 if (roots.length !== 1) {
-  throw new Error(`expected one explorerkit-host-desktop package, got ${roots.length}`);
+  throw new Error(`expected one explorerkit-ffi package, got ${roots.length}`);
 }
 
 const reachable = new Set([roots[0].id]);

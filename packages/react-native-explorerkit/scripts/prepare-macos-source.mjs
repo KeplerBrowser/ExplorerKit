@@ -31,7 +31,7 @@ const buildInputPathspecs = [
   ':(top)crates/explorerkit/',
   ':(top)crates/explorerkit-embedder/',
   ':(top)crates/explorerkit-host/',
-  ':(top)crates/explorerkit-host-desktop/',
+  ':(top)crates/explorerkit-ffi/',
   ':(top)crates/vendor/tikv-jemalloc-sys/',
   ':(top)distribution/macos/build-xcframework.sh',
   ':(top)packages/react-native-explorerkit/package.json',
@@ -172,7 +172,7 @@ function sourceIdentity(sourceRoot, packageVersion) {
   const sourceManifestPath = join(sourceRoot, 'crates/Cargo.toml');
   const sourceHeaderPath = join(
     sourceRoot,
-    'crates/explorerkit-host-desktop/include/explorerkit_desktop_private.h'
+    'crates/explorerkit-ffi/include/explorerkit_desktop_private.h'
   );
   const sourceBuilder = join(
     sourceRoot,

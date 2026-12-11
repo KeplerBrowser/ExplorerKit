@@ -1959,6 +1959,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "explorerkit-ffi"
+version = "0.1.0"
+dependencies = [
+ "explorerkit",
+ "explorerkit-embedder",
+ "raw-window-handle",
+]
+
+[[package]]
 name = "explorerkit-host"
 version = "0.1.0"
 dependencies = [
@@ -1976,15 +1985,6 @@ dependencies = [
  "raw-window-handle",
  "serde_json",
  "servo",
-]
-
-[[package]]
-name = "explorerkit-host-desktop"
-version = "0.1.0"
-dependencies = [
- "explorerkit",
- "explorerkit-embedder",
- "raw-window-handle",
 ]
 
 [[package]]

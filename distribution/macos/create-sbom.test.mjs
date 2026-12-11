@@ -29,7 +29,7 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
       writeFileSync(join(packageDirectory, 'LICENSE'), 'license text\n');
     }
 
-    const rootId = 'path+file:///root#explorerkit-host-desktop@0.1.0';
+    const rootId = 'path+file:///root#explorerkit-ffi@0.1.0';
     const dependencyId = 'registry+https://example.invalid#runtime@1.0.0';
     const developmentId = 'registry+https://example.invalid#dev-only@1.0.0';
     const buildId = 'registry+https://example.invalid#build-only@1.0.0';
@@ -37,7 +37,7 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
       packages: [
         {
           id: rootId,
-          name: 'explorerkit-host-desktop',
+          name: 'explorerkit-ffi',
           version: '0.1.0',
           source: null,
           license: 'MIT',
@@ -124,7 +124,7 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
     const sbom = JSON.parse(readFileSync(sbomPath, 'utf8'));
     expect(sbom.packages.map((pkg) => pkg.name)).toEqual([
       'ExplorerKit',
-      'explorerkit-host-desktop',
+      'explorerkit-ffi',
       'runtime',
     ]);
     expect(readFileSync(noticesPath, 'utf8')).not.toContain('dev-only');

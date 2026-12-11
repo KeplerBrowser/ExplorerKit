@@ -26,7 +26,7 @@ macOSTest('macOS destroy transfers borrowed lifetimes and retries on the main qu
   );
   const abiHeader = fileURLToPath(
     new URL(
-      '../../../../crates/explorerkit-host-desktop/include/explorerkit_desktop_private.h',
+      '../../../../crates/explorerkit-ffi/include/explorerkit_desktop_private.h',
       import.meta.url
     )
   );
