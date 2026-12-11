@@ -22,7 +22,7 @@ pub struct SurfaceFrameImage {
 }
 
 impl SurfaceFrameImage {
-    #[cfg(all(feature = "linux-system-webview", target_os = "linux"))]
+    #[cfg(all(feature = "linux-webkit", feature = "servo", target_os = "linux"))]
     pub(crate) fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
         Self {
             width,

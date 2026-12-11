@@ -1,7 +1,7 @@
 # Desktop (Rust)
 
-A native Rust app can embed Servo or use its platform's WebKit compatibility
-host through the `explorerkit` crate. Your app keeps its window, event loop,
+A native Rust app can embed Servo or use its platform's system web view
+through the `explorerkit` crate. Your app keeps its window, event loop,
 and layout. ExplorerKit draws pages into the surface you provide.
 
 | OS | Status |
@@ -122,7 +122,7 @@ The rules behind each step are in [Surfaces](../concepts/surfaces.md) and
 
 ## Open an ordinary Windows page with WebView2
 
-Enable `windows-webview2` in your Windows dependency on `explorerkit`. Install
+Enable `system-webview` in your dependency on `explorerkit`. Install
 the Microsoft Edge WebView2 Runtime on the machine. Construct the host on the
 Win32 UI thread and keep servicing that thread's message queue.
 
@@ -155,10 +155,18 @@ To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
+## Package WebKitGTK on Linux
+
+On Linux, `system-webview` uses WebKitGTK. Declare WebKitGTK as a runtime
+dependency in your app’s Linux package so the package manager can install it
+when needed. This applies to X11 and native Wayland.
+
 ## Embed a WebKitGTK page on Linux X11
 
-Enable the `linux-webkit` feature on `explorerkit` and choose
-`explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime.
+Enable `system-webview` on `explorerkit` and choose
+`explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
+
 On Debian, install `pkg-config`, `libgtk-3-dev`, `libx11-dev`, and
 `libwebkit2gtk-4.1-dev` (2.38 or newer) to build. Install
 `libwebkit2gtk-4.1-0` and its GTK 3 and X11 dependencies on the runtime
@@ -204,16 +212,14 @@ See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk)
 
 ## Use Servo and WebKitGTK in one Linux runtime
 
-Enable `linux-system-webview` to compile both `servo` and `linux-webkit`.
-For a cross-platform Cargo manifest, select each platform's WebKit feature
-in its target-specific dependency table.
+Enable `servo` and `system-webview` to compile both backends. The same
+dependency declaration selects WebKit on macOS and WebView2 on Windows.
+See [Rust browser features](../reference/crates.md#rust-browser-features)
+for target support and legacy flags.
 
 ```toml
-[target.'cfg(target_os = "linux")'.dependencies]
-explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["linux-system-webview"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["macos-system-webview"] }
+[dependencies]
+explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["servo", "system-webview"] }
 ```
 
 The mixed host takes a Servo surface delegate and the same X11 parent
@@ -240,8 +246,8 @@ physical viewport bounds described above.
 
 The mixed host initializes GTK on the first WebKitGTK request. If GTK
 cannot initialize or has selected a different display backend, the request
-returns a host error and Servo remains usable. Install the WebKitGTK
-runtime libraries when using the mixed feature.
+returns a host error and Servo remains usable. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
 
 `SurfaceHostOptions::with_config_directory` configures Servo's process
 profile. The mixed host uses the same WebKitGTK storage as the standalone
@@ -250,8 +256,9 @@ cookies or local storage.
 
 ## Composite WebKitGTK on native Wayland
 
-Enable `linux-system-webview` and use the mixed host on the app's GTK UI
-thread. GTK must select Wayland. This mode runs without XWayland.
+Enable `servo` and `system-webview` and use the mixed host on the app's GTK
+UI thread. GTK must select Wayland. This mode runs without XWayland. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
 
 ```rust
 let host = LinuxViewHost::new_with_wayland_webkit(

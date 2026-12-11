@@ -35,6 +35,10 @@ required-features = ["macos-webkit-automation"]
 [features]
 windows-webview2 = ["dep:webview2-com", "dep:windows"]
 default = []
+
+# Cargo features are additive. Target dependency tables and Rust cfgs select
+# the backend. The platform flags also remain available to existing consumers.
+system-webview = ["ios-webkit", "linux-webkit", "macos-webkit", "windows-webview2"]
 ios-webkit = [
     "dep:block2",
     "dep:objc2",
@@ -76,7 +80,6 @@ macos-webkit = [
     "dep:core-foundation",
     "dep:core-video",
     "dep:raw-window-handle",
-    "raw-window-handle/std",
     "dep:block2",
     "dep:base64",
     "dep:mime",
@@ -113,7 +116,6 @@ explorerkit-host = { path = "../explorerkit-host" }
 
 [target.'cfg(any(target_os = "android", target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
 dpi = { workspace = true, optional = true }
-raw-window-handle = { workspace = true, optional = true }
 servo = { workspace = true, optional = true }
 webrender_api = { workspace = true, optional = true }
 
@@ -136,7 +138,7 @@ harness = false
 required-features = ["windows-webview2"]
 
 # The shared Apple WebKit core (src/webview/apple) uses these.
-[target.'cfg(target_vendor = "apple")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 block2 = { version = "0.6.2", optional = true }
 objc2-core-foundation = { workspace = true, optional = true }
 objc2 = { workspace = true, optional = true }
@@ -167,6 +169,7 @@ io-surface = { workspace = true, optional = true }
 mime = { version = "0.3.17", optional = true }
 objc2-app-kit = { workspace = true, features = ["NSApplication", "NSEvent", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSGraphicsContext", "NSGraphics", "NSColor", "NSOpenPanel", "NSPanel", "NSResponder", "NSSavePanel", "NSScreen", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"], optional = true }
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGContext", "CGImage"], optional = true }
+raw-window-handle = { workspace = true, features = ["std"], optional = true }
 surfman = { workspace = true, optional = true }
 # Site data, which only the macOS host offers, uses these.
 base64 = { version = "=0.22.1", optional = true }

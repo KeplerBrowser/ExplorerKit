@@ -6,8 +6,7 @@ fallback for sites Servo can't handle yet. This page covers how to create
 system views, what they support, and the exact rules for evaluating JavaScript
 in them.
 
-It applies to native Rust apps only. The React Native macOS adapter always
-uses Servo, and Windows has no equivalent.
+It applies to native Rust apps. The React Native macOS adapter uses Servo.
 
 ## Set up
 
@@ -18,16 +17,14 @@ your host:
 | Dependency features | Engines included |
 | --- | --- |
 | `servo` | Servo |
-| `macos-webkit` | System WebKit integration, without Servo |
-| `macos-webkit-automation` | System WebKit with opt-in native automation, without Servo |
-| `servo, macos-webkit` | Both |
-| `macos-system-webview` | Both; preserves the existing build flag |
+| `system-webview` | System WebKit |
+| `macos-webkit-automation` | System WebKit with opt-in native automation |
+| `servo, system-webview` | Both |
 
-The default feature set is empty and provides the portable types and runtime,
-not a browser. WebKit itself comes from macOS. Cargo features add together:
-another dependency enabling Servo brings it into the same build. Check the
-actual app's dependency graph rather than a workspace build that also selects
-Servo-backed Android or React Native hosts.
+The default feature set provides the portable types and runtime. WebKit
+comes from macOS. Cargo features add together, so another dependency
+enabling Servo brings it into the same build. Check your app's dependency
+graph. For legacy flags, see [Rust browser features](crates.md#rust-browser-features).
 
 The following example requires both engines:
 
@@ -81,7 +78,7 @@ its explicit backend choice. `SurfaceHostOptions::with_config_directory` only
 configures Servo, while `WebKitDataStoreIdentifier` only configures WebKit.
 
 An app can forward its own build flags to `explorerkit/servo` and
-`explorerkit/macos-webkit`. Dependency flags do not automatically become
+`explorerkit/system-webview`. Dependency flags do not automatically become
 `cfg(feature = "…")` flags in the app. The React Native macOS framework remains
 Servo-only; these choices apply to the native Rust facade.
 

@@ -14,7 +14,7 @@ On native Windows with WebView2 installed, run this test after changing the
 Windows host, its dependencies, or Runtime attachment and destruction:
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --test windows-webview2-page
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview --test windows-webview2-page
 ```
 
 The loopback page reports its dimensions, click and typed text through its
@@ -22,7 +22,7 @@ document title. The fixture destroys each view while attached and reuses the
 app window for a fresh handle. The fixture also exercises network document
 decisions, page dialogs, local document loading and native close.
 Check the selected Windows dependency graph with
-`cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --target x86_64-pc-windows-msvc`.
+`cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview --target x86_64-pc-windows-msvc`.
 For unattended use, build with `--no-run` and
 launch the resulting test executable on a separate Win32 desktop. Check the
 process exit code as well as the shutdown message.
@@ -51,7 +51,7 @@ Check the compatibility host with its feature enabled:
 
 ```sh
 cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
-  --no-default-features --features linux-webkit --locked -- -D warnings
+  --no-default-features --features system-webview --locked -- -D warnings
 ```
 
 After changing a Servo surface file or the mixed host, also check the build
@@ -59,7 +59,7 @@ that links both engines. It compiles Servo:
 
 ```sh
 cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
-  --features linux-system-webview --locked -- -D warnings
+  --features servo,system-webview --locked -- -D warnings
 ```
 
 For native validation, run on X11 or Xvfb with `G_DEBUG=fatal-criticals`.
@@ -74,7 +74,7 @@ Keep the X11 window and the GTK loop running during the check. The standalone
 SDK proof covers ExplorerKit's host. To verify a GPUI integration, repeat the
 paint, resize, and click checks in the app's own canvas.
 
-For mixed routing, run a Linux consumer with `linux-system-webview`.
+For mixed routing, run a Linux consumer with `servo` and `system-webview`.
 Create both engines in one Runtime session. Navigate each handle to a
 different page and verify title events carry the matching handle. Exercise
 Servo commands and attach, resize, and destroy the WebKitGTK view while
@@ -237,7 +237,7 @@ current state independent of queued completion events.
 
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-controller-ffi --locked
-cargo test --manifest-path crates/Cargo.toml -p explorerkit --features macos-system-webview --lib --locked -- --test-threads=1
+cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --lib --locked -- --test-threads=1
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-ffi --lib --locked
 ```
 
@@ -319,11 +319,11 @@ fresh synthetic stores.
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit-embedder
 cargo check --manifest-path crates/Cargo.toml --locked -p explorerkit --features servo
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit \
-  --features macos-webkit --lib committed_storage
+  --features system-webview --lib committed_storage
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit \
-  --features macos-webkit --test macos-site-data
+  --features system-webview --test macos-site-data
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit \
-  --features macos-system-webview --test macos-site-data
+  --features servo,system-webview --test macos-site-data
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit \
   --features macos-webkit-automation --test macos-site-data
 ```
@@ -346,7 +346,7 @@ types, check each [build configuration](macos-system-webview.md#set-up)
 separately. An all-features run cannot prove either single-engine build:
 
 ```sh
-for features in servo macos-webkit servo,macos-webkit macos-system-webview; do
+for features in servo system-webview servo,system-webview macos-webkit macos-system-webview; do
   cargo test --manifest-path crates/Cargo.toml -p explorerkit --locked \
     --no-default-features --features "$features" --lib -- --test-threads=1
 done
@@ -366,7 +366,7 @@ it. After changes under `crates/explorerkit/src/webview/apple` or
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim  # once
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --locked \
-    --no-default-features --features ios-webkit --target "$target" \
+    --no-default-features --features system-webview --target "$target" \
     --all-targets -- -D warnings
 done
 ```
@@ -478,8 +478,8 @@ and native lifetimes.
 Automatic regressions (macOS):
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit --features macos-system-webview --lib --locked
-cargo test --manifest-path crates/Cargo.toml -p explorerkit --features macos-system-webview --test macos-system-configuration --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --lib --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --test macos-system-configuration --locked
 ```
 
 The configuration regression runs on the process main thread. It checks that
