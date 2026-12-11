@@ -3,6 +3,14 @@ fn main() {}
 
 #[cfg(target_os = "windows")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--detect-evergreen")
+    {
+        let installed = explorerkit::webview::windows::is_webview2_runtime_installed()?;
+        println!("{installed}");
+        return Ok(());
+    }
     page::run()
 }
 
@@ -433,6 +441,16 @@ mod page {
     }
 
     pub(super) fn run() -> Result<(), Box<dyn Error>> {
+        let bootstrapper =
+            std::env::current_exe()?.with_file_name("MicrosoftEdgeWebview2Setup.exe");
+        thread::spawn(move || {
+            explorerkit::webview::windows::ensure_webview2_runtime(&bootstrapper)
+        })
+        .join()
+        .expect("WebView2 setup thread panicked")?;
+        // A second call must succeed even when the bootstrapper is unavailable.
+        explorerkit::webview::windows::ensure_webview2_runtime(std::path::Path::new(""))?;
+        assert!(explorerkit::webview::windows::is_webview2_runtime_installed()?);
         let (url, requests) = serve_page()?;
         let folder = std::env::temp_dir().join(format!(
             "explorerkit-webview2-test-{}-{}",
