@@ -694,29 +694,27 @@ pub(in crate::webview) fn new_configuration(
     data_store_identifier: [u8; 16],
     inactive_scheduling_policy: Option<WKInactiveSchedulingPolicy>,
 ) -> Result<Retained<WKWebViewConfiguration>, HostError> {
+    let mtm = MainThreadMarker::new().ok_or_else(|| HostError::new("main thread required"))?;
     let configuration = match context {
         Some(context) => context.configuration(),
-        None => {
-            let mtm =
-                MainThreadMarker::new().ok_or_else(|| HostError::new("main thread required"))?;
-            // SAFETY: A new configuration on the main thread.
-            let configuration = unsafe { WKWebViewConfiguration::new(mtm) };
-            // The app's named website data store, where the system has them.
-            if configuration::named_stores_available() {
-                let identifier =
-                    NSUUID::from_string(&NSString::from_str(&uuid_string(data_store_identifier)))
-                        .expect("a formatted UUID string parses");
-                // SAFETY: Public WebKit API on the main thread (macOS 14 or iOS 17 or later).
-                unsafe {
-                    configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(
-                        &identifier,
-                        mtm,
-                    ));
-                }
-            }
-            configuration
-        }
+        // SAFETY: A fresh root configuration on the main thread.
+        None => unsafe { WKWebViewConfiguration::new(mtm) },
     };
+    if configuration::named_stores_available() {
+        // Validate legacy host-supplied bytes as well as explicit selections before WebKit sees them.
+        explorerkit_embedder::site_data::WebsiteStoreId::try_from(data_store_identifier)
+            .map_err(|error| HostError::site_data(error.kind))?;
+        let identifier =
+            NSUUID::from_string(&NSString::from_str(&uuid_string(data_store_identifier)))
+                .expect("a formatted UUID string parses");
+        // SAFETY: Public store APIs on the main thread on a system that supports named stores.
+        unsafe {
+            configuration.setWebsiteDataStore(&WKWebsiteDataStore::dataStoreForIdentifier(
+                &identifier,
+                mtm,
+            ));
+        }
+    }
     if let Some(policy) = inactive_scheduling_policy {
         // SAFETY: Creation checks availability. The configuration belongs to the main thread.
         unsafe {
@@ -728,7 +726,7 @@ pub(in crate::webview) fn new_configuration(
     Ok(configuration)
 }
 
-/// Shares the first root view's process pool and data store with later ones.
+/// Shares the first root's process pool. Each root selects its own website data store.
 pub(in crate::webview) fn remember_context(
     context: &mut Option<SystemWebViewContext>,
     view: &WKWebView,

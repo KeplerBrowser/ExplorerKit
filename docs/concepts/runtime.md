@@ -40,12 +40,31 @@ let view = runtime.create_webview(session)?;
 
 - The `Runtime` manages which views exist and routes each handle to its view.
 - A `SessionHandle` groups views logically. It does **not** separate storage:
-  all views in a process share one profile.
+  Servo views share one process store. A system view uses its host default or a supported named store.
 - Each Servo view has its own `WebView`, delegate, controller state, pending
   prompts, event queue, and render target.
 
 Your app decides which view is selected, where each one appears, and how they
 are presented. The runtime never models tabs or windows.
+
+## Choose a store for a root view
+
+An app can pass a persistent `WebsiteStoreId` when creating a root. The engine
+and the store are independent choices. On a macOS host, for example:
+
+```rust
+let store = WebsiteStoreId::try_from(saved_bytes)?;
+let view = runtime.webview(session)
+    .options(MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView))
+    .website_store(store)
+    .create()?;
+```
+
+Omit `.options(...)` to use the host's ordinary engine. Omit `.website_store(...)`
+to use that engine's existing default store. An explicitly requested store
+stays bound to the view and its native popups. Unsupported selections return
+`RuntimeError::Host` with `site_data_error_kind() == Some(SiteDataErrorKind::Unavailable)`.
+Views using the same ID share persistent site data within their native store namespace.
 
 ## Profiles and persistent storage
 

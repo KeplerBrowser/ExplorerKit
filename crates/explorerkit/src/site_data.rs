@@ -6,5 +6,5 @@
 pub use explorerkit_embedder::site_data::{
     SiteDataCookie, SiteDataError, SiteDataErrorKind, SiteDataLimitation, SiteDataLocalStorage,
     SiteDataMutation, SiteDataOperation, SiteDataOrigin, SiteDataSameSite, SiteDataScope,
-    SiteDataSelection, SiteDataSnapshot, SiteDataStage, SiteDataWriteSummary,
+    SiteDataSelection, SiteDataSnapshot, SiteDataStage, SiteDataWriteSummary, WebsiteStoreId,
 };

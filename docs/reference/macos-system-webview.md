@@ -118,10 +118,10 @@ Servo-only; these choices apply to the native Rust facade.
   [native WebDriver connection](macos-webkit-automation.md). The driver
   shares each view's pending page dialog with the app. The host owns
   eligibility, helper processes and presentation.
-- **Storage.** System views use a WebKit data store named by your
-  `WebKitDataStoreIdentifier`. Use the same identifier to keep cookies, local
-  storage, and IndexedDB across launches; use a different one to isolate
-  them. Servo and WebKit use separate stores. Apps can use
+- **Storage.** System views default to the store named by the host's
+  `WebKitDataStoreIdentifier`. A root can select its own store with
+  `runtime.webview(session).options(options).website_store(id).create()`.
+  Reuse the identifier to keep cookies, local storage, and IndexedDB across launches. Servo and WebKit use separate stores. Apps can use
   [explicit site-data transfer](site-data.md) for selected cookies and
   localStorage.
 - **Detach and reattach.** The view sits in an ExplorerKit-owned container

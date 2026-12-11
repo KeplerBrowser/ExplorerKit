@@ -39,7 +39,8 @@ fn main() {
         unsafe {
             assert!(std::ptr::eq(&*first.processPool(), &*second.processPool()));
             assert!(std::ptr::eq(&*second.processPool(), &*third.processPool()));
-            assert!(std::ptr::eq(
+            // A shared process pool must not carry the first view's ephemeral store.
+            assert!(!std::ptr::eq(
                 &*first.websiteDataStore(),
                 &*second.websiteDataStore()
             ));

@@ -34,7 +34,6 @@ pub(crate) fn selected_store(
 #[allow(deprecated)]
 pub(crate) struct SystemWebViewContext {
     process_pool: Retained<WKProcessPool>,
-    website_data_store: Retained<WKWebsiteDataStore>,
 }
 
 #[allow(deprecated)]
@@ -44,18 +43,15 @@ impl SystemWebViewContext {
         unsafe {
             Self {
                 process_pool: configuration.processPool(),
-                website_data_store: configuration.websiteDataStore(),
             }
         }
     }
 
     pub(crate) fn configuration(&self) -> Retained<WKWebViewConfiguration> {
-        // SAFETY: All objects are retained on the main thread. Only the native pool
-        // and selected store are shared; preferences and content controllers stay fresh.
+        // SAFETY: Both objects belong to the main thread. Each new root selects its own store.
         unsafe {
             let configuration = WKWebViewConfiguration::new(self.process_pool.mtm());
             configuration.setProcessPool(&self.process_pool);
-            configuration.setWebsiteDataStore(&self.website_data_store);
             configuration
         }
     }

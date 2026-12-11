@@ -7,10 +7,34 @@ use std::{
     sync::Arc,
 };
 
+/// An app-owned identifier for a persistent website store in a native engine's namespace.
+/// Persist the same bytes to reopen that store. The identifier does not transfer data between engines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct WebsiteStoreId([u8; 16]);
+
+impl TryFrom<[u8; 16]> for WebsiteStoreId {
+    type Error = SiteDataError;
+
+    fn try_from(bytes: [u8; 16]) -> Result<Self, Self::Error> {
+        // Zero and one are reserved UUIDs in WebKit.
+        if u128::from_be_bytes(bytes) <= 1 {
+            return Err(SiteDataError::admission(SiteDataErrorKind::InvalidInput));
+        }
+        Ok(Self(bytes))
+    }
+}
+
+impl WebsiteStoreId {
+    /// Returns the exact bytes supplied by the app, in UUID network order.
+    pub fn into_bytes(self) -> [u8; 16] {
+        self.0
+    }
+}
+
 /// Sharing scope of the store identified by a view, not an isolation identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SiteDataScope {
-    /// The host-selected store; other hosts selecting the same store may share it.
+    /// The system store selected for the view; other views selecting it may share it.
     HostStore,
     /// The process-wide Servo store, shared across views and SDK sessions.
     ProcessStore,

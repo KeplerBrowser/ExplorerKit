@@ -71,7 +71,7 @@ pub use portable_controller::{
 pub use runtime::{
     ChildWebViewRegistration, ConfigurableHost, ExplorerKitEvent, Host, HostCall, HostError,
     MockHost, NewWebViewDecision, NewWebViewRequest, PlaceholderHost, Runtime, RuntimeError,
-    SessionHandle, WebViewCommand, WebViewHandle, WebViewRegistrar,
+    SessionHandle, WebViewBuilder, WebViewCommand, WebViewHandle, WebViewRegistrar,
 };
 #[cfg(all(
     feature = "servo",

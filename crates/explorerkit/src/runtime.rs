@@ -2,7 +2,7 @@
 
 pub use explorerkit_embedder::{
     NewWebViewDecision, NewWebViewRequest, Runtime, RuntimeError, RuntimeError as ExplorerKitError,
-    SessionHandle,
+    SessionHandle, WebViewBuilder,
 };
 
 #[cfg(all(
