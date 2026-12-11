@@ -54,7 +54,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   const header = readFileSync(
     new URL(
-      '../../../../crates/explorerkit-ffi/include/explorerkit_desktop_private.h',
+      '../../../../crates/explorerkit-ffi/include/ExplorerKitFFI.h',
       import.meta.url
     ),
     'utf8'
@@ -101,7 +101,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   expect(macosPodspec).toContain('ENV["EXPLORERKIT_BUILD_FROM_SOURCE"] == "1"');
   expect(macosPodspec).toContain(
-    's.vendored_frameworks = "../.explorerkit-source/current/ExplorerKit.xcframework"'
+    's.vendored_frameworks = "../.explorerkit-source/current/ExplorerKitFFI.xcframework"'
   );
   expect(macosPodspec).not.toMatch(/\bsystem\s*\(/);
   expect(macosPodspec).not.toContain('build-xcframework');
@@ -144,9 +144,9 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   ).toBeLessThan(sourcePreparer.indexOf('writeFileSync(pidMarker'));
   expect(sourcePreparer).not.toContain('postinstall');
   expect(source).toContain(
-    '#import <ExplorerKit/explorerkit_desktop_private.h>'
+    '#import <ExplorerKitFFI/ExplorerKitFFI.h>'
   );
-  expect(source).not.toContain('#include "explorerkit_desktop_private.h"');
+  expect(source).not.toContain('#include "ExplorerKitFFI.h"');
   expect(source).toContain(`- (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
 {
   RCTExplorerViewHandleCommand(self, commandName, args);
@@ -163,61 +163,87 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
         .message = ExplorerKitStdString(payload[@"message"]),
     });`);
   const exports = [
-    ...new Set(header.match(/explorerkit_desktop_private_[a-z_]+/g) ?? []),
+    ...new Set(header.match(/explorerkit_ffi_[a-z_]+(?=\()/g) ?? []),
   ].sort();
   expect(exports).toEqual([
-    'explorerkit_desktop_private_attach',
-    'explorerkit_desktop_private_create',
-    'explorerkit_desktop_private_destroy',
-    'explorerkit_desktop_private_detach',
-    'explorerkit_desktop_private_dispatch_controller_command',
-    'explorerkit_desktop_private_dispatch_input',
-    'explorerkit_desktop_private_drain_events',
-    'explorerkit_desktop_private_pump',
-    'explorerkit_desktop_private_update_viewport',
+    'explorerkit_ffi_bytes_free',
+    'explorerkit_ffi_copy_last_error',
+    'explorerkit_ffi_runtime_create',
+    'explorerkit_ffi_runtime_destroy',
+    'explorerkit_ffi_runtime_update',
+    'explorerkit_ffi_view_attach',
+    'explorerkit_ffi_view_create',
+    'explorerkit_ffi_view_destroy',
+    'explorerkit_ffi_view_detach',
+    'explorerkit_ffi_view_dispatch_command',
+    'explorerkit_ffi_view_dispatch_input',
+    'explorerkit_ffi_view_update_viewport',
   ]);
-  for (const symbol of exports) {
+  const adapterExports = exports.filter(
+    (symbol) => symbol !== 'explorerkit_ffi_copy_last_error'
+  );
+  for (const symbol of adapterExports) {
     expect(source).toContain(
-      symbol === 'explorerkit_desktop_private_destroy'
-        ? symbol
-        : `${symbol}(`
+      symbol.endsWith('_destroy') ? symbol : `${symbol}(`
     );
   }
-  expect(source).toContain('attachmentGeneration != _attachmentGeneration');
+  // Only one runtime may own Servo, so every ExplorerView is a view on one
+  // runtime for the process and each event goes to the view that it names.
+  expect(source).toContain('+ (instancetype)shared');
+  expect(source).toContain('[_views objectForKey:eventView]');
+  expect(source).toContain('_view = [ExplorerKitSharedRuntime.shared createViewFor:self];');
+  expect(source).not.toContain('pumpForRuntime');
+  // The runtime lives from the first view to the last, a wake pumps only the
+  // live runtime, and a panic retires every view on it.
+  expect(source).toContain(`if (_views.count == 0) {
+    [self destroyRuntime];
+  }`);
+  expect(source).toContain('if (runtime == _runtime) {');
+  expect(source).toContain(`if (status == EXPLORERKIT_FFI_PANIC) {
+    [ExplorerKitSharedRuntime.shared retire];`);
   expect(source).toContain('event.hasPreciseScrollingDeltas');
   expect(source).toContain('point.y * scale');
   expect(source).not.toContain('NSHeight(self.bounds) - point.y');
   expect(source).toContain('input.delta_y = event.scrollingDeltaY');
   expect(source).not.toContain('input.delta_y = -event.scrollingDeltaY');
-  expect(source).toContain('EXPLORERKIT_DESKTOP_PRIVATE_INPUT_IME_COMMIT');
+  expect(source).toContain('EXPLORERKIT_FFI_INPUT_IME_COMMIT');
   expect(source).toContain('_interpretedTextWasComposing');
   expect(source).toContain('} else if (!_compositionActive) {');
   expect(source).toContain('characterText:_interpretedText');
-  expect(source).toContain('status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC');
-  expect(source).toContain(`if (_attachmentGeneration == 0) {
+  expect(source).toContain('status == EXPLORERKIT_FFI_PANIC');
+  // A page that closed itself stays blank instead of the adapter recreating it.
+  expect(source).toContain(`if ([ExplorerKitString(event[@"name"]) isEqualToString:@"closed"]) {
+    _closed = YES;
+  }`);
+  expect(source).toContain(`if (_closed) {
+    // A page that closed itself stays blank, new URLs included, as before ExplorerKitFFI.
+    return EXPLORERKIT_FFI_STALE_HANDLE;
+  }`);
+  expect(source).toContain('if (_view == 0 || !_attached || _closed) {');
+  expect(source).toContain(`if (!_attached) {
     [self loadURLIfNeededAllowingDetached:YES];
-    if (_host == nullptr) {
+    if (_view == 0) {
       return;
     }`);
-  expect(source).toContain(`_attachmentGeneration = generation;
+  expect(source).toContain(`_attached = YES;
       _viewport = viewport;
-      [self pumpForToken:_token];
+      [ExplorerKitSharedRuntime.shared pump];
       [self loadURLIfNeeded];`);
   expect(source).toContain(`_url = [NSString stringWithUTF8String:viewProps.url.c_str()] ?: @"";
   [self syncSurface];`);
   expect(source).toContain(
-    'if ((!allowDetached && _attachmentGeneration == 0) ||'
+    'if ((!allowDetached && !_attached) ||'
   );
   expect(source).toContain(
-    'if ([self dispatchControllerCommand:command] == EXPLORERKIT_DESKTOP_PRIVATE_OK)'
+    'if ([self dispatchControllerCommand:command] == EXPLORERKIT_FFI_OK)'
   );
-  expect(source).not.toContain(`if (_host != nullptr) {
+  expect(source).not.toContain(`if (_runtime != 0) {
     _loadedURL = [_url copy];
   }`);
   expect(source).not.toContain('SERVOKIT_DIAGNOSTIC_INITIAL_LOAD_PATH');
   expect(source).not.toContain('[SERVOKIT-LIFECYCLE]');
   expect(source).not.toContain('[SERVOKIT-WHEEL-239]');
-  expect(source).toContain('ExplorerKitDestroyHost(');
+  expect(source).toContain('ExplorerKitDestroyHandle(');
   expect(cargoManifest).toContain('crate-type = ["rlib", "staticlib"]');
   expect(cargoManifest).not.toContain('"cdylib"');
   expect(artifactBuilder).toContain('export MOZJS_FROM_SOURCE=1');
@@ -273,13 +299,13 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   expect(artifactBuilder).toContain('xcrun clang');
   expect(artifactBuilder).toContain('-dynamiclib');
   expect(artifactBuilder).toContain(
-    '@rpath/ExplorerKit.framework/Versions/A/ExplorerKit'
+    '@rpath/ExplorerKitFFI.framework/Versions/A/ExplorerKitFFI'
   );
   expect(artifactBuilder).toContain('xcodebuild -create-xcframework');
   expect(artifactBuilder).toContain('xcrun dsymutil');
   expect(artifactBuilder).toContain('create-sbom.mjs');
   expect(binaryPodspec).toContain(
-    's.vendored_frameworks = "ExplorerKit.xcframework"'
+    's.vendored_frameworks = "ExplorerKitFFI.xcframework"'
   );
   expect(binaryPodspec).toContain(':sha256 => "__SHA256__"');
   expect(workflow).toContain(
@@ -309,11 +335,11 @@ darwinTest('an isolated macOS CocoaPods resolution selects the repository pod an
   );
   const specRepository = join(temporaryRoot, 'specs.git');
   const binaryPod = join(temporaryRoot, 'ExplorerKitMacOSBinary');
-  const xcframework = join(binaryPod, 'ExplorerKit.xcframework');
+  const xcframework = join(binaryPod, 'ExplorerKitFFI.xcframework');
   const framework = join(
     xcframework,
     'macos-arm64',
-    'ExplorerKit.framework'
+    'ExplorerKitFFI.framework'
   );
   const podfile = `source ${JSON.stringify(pathToFileURL(specRepository).href)}
 
@@ -343,7 +369,7 @@ end
 <plist version="1.0"><dict>
 <key>AvailableLibraries</key><array><dict>
 <key>LibraryIdentifier</key><string>macos-arm64</string>
-<key>LibraryPath</key><string>ExplorerKit.framework</string>
+<key>LibraryPath</key><string>ExplorerKitFFI.framework</string>
 <key>SupportedArchitectures</key><array><string>arm64</string></array>
 <key>SupportedPlatform</key><string>macos</string>
 </dict></array>
@@ -356,13 +382,13 @@ end
       join(framework, 'Info.plist'),
       `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>ExplorerKit</string>
+<key>CFBundleExecutable</key><string>ExplorerKitFFI</string>
 <key>CFBundleIdentifier</key><string>com.kepler.explorerkit.test</string>
 <key>CFBundlePackageType</key><string>FMWK</string>
 </dict></plist>
 `
     );
-    writeFileSync(join(framework, 'ExplorerKit'), '');
+    writeFileSync(join(framework, 'ExplorerKitFFI'), '');
     writeFileSync(
       join(binaryPod, 'ExplorerKitMacOSBinary.podspec'),
       `Pod::Spec.new do |s|
@@ -374,7 +400,7 @@ end
   s.author = 'ExplorerKit'
   s.source = { :git => 'https://example.invalid/ExplorerKit.git' }
   s.platform = :osx, '14.0'
-  s.vendored_frameworks = 'ExplorerKit.xcframework'
+  s.vendored_frameworks = 'ExplorerKitFFI.xcframework'
 end
 `
     );
@@ -405,7 +431,7 @@ end
       'utf8'
     );
     expect(podsProject).toContain('ExplorerView.mm');
-    expect(podsProject).toContain('ExplorerKit.xcframework');
+    expect(podsProject).toContain('ExplorerKitFFI.xcframework');
   } finally {
     rmSync(temporaryRoot, { recursive: true, force: true });
   }
@@ -594,7 +620,7 @@ test('macOS source preparation stages one owned framework per clean source ident
   const stagedFramework = join(
     outputRoot,
     'current',
-    'ExplorerKit.xcframework'
+    'ExplorerKitFFI.xcframework'
   );
   const stagedInfo = join(stagedFramework, 'Info.plist');
   const unknownDirectory = join(outputRoot, 'user-content');
@@ -676,7 +702,7 @@ test('macOS source preparation stages one owned framework per clean source ident
         'crates',
         'explorerkit-ffi',
         'include',
-        'explorerkit_desktop_private.h'
+        'ExplorerKitFFI.h'
       ),
       '#pragma once\n'
     );
@@ -694,7 +720,7 @@ case "\${EXPLORERKIT_ARTIFACT_DIR}" in
   *) exit 43 ;;
 esac
 mkdir -p "\${CARGO_TARGET_DIR}/proof"
-framework="\${EXPLORERKIT_ARTIFACT_DIR}/stage/ExplorerKit.xcframework"
+framework="\${EXPLORERKIT_ARTIFACT_DIR}/stage/ExplorerKitFFI.xcframework"
 mkdir -p "\${framework}"
 printf 'partial\\n' > "\${EXPLORERKIT_ARTIFACT_DIR}/partial"
 if [ -f fail-build ]; then

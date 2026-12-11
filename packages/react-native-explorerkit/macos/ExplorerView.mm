@@ -14,16 +14,29 @@
 #import <react/renderer/components/ExplorerViewSpec/Props.h>
 #import <react/renderer/components/ExplorerViewSpec/RCTComponentViewHelpers.h>
 
-#import <ExplorerKit/explorerkit_desktop_private.h>
+#import <ExplorerKitFFI/ExplorerKitFFI.h>
 
-#import "ServoHostDestroy.h"
+#import "ExplorerKitHandleDestroy.h"
 
 using namespace facebook::react;
 
 @class ExplorerView;
+@class ExplorerKitSharedRuntime;
 
 @interface ExplorerKitWakeContext : NSObject
-@property (atomic, weak) ExplorerView *view;
+@property (atomic, weak) ExplorerKitSharedRuntime *runtime;
+@end
+
+// One ExplorerKitFFI runtime for the process: only one runtime may own Servo,
+// so every ExplorerView is a view handle on this runtime. It is created for
+// the first view and destroyed when the last view is released.
+@interface ExplorerKitSharedRuntime : NSObject
++ (instancetype)shared;
+- (ExplorerKitFFIView)createViewFor:(ExplorerView *)view;
+- (void)releaseView:(ExplorerKitFFIView)handle nativeLifetime:(id)nativeLifetime;
+- (void)pumpRuntime:(ExplorerKitFFIRuntime)runtime;
+- (void)pump;
+- (void)retire;
 @end
 
 @interface ExplorerKitContentView : NSView <NSTextInputClient>
@@ -36,12 +49,11 @@ using namespace facebook::react;
 - (void)syncSurface;
 - (void)loadURLIfNeeded;
 - (void)loadURLIfNeededAllowingDetached:(BOOL)allowDetached;
-- (ExplorerKitDesktopPrivateStatus)dispatchControllerCommand:(NSString *)commandJson;
-- (void)pumpForToken:(uint64_t)token;
-- (void)dispatchInput:(ExplorerKitDesktopPrivateInput)input;
-- (void)receiveEventJson:(const char *)eventJson
-                   token:(uint64_t)token
-      attachmentGeneration:(uint64_t)attachmentGeneration;
+- (ExplorerKitFFIStatus)dispatchControllerCommand:(NSString *)commandJson;
+- (void)dispatchInput:(ExplorerKitFFIInput)input;
+- (void)receiveTaggedEvent:(NSDictionary<NSString *, id> *)event;
+- (void)runtimeRetired;
+- (void)receiveEvent:(NSDictionary<NSString *, id> *)event;
 @end
 
 @implementation ExplorerKitWakeContext
@@ -85,31 +97,14 @@ static int ExplorerKitInt(id value)
       integer, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()));
 }
 
-static void ExplorerKitWake(void *context, uint64_t token) noexcept
+static void ExplorerKitWake(void *context, ExplorerKitFFIRuntime runtime) noexcept
 {
   try {
     @try {
       ExplorerKitWakeContext *wakeContext = (__bridge ExplorerKitWakeContext *)context;
       dispatch_async(dispatch_get_main_queue(), ^{
-        [wakeContext.view pumpForToken:token];
+        [wakeContext.runtime pumpRuntime:runtime];
       });
-    } @catch (__unused NSException *exception) {
-    }
-  } catch (...) {
-  }
-}
-
-static void ExplorerKitEvent(void *context,
-                          uint64_t token,
-                          uint64_t attachmentGeneration,
-                          const char *eventJson) noexcept
-{
-  try {
-    @try {
-      ExplorerView *view = (__bridge ExplorerView *)context;
-      [view receiveEventJson:eventJson
-                       token:token
-        attachmentGeneration:attachmentGeneration];
     } @catch (__unused NSException *exception) {
     }
   } catch (...) {
@@ -125,36 +120,36 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
   switch ([characters characterAtIndex:0]) {
     case NSBackspaceCharacter:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_BACKSPACE;
+      *keyCode = EXPLORERKIT_FFI_KEY_BACKSPACE;
       return YES;
     case NSDeleteCharacter:
     case NSDeleteFunctionKey:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_DELETE;
+      *keyCode = EXPLORERKIT_FFI_KEY_DELETE;
       return YES;
     case NSEnterCharacter:
     case NSCarriageReturnCharacter:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ENTER;
+      *keyCode = EXPLORERKIT_FFI_KEY_ENTER;
       return YES;
     case NSTabCharacter:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_TAB;
+      *keyCode = EXPLORERKIT_FFI_KEY_TAB;
       return YES;
     case 0x1b:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ESCAPE;
+      *keyCode = EXPLORERKIT_FFI_KEY_ESCAPE;
       return YES;
     case ' ':
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_SPACE;
+      *keyCode = EXPLORERKIT_FFI_KEY_SPACE;
       return YES;
     case NSLeftArrowFunctionKey:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ARROW_LEFT;
+      *keyCode = EXPLORERKIT_FFI_KEY_ARROW_LEFT;
       return YES;
     case NSRightArrowFunctionKey:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ARROW_RIGHT;
+      *keyCode = EXPLORERKIT_FFI_KEY_ARROW_RIGHT;
       return YES;
     case NSUpArrowFunctionKey:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ARROW_UP;
+      *keyCode = EXPLORERKIT_FFI_KEY_ARROW_UP;
       return YES;
     case NSDownArrowFunctionKey:
-      *keyCode = EXPLORERKIT_DESKTOP_PRIVATE_KEY_ARROW_DOWN;
+      *keyCode = EXPLORERKIT_FFI_KEY_ARROW_DOWN;
       return YES;
     default:
       return NO;
@@ -240,7 +235,7 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 - (void)dispatchPointerEvent:(NSEvent *)event kind:(uint32_t)kind action:(uint32_t)action
 {
   NSPoint point = [self physicalPointForEvent:event];
-  ExplorerKitDesktopPrivateInput input = {};
+  ExplorerKitFFIInput input = {};
   input.kind = kind;
   input.x = point.x;
   input.y = point.y;
@@ -248,17 +243,17 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
   NSInteger button = event.buttonNumber;
   if (button == 0) {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_PRIMARY;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_PRIMARY;
   } else if (button == 1) {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_SECONDARY;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_SECONDARY;
   } else if (button == 2) {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_MIDDLE;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_MIDDLE;
   } else if (button == 3) {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_BACK;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_BACK;
   } else if (button == 4) {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_FORWARD;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_FORWARD;
   } else {
-    input.button_kind = EXPLORERKIT_DESKTOP_PRIVATE_BUTTON_OTHER;
+    input.button_kind = EXPLORERKIT_FFI_BUTTON_OTHER;
     input.button_code = static_cast<uint32_t>(
         std::clamp<NSInteger>(button, 0, std::numeric_limits<uint16_t>::max()));
   }
@@ -269,8 +264,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 - (void)mouseMoved:(NSEvent *)event
 {
   [self dispatchPointerEvent:event
-                        kind:EXPLORERKIT_DESKTOP_PRIVATE_INPUT_POINTER_MOVE
-                      action:EXPLORERKIT_DESKTOP_PRIVATE_RELEASED];
+                        kind:EXPLORERKIT_FFI_INPUT_POINTER_MOVE
+                      action:EXPLORERKIT_FFI_RELEASED];
 }
 
 - (void)mouseDragged:(NSEvent *)event
@@ -290,8 +285,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
 - (void)mouseExited:(NSEvent *)event
 {
-  ExplorerKitDesktopPrivateInput input = {};
-  input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_POINTER_LEAVE;
+  ExplorerKitFFIInput input = {};
+  input.kind = EXPLORERKIT_FFI_INPUT_POINTER_LEAVE;
   [self.explorerView dispatchInput:input];
 }
 
@@ -299,15 +294,15 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 {
   [self.window makeFirstResponder:self];
   [self dispatchPointerEvent:event
-                        kind:EXPLORERKIT_DESKTOP_PRIVATE_INPUT_POINTER_BUTTON
-                      action:EXPLORERKIT_DESKTOP_PRIVATE_PRESSED];
+                        kind:EXPLORERKIT_FFI_INPUT_POINTER_BUTTON
+                      action:EXPLORERKIT_FFI_PRESSED];
 }
 
 - (void)mouseUp:(NSEvent *)event
 {
   [self dispatchPointerEvent:event
-                        kind:EXPLORERKIT_DESKTOP_PRIVATE_INPUT_POINTER_BUTTON
-                      action:EXPLORERKIT_DESKTOP_PRIVATE_RELEASED];
+                        kind:EXPLORERKIT_FFI_INPUT_POINTER_BUTTON
+                      action:EXPLORERKIT_FFI_RELEASED];
 }
 
 - (void)rightMouseDown:(NSEvent *)event
@@ -334,13 +329,13 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 {
   NSPoint point = [self physicalPointForEvent:event];
   CGFloat scale = self.backingScale;
-  ExplorerKitDesktopPrivateInput input = {};
-  input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_POINTER_WHEEL;
+  ExplorerKitFFIInput input = {};
+  input.kind = EXPLORERKIT_FFI_INPUT_POINTER_WHEEL;
   input.x = point.x;
   input.y = point.y;
   input.scroll_mode = event.hasPreciseScrollingDeltas
-      ? EXPLORERKIT_DESKTOP_PRIVATE_SCROLL_PIXELS
-      : EXPLORERKIT_DESKTOP_PRIVATE_SCROLL_LINES;
+      ? EXPLORERKIT_FFI_SCROLL_PIXELS
+      : EXPLORERKIT_FFI_SCROLL_LINES;
   input.delta_x = event.scrollingDeltaX * (event.hasPreciseScrollingDeltas ? scale : 1.0);
   input.delta_y = event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? scale : 1.0);
   [self.explorerView dispatchInput:input];
@@ -350,15 +345,15 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
                        action:(uint32_t)action
                 characterText:(NSString *)characterText
 {
-  ExplorerKitDesktopPrivateInput input = {};
-  input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_KEYBOARD;
+  ExplorerKitFFIInput input = {};
+  input.kind = EXPLORERKIT_FFI_INPUT_KEYBOARD;
   input.action = action;
   input.repeat = event.isARepeat;
   input.is_composing = self.hasMarkedText;
 
   uint32_t keyCode = 0;
   if (ExplorerKitNamedKey(event, &keyCode)) {
-    input.key_kind = EXPLORERKIT_DESKTOP_PRIVATE_KEY_NAMED;
+    input.key_kind = EXPLORERKIT_FFI_KEY_NAMED;
     input.key_code = keyCode;
     [self.explorerView dispatchInput:input];
     return;
@@ -368,7 +363,7 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   if (characters.length == 0) {
     return;
   }
-  input.key_kind = EXPLORERKIT_DESKTOP_PRIVATE_KEY_CHARACTER;
+  input.key_kind = EXPLORERKIT_FFI_KEY_CHARACTER;
   input.text = characters.UTF8String;
   [self.explorerView dispatchInput:input];
 }
@@ -378,7 +373,7 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   uint32_t keyCode = 0;
   if (ExplorerKitNamedKey(event, &keyCode)) {
     [self dispatchKeyboardEvent:event
-                         action:EXPLORERKIT_DESKTOP_PRIVATE_PRESSED
+                         action:EXPLORERKIT_FFI_PRESSED
                   characterText:nil];
     [self interpretKeyEvents:@[ event ]];
     return;
@@ -392,18 +387,18 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
   if (_interpretedText.length > 0) {
     if (_interpretedTextWasComposing) {
-      ExplorerKitDesktopPrivateInput input = {};
-      input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_IME_COMMIT;
+      ExplorerKitFFIInput input = {};
+      input.kind = EXPLORERKIT_FFI_INPUT_IME_COMMIT;
       input.text = _interpretedText.UTF8String;
       [self.explorerView dispatchInput:input];
     } else {
       [self dispatchKeyboardEvent:event
-                           action:EXPLORERKIT_DESKTOP_PRIVATE_PRESSED
+                           action:EXPLORERKIT_FFI_PRESSED
                     characterText:_interpretedText];
     }
   } else if (!_compositionActive) {
     [self dispatchKeyboardEvent:event
-                         action:EXPLORERKIT_DESKTOP_PRIVATE_PRESSED
+                         action:EXPLORERKIT_FFI_PRESSED
                   characterText:nil];
   }
   _interpretedText = nil;
@@ -412,7 +407,7 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 - (void)keyUp:(NSEvent *)event
 {
   [self dispatchKeyboardEvent:event
-                       action:EXPLORERKIT_DESKTOP_PRIVATE_RELEASED
+                       action:EXPLORERKIT_FFI_RELEASED
                 characterText:nil];
 }
 
@@ -420,8 +415,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 {
   BOOL accepted = [super becomeFirstResponder];
   if (accepted) {
-    ExplorerKitDesktopPrivateInput input = {};
-    input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_FOCUS;
+    ExplorerKitFFIInput input = {};
+    input.kind = EXPLORERKIT_FFI_INPUT_FOCUS;
     input.is_focused = 1;
     [self.explorerView dispatchInput:input];
   }
@@ -432,8 +427,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 {
   BOOL accepted = [super resignFirstResponder];
   if (accepted) {
-    ExplorerKitDesktopPrivateInput input = {};
-    input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_FOCUS;
+    ExplorerKitFFIInput input = {};
+    input.kind = EXPLORERKIT_FFI_INPUT_FOCUS;
     input.is_focused = 0;
     [self.explorerView dispatchInput:input];
   }
@@ -451,8 +446,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
       _interpretedText = [text copy];
       _interpretedTextWasComposing = wasComposing;
     } else {
-      ExplorerKitDesktopPrivateInput input = {};
-      input.kind = EXPLORERKIT_DESKTOP_PRIVATE_INPUT_IME_COMMIT;
+      ExplorerKitFFIInput input = {};
+      input.kind = EXPLORERKIT_FFI_INPUT_IME_COMMIT;
       input.text = text.UTF8String;
       [self.explorerView dispatchInput:input];
     }
@@ -533,16 +528,165 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
 @end
 
+@implementation ExplorerKitSharedRuntime {
+  ExplorerKitWakeContext *_wakeContext;
+  ExplorerKitFFIRuntime _runtime;
+  NSMapTable<NSNumber *, ExplorerView *> *_views;
+  BOOL _isPumping;
+}
+
++ (instancetype)shared
+{
+  static ExplorerKitSharedRuntime *shared;
+  static dispatch_once_t once;
+  dispatch_once(&once, ^{
+    shared = [[ExplorerKitSharedRuntime alloc] init];
+  });
+  return shared;
+}
+
+- (instancetype)init
+{
+  if ((self = [super init])) {
+    _views = [NSMapTable strongToWeakObjectsMapTable];
+  }
+  return self;
+}
+
+- (BOOL)createRuntimeIfNeeded
+{
+  if (_runtime != 0) {
+    return YES;
+  }
+  // Servo views ignore the website-data store identity.
+  static const uint8_t storeId[16] = {};
+  ExplorerKitWakeContext *wakeContext = [[ExplorerKitWakeContext alloc] init];
+  wakeContext.runtime = self;
+  ExplorerKitFFIRuntime runtime = 0;
+  if (explorerkit_ffi_runtime_create(
+          ExplorerKitWake, (__bridge void *)wakeContext, storeId, &runtime) !=
+      EXPLORERKIT_FFI_OK) {
+    return NO;
+  }
+  _wakeContext = wakeContext;
+  _runtime = runtime;
+  return YES;
+}
+
+- (ExplorerKitFFIView)createViewFor:(ExplorerView *)view
+{
+  if (![NSThread isMainThread]) {
+    return 0;
+  }
+  // The second try covers a runtime that a panic retired since the last call.
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    if (![self createRuntimeIfNeeded]) {
+      return 0;
+    }
+    ExplorerKitFFIView handle = 0;
+    ExplorerKitFFIStatus status =
+        explorerkit_ffi_view_create(_runtime, EXPLORERKIT_FFI_ENGINE_SERVO, &handle);
+    if (status == EXPLORERKIT_FFI_OK) {
+      [_views setObject:view forKey:@(handle)];
+      return handle;
+    }
+    if (status != EXPLORERKIT_FFI_STALE_HANDLE && status != EXPLORERKIT_FFI_PANIC) {
+      return 0;
+    }
+    [self retire];
+  }
+  return 0;
+}
+
+- (void)releaseView:(ExplorerKitFFIView)handle nativeLifetime:(id)nativeLifetime
+{
+  if (handle == 0) {
+    return;
+  }
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self releaseView:handle nativeLifetime:nativeLifetime];
+    });
+    return;
+  }
+  [_views removeObjectForKey:@(handle)];
+  ExplorerKitFFIView view = handle;
+  ExplorerKitDestroyHandle(&view, nil, nativeLifetime, explorerkit_ffi_view_destroy);
+  if (_views.count == 0) {
+    [self destroyRuntime];
+  }
+}
+
+- (void)destroyRuntime
+{
+  ExplorerKitDestroyHandle(&_runtime, _wakeContext, nil, explorerkit_ffi_runtime_destroy);
+  _wakeContext = nil;
+}
+
+- (void)retire
+{
+  // A panic retired the runtime and every view handle on it. Each view drops
+  // its handle and gets a new one on a new runtime the next time it syncs.
+  [self destroyRuntime];
+  NSArray<ExplorerView *> *views = _views.objectEnumerator.allObjects;
+  [_views removeAllObjects];
+  for (ExplorerView *view in views) {
+    [view runtimeRetired];
+  }
+}
+
+- (void)pumpRuntime:(ExplorerKitFFIRuntime)runtime
+{
+  if (runtime == _runtime) {
+    [self pump];
+  }
+}
+
+- (void)pump
+{
+  if (![NSThread isMainThread]) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [self pump];
+    });
+    return;
+  }
+  if (_runtime == 0 || _isPumping) {
+    return;
+  }
+
+  _isPumping = YES;
+  uint8_t *bytes = nullptr;
+  size_t length = 0;
+  ExplorerKitFFIStatus status = explorerkit_ffi_runtime_update(_runtime, &bytes, &length);
+  NSArray *events = nil;
+  if (bytes != nullptr) {
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    explorerkit_ffi_bytes_free(bytes, length);
+    events = ExplorerKitArray([NSJSONSerialization JSONObjectWithData:data options:0 error:nil]);
+  }
+  for (id entry in events) {
+    NSDictionary<NSString *, id> *tagged = ExplorerKitDictionary(entry);
+    NSNumber *eventView = [tagged[@"view"] isKindOfClass:NSNumber.class] ? tagged[@"view"] : nil;
+    // Receipts for a released view find no ExplorerView and are dropped.
+    ExplorerView *view = eventView != nil ? [_views objectForKey:eventView] : nil;
+    [view receiveTaggedEvent:ExplorerKitDictionary(tagged[@"event"])];
+  }
+  _isPumping = NO;
+  if (status == EXPLORERKIT_FFI_STALE_HANDLE || status == EXPLORERKIT_FFI_PANIC) {
+    [self retire];
+  }
+}
+
+@end
+
 @implementation ExplorerView {
   ExplorerKitContentView *_explorerContentView;
-  ExplorerKitWakeContext *_wakeContext;
   NSString *_url;
   NSString *_loadedURL;
-  ExplorerKitDesktopPrivateHost *_host;
-  uint64_t _token;
-  uint64_t _attachmentGeneration;
-  ExplorerKitDesktopPrivateViewport _viewport;
-  BOOL _isPumping;
+  ExplorerKitFFIView _view;
+  BOOL _attached;
+  BOOL _closed;
+  ExplorerKitFFIViewport _viewport;
 }
 
 + (ComponentDescriptorProvider)componentDescriptorProvider
@@ -555,15 +699,13 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   if ((self = [super initWithFrame:frame])) {
     _props = ExplorerViewShadowNode::defaultSharedProps();
     [self installAdapterLifetimes];
-    [self createHostIfNeeded];
+    [self createViewIfNeeded];
   }
   return self;
 }
 
 - (void)installAdapterLifetimes
 {
-  _wakeContext = [[ExplorerKitWakeContext alloc] init];
-  _wakeContext.view = self;
   _explorerContentView = [[ExplorerKitContentView alloc] initWithFrame:self.bounds];
   _explorerContentView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
   _explorerContentView.explorerView = self;
@@ -572,57 +714,55 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
 - (void)dealloc
 {
-  _wakeContext.view = nil;
   _explorerContentView.explorerView = nil;
-  [self destroyHost];
+  [self releaseView];
 }
 
-- (BOOL)createHostIfNeeded
+- (BOOL)createViewIfNeeded
 {
-  if (_host != nullptr) {
-    return YES;
+  if (_view == 0) {
+    _view = [ExplorerKitSharedRuntime.shared createViewFor:self];
   }
-  if (![NSThread isMainThread]) {
-    return NO;
-  }
-
-  ExplorerKitDesktopPrivateCallbacks callbacks = {
-      .context = (__bridge void *)_wakeContext,
-      .wake = ExplorerKitWake,
-  };
-  ExplorerKitDesktopPrivateHost *host = nullptr;
-  uint64_t token = 0;
-  ExplorerKitDesktopPrivateStatus status =
-      explorerkit_desktop_private_create(callbacks, &host, &token);
-  if (status != EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-    return NO;
-  }
-  _host = host;
-  _token = token;
-  return YES;
+  return _view != 0;
 }
 
-- (void)destroyHost
+- (void)releaseView
 {
-  if (ExplorerKitDestroyHost(
-          &_host,
-          &_token,
-          _wakeContext,
-          _explorerContentView,
-          explorerkit_desktop_private_destroy)) {
-    [self hostWasConsumed];
-  }
+  [ExplorerKitSharedRuntime.shared releaseView:_view nativeLifetime:_explorerContentView];
+  [self runtimeRetired];
+  _closed = NO;
 }
 
-- (void)hostWasConsumed
+// Keeps _closed: a sibling's panic must not reopen a page that closed itself.
+- (void)runtimeRetired
 {
-  _host = nullptr;
-  _token = 0;
-  _attachmentGeneration = 0;
+  _view = 0;
+  _attached = NO;
   _loadedURL = nil;
 }
 
-- (ExplorerKitDesktopPrivateViewport)currentViewport
+- (void)handleFailureStatus:(ExplorerKitFFIStatus)status
+{
+  if (status == EXPLORERKIT_FFI_PANIC) {
+    [ExplorerKitSharedRuntime.shared retire];
+    _closed = NO;
+  } else {
+    // One view's failure resets only that view; the next sync creates it again.
+    [self releaseView];
+  }
+}
+
+- (BOOL)resetsViewAfterSurfaceStatus:(ExplorerKitFFIStatus)status
+{
+  if (status == EXPLORERKIT_FFI_VIEW_FAILED || status == EXPLORERKIT_FFI_RUNTIME_ERROR ||
+      status == EXPLORERKIT_FFI_STALE_HANDLE || status == EXPLORERKIT_FFI_PANIC) {
+    [self handleFailureStatus:status];
+    return YES;
+  }
+  return NO;
+}
+
+- (ExplorerKitFFIViewport)currentViewport
 {
   CGFloat scale = _explorerContentView.window.backingScaleFactor
       ?: NSScreen.mainScreen.backingScaleFactor
@@ -630,7 +770,7 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   NSSize size = _explorerContentView.bounds.size;
   double width = std::max<CGFloat>(0, size.width) * scale;
   double height = std::max<CGFloat>(0, size.height) * scale;
-  ExplorerKitDesktopPrivateViewport viewport = {};
+  ExplorerKitFFIViewport viewport = {};
   viewport.width = static_cast<uint32_t>(
       std::min<double>(std::llround(width), std::numeric_limits<uint32_t>::max()));
   viewport.height = static_cast<uint32_t>(
@@ -641,21 +781,18 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
 - (void)detachSurface
 {
-  if (_host == nullptr || _attachmentGeneration == 0) {
+  if (_view == 0 || !_attached) {
     return;
   }
-  ExplorerKitDesktopPrivateStatus status =
-      explorerkit_desktop_private_detach(_host, _token);
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-    _attachmentGeneration = 0;
-  } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_RUNTIME_ERROR ||
-             status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-      status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-    [self hostWasConsumed];
-  } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_BUSY) {
+  ExplorerKitFFIStatus status = explorerkit_ffi_view_detach(_view);
+  if (status == EXPLORERKIT_FFI_OK) {
+    _attached = NO;
+  } else if (status == EXPLORERKIT_FFI_BUSY) {
     dispatch_async(dispatch_get_main_queue(), ^{
       [self syncSurface];
     });
+  } else {
+    [self resetsViewAfterSurfaceStatus:status];
   }
 }
 
@@ -668,36 +805,29 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
     return;
   }
 
-  ExplorerKitDesktopPrivateViewport viewport = [self currentViewport];
+  ExplorerKitFFIViewport viewport = [self currentViewport];
   if (_explorerContentView.window == nil || viewport.width == 0 || viewport.height == 0) {
     [self detachSurface];
     return;
   }
-  if (![self createHostIfNeeded]) {
+  if (![self createViewIfNeeded]) {
     return;
   }
 
-  if (_attachmentGeneration == 0) {
+  if (!_attached) {
     [self loadURLIfNeededAllowingDetached:YES];
-    if (_host == nullptr) {
+    if (_view == 0) {
       return;
     }
-    ExplorerKitDesktopPrivateNativeSurface surface = {
-        .window = (__bridge void *)_explorerContentView,
-        .display = nullptr,
-    };
-    uint64_t generation = 0;
-    ExplorerKitDesktopPrivateStatus status =
-        explorerkit_desktop_private_attach(_host, _token, surface, viewport, &generation);
-    if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-      _attachmentGeneration = generation;
+    ExplorerKitFFIStatus status = explorerkit_ffi_view_attach(
+        _view, (__bridge void *)_explorerContentView, viewport);
+    if (status == EXPLORERKIT_FFI_OK) {
+      _attached = YES;
       _viewport = viewport;
-      [self pumpForToken:_token];
+      [ExplorerKitSharedRuntime.shared pump];
       [self loadURLIfNeeded];
-    } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_RUNTIME_ERROR ||
-               status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-               status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-      [self hostWasConsumed];
+    } else {
+      [self resetsViewAfterSurfaceStatus:status];
     }
     return;
   }
@@ -708,15 +838,12 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
     return;
   }
 
-  ExplorerKitDesktopPrivateStatus status =
-      explorerkit_desktop_private_update_viewport(_host, _token, viewport);
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
+  ExplorerKitFFIStatus status = explorerkit_ffi_view_update_viewport(_view, viewport);
+  if (status == EXPLORERKIT_FFI_OK) {
     _viewport = viewport;
-    [self pumpForToken:_token];
-  } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_RUNTIME_ERROR ||
-             status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-             status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-    [self hostWasConsumed];
+    [ExplorerKitSharedRuntime.shared pump];
+  } else {
+    [self resetsViewAfterSurfaceStatus:status];
   }
 }
 
@@ -745,25 +872,25 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   [self dispatchControllerCommand:commandJson];
 }
 
-- (ExplorerKitDesktopPrivateStatus)dispatchControllerCommand:(NSString *)commandJson
+- (ExplorerKitFFIStatus)dispatchControllerCommand:(NSString *)commandJson
 {
-  if (![self createHostIfNeeded] || commandJson.length == 0) {
-    return EXPLORERKIT_DESKTOP_PRIVATE_INVALID_ARGUMENT;
+  if (_closed) {
+    // A page that closed itself stays blank, new URLs included, as before ExplorerKitFFI.
+    return EXPLORERKIT_FFI_STALE_HANDLE;
+  }
+  if (![self createViewIfNeeded] || commandJson.length == 0) {
+    return EXPLORERKIT_FFI_INVALID_ARGUMENT;
   }
   NSData *bytes = [commandJson dataUsingEncoding:NSUTF8StringEncoding];
   if (bytes.length == 0) {
-    return EXPLORERKIT_DESKTOP_PRIVATE_INVALID_ARGUMENT;
+    return EXPLORERKIT_FFI_INVALID_ARGUMENT;
   }
-  ExplorerKitDesktopPrivateStatus status = explorerkit_desktop_private_dispatch_controller_command(
-      _host,
-      _token,
-      static_cast<const uint8_t *>(bytes.bytes),
-      bytes.length);
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-    [self pumpForToken:_token];
-  } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-             status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-    [self hostWasConsumed];
+  ExplorerKitFFIStatus status = explorerkit_ffi_view_dispatch_command(
+      _view, static_cast<const uint8_t *>(bytes.bytes), bytes.length);
+  if (status == EXPLORERKIT_FFI_OK) {
+    [ExplorerKitSharedRuntime.shared pump];
+  } else if (status == EXPLORERKIT_FFI_STALE_HANDLE || status == EXPLORERKIT_FFI_PANIC) {
+    [self handleFailureStatus:status];
   }
   return status;
 }
@@ -775,9 +902,9 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
 
 - (void)loadURLIfNeededAllowingDetached:(BOOL)allowDetached
 {
-  if ((!allowDetached && _attachmentGeneration == 0) ||
+  if ((!allowDetached && !_attached) ||
       _url == nil || [_loadedURL isEqualToString:_url] ||
-      ![self createHostIfNeeded]) {
+      ![self createViewIfNeeded]) {
     return;
   }
   NSData *data = [NSJSONSerialization dataWithJSONObject:@{
@@ -786,50 +913,30 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
     @"url" : _url,
   } options:0 error:nil];
   NSString *command = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-  if ([self dispatchControllerCommand:command] == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
+  if ([self dispatchControllerCommand:command] == EXPLORERKIT_FFI_OK) {
     _loadedURL = [_url copy];
   }
 }
 
-- (void)dispatchInput:(ExplorerKitDesktopPrivateInput)input
+- (void)dispatchInput:(ExplorerKitFFIInput)input
 {
-  if (_host == nullptr || _attachmentGeneration == 0) {
+  if (_view == 0 || !_attached || _closed) {
     return;
   }
-  ExplorerKitDesktopPrivateStatus status =
-      explorerkit_desktop_private_dispatch_input(_host, _token, input);
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-    [self pumpForToken:_token];
-  } else if (status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-             status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-    [self hostWasConsumed];
+  ExplorerKitFFIStatus status = explorerkit_ffi_view_dispatch_input(_view, input);
+  if (status == EXPLORERKIT_FFI_OK) {
+    [ExplorerKitSharedRuntime.shared pump];
+  } else if (status == EXPLORERKIT_FFI_STALE_HANDLE || status == EXPLORERKIT_FFI_PANIC) {
+    [self handleFailureStatus:status];
   }
 }
 
-- (void)pumpForToken:(uint64_t)token
+- (void)receiveTaggedEvent:(NSDictionary<NSString *, id> *)event
 {
-  if (![NSThread isMainThread]) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self pumpForToken:token];
-    });
-    return;
+  if ([ExplorerKitString(event[@"name"]) isEqualToString:@"closed"]) {
+    _closed = YES;
   }
-  if (_host == nullptr || token == 0 || token != _token || _isPumping) {
-    return;
-  }
-
-  _isPumping = YES;
-  ExplorerKitDesktopPrivateStatus status =
-      explorerkit_desktop_private_pump(_host, _token);
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_OK) {
-    status = explorerkit_desktop_private_drain_events(
-        _host, _token, ExplorerKitEvent, (__bridge void *)self);
-  }
-  _isPumping = NO;
-  if (status == EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN ||
-      status == EXPLORERKIT_DESKTOP_PRIVATE_PANIC) {
-    [self hostWasConsumed];
-  }
+  [self receiveEvent:event];
 }
 
 - (void)prepareForRecycle
@@ -837,9 +944,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   [super prepareForRecycle];
   [_explorerContentView resetTextInput];
   _url = nil;
-  _wakeContext.view = nil;
   _explorerContentView.explorerView = nil;
-  [self destroyHost];
+  [self releaseView];
   [self installAdapterLifetimes];
 }
 
@@ -868,18 +974,8 @@ static BOOL ExplorerKitNamedKey(NSEvent *event, uint32_t *keyCode)
   [cursor set];
 }
 
-- (void)receiveEventJson:(const char *)eventJson
-                   token:(uint64_t)token
-      attachmentGeneration:(uint64_t)attachmentGeneration
+- (void)receiveEvent:(NSDictionary<NSString *, id> *)event
 {
-  if (eventJson == nullptr || token != _token ||
-      (attachmentGeneration != 0 && attachmentGeneration != _attachmentGeneration)) {
-    return;
-  }
-
-  NSData *data = [NSData dataWithBytes:eventJson length:strlen(eventJson)];
-  id decoded = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-  NSDictionary<NSString *, id> *event = ExplorerKitDictionary(decoded);
   NSString *name = ExplorerKitString(event[@"name"]);
   NSDictionary<NSString *, id> *payload = ExplorerKitDictionary(event[@"payload"]);
   if (name == nil || payload == nil || _eventEmitter == nullptr) {

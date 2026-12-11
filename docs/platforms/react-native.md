@@ -254,6 +254,6 @@ More checks are in [Testing and validation](../reference/testing.md).
 
 The macOS adapter (`macos/ExplorerView.mm`) is not in the npm package. Local
 macOS apps use the repository-only `macos/ExplorerKitMacOS.podspec`, either
-with a prebuilt `ExplorerKit.xcframework` and
+with a prebuilt `ExplorerKitFFI.xcframework` and
 `EXPLORERKIT_BUILD_FROM_SOURCE=1`, or with a local `ExplorerKitMacOSBinary`
 pod. This keeps Servo out of the iOS pod.

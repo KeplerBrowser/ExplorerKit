@@ -1,7 +1,7 @@
 # React Native macOS prototype
 
 A React Native macOS app that renders `<ExplorerView>` with Servo, through the
-package's AppKit adapter and ExplorerKit's private desktop C boundary.
+package's AppKit adapter and ExplorerKit's ExplorerKitFFI boundary.
 
 > [!WARNING]
 > This is a prototype. It is not supported, not packaged, and has no

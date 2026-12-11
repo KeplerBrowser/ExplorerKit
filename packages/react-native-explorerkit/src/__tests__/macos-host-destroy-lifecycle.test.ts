@@ -14,19 +14,19 @@ import { expect, test } from 'bun:test';
 
 const macOSTest = process.platform === 'darwin' ? test : test.skip;
 
-macOSTest('macOS destroy transfers borrowed lifetimes and retries on the main queue', () => {
+macOSTest('macOS handle destroy transfers borrowed lifetimes and retries on the main queue', () => {
   const temporaryDirectory = mkdtempSync(
     join(tmpdir(), 'explorerkit-destroy-lifecycle-')
   );
-  const includeDirectory = join(temporaryDirectory, 'ExplorerKit');
+  const includeDirectory = join(temporaryDirectory, 'ExplorerKitFFI');
   const harness = join(temporaryDirectory, 'destroy-lifecycle.mm');
   const executable = join(temporaryDirectory, 'destroy-lifecycle');
   const helper = fileURLToPath(
-    new URL('../../macos/ServoHostDestroy.h', import.meta.url)
+    new URL('../../macos/ExplorerKitHandleDestroy.h', import.meta.url)
   );
   const abiHeader = fileURLToPath(
     new URL(
-      '../../../../crates/explorerkit-ffi/include/explorerkit_desktop_private.h',
+      '../../../../crates/explorerkit-ffi/include/ExplorerKitFFI.h',
       import.meta.url
     )
   );
@@ -35,7 +35,7 @@ macOSTest('macOS destroy transfers borrowed lifetimes and retries on the main qu
     mkdirSync(includeDirectory);
     copyFileSync(
       abiHeader,
-      join(includeDirectory, 'explorerkit_desktop_private.h')
+      join(includeDirectory, 'ExplorerKitFFI.h')
     );
     writeFileSync(
       harness,
@@ -46,7 +46,7 @@ macOSTest('macOS destroy transfers borrowed lifetimes and retries on the main qu
 
 #import <Foundation/Foundation.h>
 
-#import "ServoHostDestroy.h"
+#import "ExplorerKitHandleDestroy.h"
 
 #define CHECK(condition) \
   do { \
@@ -58,31 +58,24 @@ macOSTest('macOS destroy transfers borrowed lifetimes and retries on the main qu
   } while (false)
 
 static std::atomic<int> callCount;
-static ExplorerKitDesktopPrivateStatus statuses[8];
+static ExplorerKitFFIStatus statuses[8];
 static std::atomic<bool> calledOnMain[8];
 static char mainQueueKey;
 
-static void Reset(std::initializer_list<ExplorerKitDesktopPrivateStatus> values)
+static void Reset(std::initializer_list<ExplorerKitFFIStatus> values)
 {
   callCount = 0;
   int index = 0;
-  for (ExplorerKitDesktopPrivateStatus value : values) {
+  for (ExplorerKitFFIStatus value : values) {
     statuses[index] = value;
     calledOnMain[index] = false;
     index += 1;
   }
 }
 
-static ExplorerKitDesktopPrivateHost *FakeHost()
+static ExplorerKitFFIStatus FakeDestroy(ExplorerKitFFIRuntime runtime)
 {
-  return reinterpret_cast<ExplorerKitDesktopPrivateHost *>(0x1234);
-}
-
-static ExplorerKitDesktopPrivateStatus FakeDestroy(
-    ExplorerKitDesktopPrivateHost *host, uint64_t token)
-{
-  CHECK(host == FakeHost());
-  CHECK(token == 42);
+  CHECK(runtime == 42);
   int index = callCount.fetch_add(1);
   calledOnMain[index] =
       dispatch_get_specific(&mainQueueKey) == &mainQueueKey;
@@ -95,34 +88,30 @@ static ExplorerKitDesktopPrivateStatus FakeDestroy(
 @implementation Lifetime
 @end
 
-static void AssertTerminalStatus(ExplorerKitDesktopPrivateStatus status)
+static void AssertTerminalStatus(ExplorerKitFFIStatus status)
 {
   @autoreleasepool {
     Reset({status});
-    ExplorerKitDesktopPrivateHost *host = FakeHost();
-    uint64_t token = 42;
+    ExplorerKitFFIRuntime runtime = 42;
     Lifetime *callbackLifetime = [Lifetime new];
     Lifetime *nativeLifetime = [Lifetime new];
     __weak Lifetime *weakCallbackLifetime = callbackLifetime;
     __weak Lifetime *weakNativeLifetime = nativeLifetime;
 
-    CHECK(ExplorerKitDestroyHost(
-        &host,
-        &token,
+    CHECK(ExplorerKitDestroyHandle(
+        &runtime,
         callbackLifetime,
         nativeLifetime,
         FakeDestroy));
     callbackLifetime = nil;
     nativeLifetime = nil;
 
-    CHECK(host == nullptr);
-    CHECK(token == 0);
+    CHECK(runtime == 0);
     CHECK(weakCallbackLifetime == nil);
     CHECK(weakNativeLifetime == nil);
     CHECK(callCount == 1);
-    CHECK(!ExplorerKitDestroyHost(
-        &host,
-        &token,
+    CHECK(!ExplorerKitDestroyHandle(
+        &runtime,
         nil,
         nil,
         FakeDestroy));
@@ -135,28 +124,24 @@ static void RunWrongThreadScenario()
   dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
     @autoreleasepool {
       Reset({
-          EXPLORERKIT_DESKTOP_PRIVATE_WRONG_THREAD,
-          EXPLORERKIT_DESKTOP_PRIVATE_OK,
+          EXPLORERKIT_FFI_WRONG_THREAD,
+          EXPLORERKIT_FFI_OK,
       });
-      ExplorerKitDesktopPrivateHost *host = FakeHost();
-      uint64_t token = 42;
+      ExplorerKitFFIRuntime runtime = 42;
       Lifetime *callbackLifetime = [Lifetime new];
       Lifetime *nativeLifetime = [Lifetime new];
       __weak Lifetime *weakCallbackLifetime = callbackLifetime;
       __weak Lifetime *weakNativeLifetime = nativeLifetime;
 
-      CHECK(ExplorerKitDestroyHost(
-          &host,
-          &token,
+      CHECK(ExplorerKitDestroyHandle(
+          &runtime,
           callbackLifetime,
           nativeLifetime,
           FakeDestroy));
-      CHECK(host == nullptr);
-      CHECK(token == 0);
+      CHECK(runtime == 0);
       CHECK(!calledOnMain[0]);
-      CHECK(!ExplorerKitDestroyHost(
-          &host,
-          &token,
+      CHECK(!ExplorerKitDestroyHandle(
+          &runtime,
           nil,
           nil,
           FakeDestroy));
@@ -189,28 +174,24 @@ int main()
     dispatch_async(dispatch_get_main_queue(), ^{
       @autoreleasepool {
         Reset({
-            EXPLORERKIT_DESKTOP_PRIVATE_BUSY,
-            EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN,
+            EXPLORERKIT_FFI_BUSY,
+            EXPLORERKIT_FFI_STALE_HANDLE,
         });
-        ExplorerKitDesktopPrivateHost *host = FakeHost();
-        uint64_t token = 42;
+        ExplorerKitFFIRuntime runtime = 42;
         Lifetime *callbackLifetime = [Lifetime new];
         Lifetime *nativeLifetime = [Lifetime new];
         __weak Lifetime *weakCallbackLifetime = callbackLifetime;
         __weak Lifetime *weakNativeLifetime = nativeLifetime;
 
-        CHECK(ExplorerKitDestroyHost(
-            &host,
-            &token,
+        CHECK(ExplorerKitDestroyHandle(
+            &runtime,
             callbackLifetime,
             nativeLifetime,
             FakeDestroy));
-        CHECK(host == nullptr);
-        CHECK(token == 0);
+        CHECK(runtime == 0);
         CHECK(calledOnMain[0]);
-        CHECK(!ExplorerKitDestroyHost(
-            &host,
-            &token,
+        CHECK(!ExplorerKitDestroyHandle(
+            &runtime,
             nil,
             nil,
             FakeDestroy));
@@ -227,12 +208,12 @@ int main()
           CHECK(weakCallbackLifetime == nil);
           CHECK(weakNativeLifetime == nil);
 
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_OK);
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_RUNTIME_ERROR);
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_PANIC);
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN);
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_NULL_POINTER);
-          AssertTerminalStatus(EXPLORERKIT_DESKTOP_PRIVATE_INVALID_ARGUMENT);
+          AssertTerminalStatus(EXPLORERKIT_FFI_OK);
+          AssertTerminalStatus(EXPLORERKIT_FFI_RUNTIME_ERROR);
+          AssertTerminalStatus(EXPLORERKIT_FFI_PANIC);
+          AssertTerminalStatus(EXPLORERKIT_FFI_STALE_HANDLE);
+          AssertTerminalStatus(EXPLORERKIT_FFI_INVALID_ARGUMENT);
+          AssertTerminalStatus(EXPLORERKIT_FFI_VIEW_FAILED);
           RunWrongThreadScenario();
         });
       }

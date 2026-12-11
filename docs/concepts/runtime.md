@@ -68,7 +68,7 @@ that same process-wide Servo store. Existing views can observe those writes.
 ## Threads
 
 Call ExplorerKit from the thread that owns the engine, usually your UI thread.
-The private desktop C boundary checks this and rejects calls from other
+ExplorerKitFFI checks this and rejects calls from other
 threads. On Android, the host runs updates on the UI thread from
 `Choreographer` frames. The one exception is `GpuFrameCompletion`, which you
 may send to another thread.

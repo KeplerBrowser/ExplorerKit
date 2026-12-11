@@ -162,7 +162,7 @@ Each platform carries the same envelope its own way:
 | Platform | Transport |
 | --- | --- |
 | Android | Fabric command → Kotlin → JNI `nativeSendControllerCommandWithController(controllerHandle, commandJson)`, or the C function `servo_host_send_controller_command_with_token_ffi(token, command_json)` |
-| React Native macOS | Fabric command → Objective-C++ → `explorerkit_desktop_private_dispatch_controller_command(host, token, bytes, length)` |
+| React Native macOS | Fabric command → Objective-C++ → `explorerkit_ffi_view_dispatch_command(view, bytes, length)` |
 | iOS | Fabric command → Objective-C++ → `explorerkit_controller_dispatch(handle, bytes, length)` |
 | Rust | `servo_host_send_controller_command_with_token(token, ControllerCommand)` or the JSON variant, or the typed `Runtime` methods |
 
@@ -199,19 +199,19 @@ The Android token transport returns a `ServoStatus`:
 | Bad `loadUrl` URL | `InvalidUrl` |
 | Bad JSON, unknown command, unknown menu action, or other envelope error | `BackendError` |
 
-The private desktop C boundary returns its own
-`ExplorerKitDesktopPrivateStatus`:
+ExplorerKitFFI returns its own `ExplorerKitFFIStatus` from
+`explorerkit_ffi_view_dispatch_command`:
 
 | Condition | Status |
 | --- | --- |
-| Accepted | `EXPLORERKIT_DESKTOP_PRIVATE_OK` |
-| Null host pointer | `EXPLORERKIT_DESKTOP_PRIVATE_NULL_POINTER` |
-| Unknown, disposed, or mismatched token | `EXPLORERKIT_DESKTOP_PRIVATE_STALE_TOKEN` |
-| Null, empty, oversized, non-UTF-8, malformed, or unknown command | `EXPLORERKIT_DESKTOP_PRIVATE_INVALID_ARGUMENT` |
-| Called from the wrong thread | `EXPLORERKIT_DESKTOP_PRIVATE_WRONG_THREAD` |
-| Reentrant call while busy | `EXPLORERKIT_DESKTOP_PRIVATE_BUSY` |
-| The runtime rejected an accepted command | `EXPLORERKIT_DESKTOP_PRIVATE_RUNTIME_ERROR` |
-| A panic was caught at the boundary | `EXPLORERKIT_DESKTOP_PRIVATE_PANIC` |
+| Accepted | `EXPLORERKIT_FFI_OK` |
+| Unknown, destroyed, closed, or retired view, or a runtime handle | `EXPLORERKIT_FFI_STALE_HANDLE` |
+| Null, empty, oversized, non-UTF-8, malformed, or unknown command | `EXPLORERKIT_FFI_INVALID_ARGUMENT` |
+| Called off the main thread | `EXPLORERKIT_FFI_WRONG_THREAD` |
+| Called while another boundary call is running | `EXPLORERKIT_FFI_BUSY` |
+| The view failed an earlier attach, viewport update, or detach | `EXPLORERKIT_FFI_VIEW_FAILED` |
+| The runtime rejected an accepted command | `EXPLORERKIT_FFI_RUNTIME_ERROR` |
+| A panic was caught; the runtime is retired | `EXPLORERKIT_FFI_PANIC` |
 
 The two sets of codes are not interchangeable.
 

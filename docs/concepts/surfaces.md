@@ -174,8 +174,17 @@ One `Runtime<SurfaceHost<_>>` can own many independent web views:
   are still available from `drain_events`. `RuntimeError::Host` means the
   whole host failed.
 
-React Native and the private desktop C boundary still use one view per
-adapter. This does not add a multi-view React Native API.
+In ExplorerKitFFI one runtime holds many views by handle, and a failed view
+leaves its siblings working. One runtime per process owns Servo. The React
+Native macOS adapter keeps one runtime for the process and creates a view on
+it for each `<ExplorerView>`, so several `<ExplorerView>`s can be on screen at
+once. It creates the runtime for the first view and destroys it after the last.
+Every wake updates the runtime once, and each event goes to the view that it
+names; events for a view that is already gone are dropped. A failed view
+resets only itself and is created again on its next layout. A panic retires
+the runtime, so every view resets. A page that closed itself stays blank
+through a sibling's reset. At process exit the runtime is not destroyed, as
+before.
 
 ## Closing views and shutting down
 

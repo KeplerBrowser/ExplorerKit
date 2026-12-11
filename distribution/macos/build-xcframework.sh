@@ -23,19 +23,19 @@ reject_path_whitespace "physical CARGO_TARGET_DIR" "${target_dir}"
 export CARGO_TARGET_DIR="${target_dir}"
 
 package_json="${root}/packages/react-native-explorerkit/package.json"
-header="${root}/crates/explorerkit-ffi/include/explorerkit_desktop_private.h"
+header="${root}/crates/explorerkit-ffi/include/ExplorerKitFFI.h"
 package_version="$(bun -e 'console.log(require(process.argv[1]).version)' "${package_json}")"
 version="${EXPLORERKIT_BINARY_VERSION:-${package_version}}"
 output="${EXPLORERKIT_ARTIFACT_DIR:-/private/tmp/explorerkit-macos-${version}}"
 work="${output}/work"
 stage="${output}/stage"
 evidence="${output}/evidence"
-framework="${stage}/ExplorerKit.framework"
-binary="${framework}/Versions/A/ExplorerKit"
-dsym="${stage}/ExplorerKit.framework.dSYM"
-xcframework="${stage}/ExplorerKit.xcframework"
+framework="${stage}/ExplorerKitFFI.framework"
+binary="${framework}/Versions/A/ExplorerKitFFI"
+dsym="${stage}/ExplorerKitFFI.framework.dSYM"
+xcframework="${stage}/ExplorerKitFFI.xcframework"
 metadata="${work}/cargo-metadata.json"
-exports="${work}/ExplorerKit.exports"
+exports="${work}/ExplorerKitFFI.exports"
 release_root="${work}/release"
 release_zip="${output}/ExplorerKit-macos-${version}.zip"
 dsym_zip="${output}/ExplorerKit-macos-${version}-dSYM.zip"
@@ -43,7 +43,7 @@ source_url="${EXPLORERKIT_BINARY_SOURCE_URL:-https://github.com/KeplerBrowser/Ex
 created="${SOURCE_DATE_EPOCH:-$(git -C "${root}" show -s --format=%ct HEAD)}"
 created_iso="$(date -u -r "${created}" '+%Y-%m-%dT%H:%M:%SZ')"
 archive_timestamp="$(date -u -r "${created}" '+%Y%m%d%H%M.%S')"
-install_name="@rpath/ExplorerKit.framework/Versions/A/ExplorerKit"
+install_name="@rpath/ExplorerKitFFI.framework/Versions/A/ExplorerKitFFI"
 link_libraries=(
   -framework AppKit
   -framework QuartzCore
@@ -80,10 +80,10 @@ mkdir -p "${work}" "${stage}" "${evidence}" "${release_root}" "${framework}/Vers
   "${framework}/Versions/A/Modules" "${framework}/Versions/A/Resources"
 : > "${evidence}/mozjs-object-build-versions.txt"
 
-grep -Eo 'explorerkit_desktop_private_[a-z_]+' "${header}" | LC_ALL=C sort -u |
-  sed 's/^/_/' > "${exports}"
-if [ "$(wc -l < "${exports}" | tr -d ' ')" != "9" ]; then
-  echo "Expected exactly nine private exports" >&2
+grep -Eo 'explorerkit_ffi_[a-z_]+\(' "${header}" | LC_ALL=C sort -u |
+  sed -e 's/($//' -e 's/^/_/' > "${exports}"
+if [ "$(wc -l < "${exports}" | tr -d ' ')" != "12" ]; then
+  echo "Expected exactly twelve ExplorerKitFFI exports" >&2
   exit 1
 fi
 
@@ -185,12 +185,12 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     -Wl,-dead_strip \
     -Wl,-fatal_warnings \
     "${link_libraries[@]}" \
-    -o "${work}/ExplorerKit-${target}"
+    -o "${work}/ExplorerKitFFI-${target}"
 done
 
 xcrun lipo -create \
-  "${work}/ExplorerKit-aarch64-apple-darwin" \
-  "${work}/ExplorerKit-x86_64-apple-darwin" \
+  "${work}/ExplorerKitFFI-aarch64-apple-darwin" \
+  "${work}/ExplorerKitFFI-x86_64-apple-darwin" \
   -output "${binary}"
 
 architectures="$(xcrun lipo -archs "${binary}")"
@@ -229,18 +229,18 @@ done < "${evidence}/dependencies.txt"
 
 : > "${evidence}/build-versions.txt"
 for architecture in arm64 x86_64; do
-  build_version="${work}/ExplorerKit.${architecture}.build-version"
+  build_version="${work}/ExplorerKitFFI.${architecture}.build-version"
   xcrun vtool -show-build -arch "${architecture}" "${binary}" > "${build_version}"
   grep -Fq "platform MACOS" "${build_version}"
   grep -Fq "minos 14.0" "${build_version}"
   cat "${build_version}" >> "${evidence}/build-versions.txt"
 done
 
-cp "${header}" "${framework}/Versions/A/Headers/explorerkit_desktop_private.h"
+cp "${header}" "${framework}/Versions/A/Headers/ExplorerKitFFI.h"
 
 cat > "${framework}/Versions/A/Modules/module.modulemap" <<'EOF'
-framework module ExplorerKit {
-  umbrella header "explorerkit_desktop_private.h"
+framework module ExplorerKitFFI {
+  umbrella header "ExplorerKitFFI.h"
   export *
   module * { export * }
 }
@@ -252,10 +252,10 @@ cat > "${framework}/Versions/A/Resources/Info.plist" <<EOF
 <plist version="1.0">
 <dict>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleExecutable</key><string>ExplorerKit</string>
+  <key>CFBundleExecutable</key><string>ExplorerKitFFI</string>
   <key>CFBundleIdentifier</key><string>com.kepler.explorerkit.runtime</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-  <key>CFBundleName</key><string>ExplorerKit</string>
+  <key>CFBundleName</key><string>ExplorerKitFFI</string>
   <key>CFBundlePackageType</key><string>FMWK</string>
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleSupportedPlatforms</key><array><string>MacOSX</string></array>
@@ -266,7 +266,7 @@ cat > "${framework}/Versions/A/Resources/Info.plist" <<EOF
 EOF
 
 ln -s A "${framework}/Versions/Current"
-ln -s Versions/Current/ExplorerKit "${framework}/ExplorerKit"
+ln -s Versions/Current/ExplorerKitFFI "${framework}/ExplorerKitFFI"
 ln -s Versions/Current/Headers "${framework}/Headers"
 ln -s Versions/Current/Modules "${framework}/Modules"
 ln -s Versions/Current/Resources "${framework}/Resources"
@@ -292,8 +292,8 @@ else
 fi
 codesign --verify --strict --verbose=2 "${framework}"
 
-binary_uuids="${work}/ExplorerKit.binary-uuids"
-dsym_uuids="${work}/ExplorerKit.dsym-uuids"
+binary_uuids="${work}/ExplorerKitFFI.binary-uuids"
+dsym_uuids="${work}/ExplorerKitFFI.dsym-uuids"
 xcrun dwarfdump --uuid "${binary}" | awk '{print $2, $3}' | LC_ALL=C sort > "${binary_uuids}"
 xcrun dwarfdump --uuid "${dsym}" | awk '{print $2, $3}' | LC_ALL=C sort > "${dsym_uuids}"
 cmp "${binary_uuids}" "${dsym_uuids}"
@@ -305,7 +305,7 @@ xcrun clang++ -std=c++17 -fobjc-arc \
   -I "${framework}/Headers" \
   -F "${stage}" \
   "${root}/crates/explorerkit-ffi/tests/macos_native_lifecycle.mm" \
-  -framework ExplorerKit \
+  -framework ExplorerKitFFI \
   -framework AppKit \
   -o "${native_lifecycle}"
 DYLD_FRAMEWORK_PATH="${stage}" "${native_lifecycle}" "${work}/macos-native-lifecycle.result"
@@ -335,7 +335,7 @@ if [ "${EXPLORERKIT_FRAMEWORK_ONLY:-0}" = "1" ]; then
   exit 0
 fi
 
-cp -R "${xcframework}" "${release_root}/ExplorerKit.xcframework"
+cp -R "${xcframework}" "${release_root}/ExplorerKitFFI.xcframework"
 mkdir -p "${release_root}/LICENSES"
 cp "${root}/LICENSE" "${release_root}/LICENSES/ExplorerKit.txt"
 bun "${root}/distribution/macos/create-sbom.mjs" \
@@ -360,7 +360,7 @@ done < <(find "${release_root}" "${dsym}" -print0)
 )
 (
   cd "${stage}"
-  find ExplorerKit.framework.dSYM -print | LC_ALL=C sort | zip -X -q -y "${dsym_zip}" -@
+  find ExplorerKitFFI.framework.dSYM -print | LC_ALL=C sort | zip -X -q -y "${dsym_zip}" -@
 )
 
 release_sha256="$(shasum -a 256 "${release_zip}" | awk '{print $1}')"

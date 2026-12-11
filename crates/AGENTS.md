@@ -12,7 +12,7 @@ principles every change must respect.
 | Servo delegate translation, pending prompt state, the command parser, events, the portable controller | `explorerkit-embedder` |
 | Host-neutral surface types and traits | `explorerkit-host` |
 | Android rendering, JNI, and Android platform services | `explorerkit-host-android` |
-| The private desktop C boundary for React Native macOS | `explorerkit-ffi` |
+| ExplorerKitFFI, the C boundary for runtimes holding many views by handle (macOS, Servo views) | `explorerkit-ffi` |
 | The iOS controller C boundary | `explorerkit-controller-ffi` |
 
 Dependency rules:
@@ -48,7 +48,8 @@ published `servo` API. See [Dependencies](../docs/reference/dependencies.md#the-
 ## FFI boundaries
 
 - Catch panics at every exported C function, as the `catch_boundary` helpers
-  in `explorerkit-ffi` and `explorerkit-controller-ffi` do. Known gap: the
+  in `explorerkit-ffi` and `explorerkit-controller-ffi` do. In
+  `explorerkit-ffi` a caught panic also retires the runtime. Known gap: the
   JNI and C exports in `explorerkit-host-android` don't catch panics yet.
 - Check null pointers, lengths, and UTF-8 before use. Never pass Servo types
   across a C boundary.

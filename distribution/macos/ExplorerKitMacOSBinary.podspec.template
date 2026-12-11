@@ -10,5 +10,5 @@ Pod::Spec.new do |s|
     :http => "__SOURCE_URL__",
     :sha256 => "__SHA256__"
   }
-  s.vendored_frameworks = "ExplorerKit.xcframework"
+  s.vendored_frameworks = "ExplorerKitFFI.xcframework"
 end

@@ -135,7 +135,7 @@ const document = {
       licenseConcluded: 'NOASSERTION',
       licenseDeclared: 'MIT',
       checksums: [{ algorithm: 'SHA256', checksumValue: binarySha256 }],
-      packageFileName: 'ExplorerKit.xcframework',
+      packageFileName: 'ExplorerKitFFI.xcframework',
       primaryPackagePurpose: 'LIBRARY',
     },
     ...packages.map((pkg) => ({

@@ -231,7 +231,7 @@ it does not induce a native crash or prove renderer survival or recovery.
 
 When command routing, native readiness/lifetime or the relevant dependencies
 change, rerun the Stop/query regressions in the portable crates, macOS facade,
-Android host and desktop boundary. They cover explicit unsupported errors before
+Android host and ExplorerKitFFI. They cover explicit unsupported errors before
 deferred queues, preserved pending loads and lifetimes, portable rejection, and
 current state independent of queued completion events.
 
@@ -251,20 +251,32 @@ method return or synthesize a load-complete event. Record the fixture revision,
 commands, timings, results and limits in the PR; remove the one-time machinery.
 This does not prove per-navigation outcome attribution or all-network quiescence.
 
-### Desktop C boundary (macOS)
+### ExplorerKitFFI (macOS)
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --test c_boundary --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
 ```
 
-This builds the static library, then compiles the private C header as C++17,
-links it, and runs a C++ test program in normal and `-DNDEBUG -O2` builds. It
-checks all nine exported functions: creating hosts and tokens, rejecting a
-null native handle, exact command byte handling (including bad UTF-8, bad
-JSON, and oversized input), wrong tokens, repeated detach, event draining, and
-destroy. It needs a C++17 compiler. It uses an invalid native handle on
-purpose, so it does not prove that real attachment works. That needs a manual
-check with a real AppKit view.
+The unit tests drive the boundary through a fake host: handles that are never
+reused, wrong-thread and nested calls, panics that retire the runtime, every
+command, per-view failure, closed views beside working siblings, recovery
+from a RUNTIME_ERROR by destroying and recreating the runtime, engine errors
+that still deliver every view's events, and the parent `NSView` retain and
+release through libobjc.
+
+The `c_boundary` test builds the static library, compiles `ExplorerKitFFI.h`
+as C++17 with static layout checks, links it, and runs a C++ program in normal
+and `-DNDEBUG -O2` builds. It calls the twelve exports without a window:
+runtime and view handles, the unsupported system WebKit engine, stale and
+cross-kind handles, wrong-thread calls, exact command byte handling (bad
+UTF-8, bad JSON, oversized input), detached commands and input, view destroy
+beside a sibling, runtime destroy, and last-error truncation.
+
+It also compiles and links `macos_native_lifecycle.mm`, which attaches a
+real AppKit view, loads a page, resizes, sends input, detaches, reattaches,
+and replaces the runtime, checking the view's retain count after each attach,
+detach and runtime destroy. It opens a window, so it runs only with
+`EXPLORERKIT_RUN_APPKIT_LIFECYCLE=1` in an interactive macOS session.
 
 ## Test pages
 
