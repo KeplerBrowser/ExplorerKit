@@ -11,3 +11,8 @@ crate-type = ["rlib", "staticlib"]
 raw-window-handle = { workspace = true }
 explorerkit = { path = "../explorerkit", features = ["servo"] }
 explorerkit-embedder = { path = "../explorerkit-embedder" }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+raw-window-handle = { workspace = true }
+explorerkit = { path = "../explorerkit", features = ["ios-webkit"] }
+explorerkit-embedder = { path = "../explorerkit-embedder" }

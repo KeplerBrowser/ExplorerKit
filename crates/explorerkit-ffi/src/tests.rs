@@ -405,8 +405,8 @@ fn runtime_with_wake(wake: Option<WakeCallback>, context: *mut c_void) -> Fixtur
     let mut runtime = 0;
     assert_eq!(
         status(unsafe {
-            create_runtime(wake, context, STORE_ID.as_ptr(), &mut runtime, |_, _| {
-                TestHost(host_state)
+            create_runtime(wake, context, STORE_ID.as_ptr(), &mut runtime, |_, _, _| {
+                Ok(TestHost(host_state))
             })
         }),
         Status::Ok
@@ -561,7 +561,7 @@ fn calls_off_the_main_thread_fail_before_lookup() {
                 ptr::null_mut(),
                 STORE_ID.as_ptr(),
                 &mut out,
-                |_, _| TestHost(Rc::default()),
+                |_, _, _| Ok(TestHost(Rc::default())),
             )
         }),
         Status::WrongThread
@@ -615,7 +615,7 @@ fn a_nested_call_is_busy_and_changes_nothing() {
                 ptr::null_mut(),
                 STORE_ID.as_ptr(),
                 &mut out_runtime,
-                |_, _| TestHost(Rc::default()),
+                |_, _, _| Ok(TestHost(Rc::default())),
             )
         }));
         let mut out_view = u64::MAX;
@@ -1005,8 +1005,8 @@ fn preflight_rejections_leave_the_view_usable() {
     );
     assert_eq!(
         status(unsafe {
-            create_runtime(None, ptr::null_mut(), ptr::null(), &mut out, |_, _| {
-                TestHost(Rc::default())
+            create_runtime(None, ptr::null_mut(), ptr::null(), &mut out, |_, _, _| {
+                Ok(TestHost(Rc::default()))
             })
         }),
         Status::InvalidArgument

@@ -12,7 +12,7 @@ principles every change must respect.
 | Servo delegate translation, pending prompt state, the command parser, events, the portable controller | `explorerkit-embedder` |
 | Host-neutral surface types and traits | `explorerkit-host` |
 | Android rendering, JNI, and Android platform services | `explorerkit-host-android` |
-| ExplorerKitFFI, the C boundary for runtimes holding many views by handle (macOS, Servo views) | `explorerkit-ffi` |
+| ExplorerKitFFI, the C boundary for runtimes holding many views by handle (Servo views on macOS, system WebKit views on iOS) | `explorerkit-ffi` |
 | The iOS controller C boundary | `explorerkit-controller-ffi` |
 
 Dependency rules:

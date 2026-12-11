@@ -175,7 +175,7 @@ One `Runtime<SurfaceHost<_>>` can own many independent web views:
   whole host failed.
 
 In ExplorerKitFFI one runtime holds many views by handle, and a failed view
-leaves its siblings working. One runtime per process owns Servo. The React
+leaves its siblings working. On macOS one runtime per process owns Servo. The React
 Native macOS adapter keeps one runtime for the process and creates a view on
 it for each `<ExplorerView>`, so several `<ExplorerView>`s can be on screen at
 once. It creates the runtime for the first view and destroys it after the last.

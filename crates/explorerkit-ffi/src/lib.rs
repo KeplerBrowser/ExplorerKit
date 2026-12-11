@@ -1,10 +1,10 @@
 //! ExplorerKitFFI: the C boundary native Apple adapters use to host ExplorerKit views.
 //!
-//! A runtime holds many views by handle. This build hosts Servo views on macOS. The boundary
-//! is package-private: `include/ExplorerKitFFI.h` is its contract, and it is not part of the
-//! public ExplorerKit Rust facade.
+//! A runtime holds many views by handle. It hosts Servo views on macOS and system WebKit views
+//! on iOS. The boundary is package-private: `include/ExplorerKitFFI.h` is its contract, and it
+//! is not part of the public ExplorerKit Rust facade.
 
-#![cfg(target_os = "macos")]
+#![cfg(any(target_os = "macos", target_os = "ios"))]
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -24,18 +24,28 @@ use explorerkit::input::{
     HostInputEvent, KeyboardInputEvent, KeyboardInputKey, KeyboardInputState, KeyboardNamedKey,
     PointerButton, PointerButtonAction, PointerInputEvent, PointerScrollMode,
 };
-use explorerkit::runtime::{
-    ensure_default_rustls_crypto_provider, Runtime, RuntimeError, SessionHandle,
-};
-use explorerkit::surface::{
-    HostSurface, MemoryClipboard, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceFrame,
-    SurfaceHost, SurfaceHostOptions, SurfacePoint, SurfaceSize, SurfaceTarget, SurfaceViewport,
-};
+use explorerkit::runtime::{Runtime, RuntimeError, SessionHandle};
+use explorerkit::surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
 use explorerkit::webview::{WebViewCommand, WebViewHandle};
 use explorerkit_embedder::{encode_host_event_bridge, ControllerCommand};
-use raw_window_handle::{
-    AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, RawDisplayHandle, RawWindowHandle,
-    WindowHandle,
+#[cfg(target_os = "macos")]
+use {
+    explorerkit::runtime::ensure_default_rustls_crypto_provider,
+    explorerkit::surface::{
+        MemoryClipboard, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceHost,
+        SurfaceHostOptions, SurfaceTarget,
+    },
+    raw_window_handle::{
+        AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, RawDisplayHandle, RawWindowHandle,
+        WindowHandle,
+    },
+};
+#[cfg(target_os = "ios")]
+use {
+    explorerkit::webview::ios::{IosViewHost, WebKitDataStoreIdentifier},
+    raw_window_handle::{
+        HandleError, HasWindowHandle, RawWindowHandle, UiKitWindowHandle, WindowHandle,
+    },
 };
 
 const MAX_COMMAND_BYTES: usize = 1024 * 1024;
@@ -192,6 +202,7 @@ struct Registry {
     /// View handle to its runtime handle.
     views: HashMap<u64, u64>,
     /// The runtime that first attached a Servo view keeps Servo until it is destroyed.
+    #[cfg(target_os = "macos")]
     servo_owner: Option<u64>,
     in_call: bool,
 }
@@ -237,7 +248,7 @@ fn export(operation: impl FnOnce() -> FfiResult) -> Status {
     failure.status
 }
 
-#[cfg(not(test))]
+#[cfg(not(all(test, target_os = "macos")))]
 fn on_main_thread() -> bool {
     extern "C" {
         fn pthread_main_np() -> std::ffi::c_int;
@@ -245,7 +256,7 @@ fn on_main_thread() -> bool {
     unsafe { pthread_main_np() != 0 }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 fn on_main_thread() -> bool {
     tests::on_test_main_thread()
 }
@@ -310,6 +321,7 @@ fn retire<H: Host>(runtime: u64) -> bool {
     let address = with_registry(|registry| {
         let address = registry.runtimes.remove(&runtime)?;
         registry.views.retain(|_, owner| *owner != runtime);
+        #[cfg(target_os = "macos")]
         if registry.servo_owner == Some(runtime) {
             registry.servo_owner = None;
         }
@@ -359,13 +371,13 @@ mod objc {
     }
 }
 
-#[cfg(not(test))]
+#[cfg(not(all(test, target_os = "macos")))]
 use objc::{objc_release, objc_retain};
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 use tests::{objc_release, objc_retain};
 
-/// An app `NSView` retained from a successful attach until it is released.
+/// An app `NSView` or `UIView` retained from a successful attach until it is released.
 struct RetainedView(NonNull<c_void>);
 
 impl RetainedView {
@@ -386,8 +398,8 @@ impl Drop for RetainedView {
 
 /// Parent views by surface id, shared by the host services and the runtime.
 ///
-/// `FfiRuntime` drops its `Runtime` first, so every view is released only after Servo's
-/// render targets are gone.
+/// `FfiRuntime` drops its `Runtime` first, so every view is released only after the
+/// host's native views and render targets are gone.
 #[derive(Default)]
 struct ParentViews(RefCell<HashMap<String, RetainedView>>);
 
@@ -406,10 +418,12 @@ impl ParentViews {
     }
 }
 
+#[cfg(target_os = "macos")]
 struct ParentSurfaces {
     parents: Rc<ParentViews>,
 }
 
+#[cfg(target_os = "macos")]
 impl SurfaceDelegate for ParentSurfaces {
     type Frame<'a> = SurfaceFrame<'a>;
 
@@ -432,13 +446,24 @@ impl SurfaceDelegate for ParentSurfaces {
     }
 }
 
-type ServoHost = SurfaceHost<ParentSurfaces>;
+#[cfg(target_os = "macos")]
+type PlatformHost = SurfaceHost<ParentSurfaces>;
+#[cfg(target_os = "macos")]
+const PLATFORM_ENGINE: u32 = ENGINE_SERVO;
+#[cfg(target_os = "macos")]
+const OTHER_ENGINE_UNSUPPORTED: &str = "system WebKit views are not available on macOS";
 
 /// Drives `SurfaceHost` directly, so every view is a Servo view and Servo views emit no
 /// `navigationStateChanged`.
-fn servo_host(wake: &Arc<CallbackGate>, parents: &Rc<ParentViews>) -> ServoHost {
+#[cfg(target_os = "macos")]
+fn platform_host(
+    wake: &Arc<CallbackGate>,
+    parents: &Rc<ParentViews>,
+    _store_id: [u8; 16],
+) -> FfiResult<PlatformHost> {
+    let _ = ensure_default_rustls_crypto_provider();
     let waker = wake.clone();
-    SurfaceHost::new(
+    Ok(SurfaceHost::new(
         ParentSurfaces {
             parents: parents.clone(),
         },
@@ -446,7 +471,49 @@ fn servo_host(wake: &Arc<CallbackGate>, parents: &Rc<ParentViews>) -> ServoHost 
             Arc::new(move || waker.wake()),
             Rc::new(MemoryClipboard::default()),
         ),
+    ))
+}
+
+#[cfg(target_os = "ios")]
+type PlatformHost = IosViewHost;
+#[cfg(target_os = "ios")]
+const PLATFORM_ENGINE: u32 = ENGINE_SYSTEM_WEBKIT;
+#[cfg(target_os = "ios")]
+const OTHER_ENGINE_UNSUPPORTED: &str = "Servo views are not available on iOS";
+
+/// An app `UIView` lent to the iOS host for as long as it keeps the view attached.
+#[cfg(target_os = "ios")]
+struct UiKitParent(RetainedView);
+
+#[cfg(target_os = "ios")]
+impl HasWindowHandle for UiKitParent {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        let handle = RawWindowHandle::UiKit(UiKitWindowHandle::new(self.0 .0));
+        Ok(unsafe { WindowHandle::borrow_raw(handle) })
+    }
+}
+
+/// Drives `IosViewHost`, so every view is a system WebKit view in the app's named website
+/// data store from iOS 17.
+#[cfg(target_os = "ios")]
+fn platform_host(
+    wake: &Arc<CallbackGate>,
+    parents: &Rc<ParentViews>,
+    store_id: [u8; 16],
+) -> FfiResult<PlatformHost> {
+    let parents = parents.clone();
+    let waker = wake.clone();
+    IosViewHost::new(
+        move |surface| {
+            let view = parents.get(surface)?;
+            let parent: Rc<dyn HasWindowHandle> =
+                Rc::new(UiKitParent(unsafe { RetainedView::retain(view) }));
+            Some(parent)
+        },
+        WebKitDataStoreIdentifier(store_id),
+        move || waker.wake(),
     )
+    .map_err(|error| Failure::new(Status::RuntimeError, error.message().to_owned()))
 }
 
 #[derive(Clone, Copy)]
@@ -458,6 +525,8 @@ struct ViewEntry {
 
 struct FfiRuntime<H> {
     runtime: Runtime<H>,
+    /// Names the runtime that owns Servo.
+    #[cfg(target_os = "macos")]
     handle: u64,
     session: SessionHandle,
     views: HashMap<u64, ViewEntry>,
@@ -473,10 +542,13 @@ fn surface_for(view: u64) -> HostSurface {
 
 impl<H: Host> FfiRuntime<H> {
     fn new(handle: u64, host: H, wake: Arc<CallbackGate>, parents: Rc<ParentViews>) -> Self {
+        #[cfg(target_os = "ios")]
+        let _ = handle;
         let mut runtime = Runtime::new(host);
         let session = runtime.create_session();
         Self {
             runtime,
+            #[cfg(target_os = "macos")]
             handle,
             session,
             views: HashMap::new(),
@@ -486,7 +558,7 @@ impl<H: Host> FfiRuntime<H> {
         }
     }
 
-    /// Detaches attached views so Servo returns their native handles, then drops everything.
+    /// Detaches attached views so the host returns their native handles, then drops everything.
     fn close(mut self: Box<Self>) {
         let attached: Vec<_> = self
             .views
@@ -550,6 +622,7 @@ impl<H: Host> FfiRuntime<H> {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
     fn claim_servo(&self) -> FfiResult {
         with_registry(|registry| match registry.servo_owner {
             Some(owner) if owner != self.handle => Err(Failure::new(
@@ -574,6 +647,7 @@ impl<H: Host> FfiRuntime<H> {
         if entry.attached {
             return invalid("the view is already attached");
         }
+        #[cfg(target_os = "macos")]
         self.claim_servo()?;
         let surface = surface_for(view);
         self.parents
@@ -661,6 +735,16 @@ impl<H: Host> FfiRuntime<H> {
         .map_err(runtime_failure)
     }
 
+    #[cfg(target_os = "ios")]
+    fn dispatch_input(&mut self, view: u64, _input: HostInputEvent) -> FfiResult {
+        self.usable(view)?;
+        Err(Failure::new(
+            Status::Unsupported,
+            "system WebKit views receive native UIKit input",
+        ))
+    }
+
+    #[cfg(target_os = "macos")]
     fn dispatch_input(&mut self, view: u64, input: HostInputEvent) -> FfiResult {
         let webview = self.usable(view)?.webview;
         self.runtime
@@ -911,7 +995,7 @@ unsafe fn create_runtime<H: Host>(
     context: *mut c_void,
     store_id: *const u8,
     out_runtime: *mut u64,
-    host: impl FnOnce(&Arc<CallbackGate>, &Rc<ParentViews>) -> H,
+    host: impl FnOnce(&Arc<CallbackGate>, &Rc<ParentViews>, [u8; 16]) -> FfiResult<H>,
 ) -> FfiResult {
     if !out_runtime.is_null() {
         unsafe { out_runtime.write(0) };
@@ -923,11 +1007,11 @@ unsafe fn create_runtime<H: Host>(
     if store_id.is_null() {
         return invalid("store_id is required");
     }
-    let _ = ensure_default_rustls_crypto_provider();
+    let store_id = unsafe { store_id.cast::<[u8; 16]>().read() };
     let handle = allocate_handle()?;
     let wake = Arc::new(CallbackGate::new(handle, wake, context));
     let parents = Rc::new(ParentViews::default());
-    let host = host(&wake, &parents);
+    let host = host(&wake, &parents, store_id)?;
     let runtime = Box::new(FfiRuntime::new(handle, host, wake, parents));
     let address = Box::into_raw(runtime) as usize;
     with_registry(|registry| registry.runtimes.insert(handle, address));
@@ -990,15 +1074,11 @@ unsafe fn create_view<H: Host>(runtime: u64, engine: u32, out_view: *mut u64) ->
         return invalid("out_view is required");
     }
     let view = run_accepted(runtime, |runtime: &mut FfiRuntime<H>| {
-        match engine {
-            ENGINE_SERVO => {}
-            ENGINE_SYSTEM_WEBKIT => {
-                return Err(Failure::new(
-                    Status::Unsupported,
-                    "system WebKit views are not available in this build",
-                ))
+        if engine != PLATFORM_ENGINE {
+            if engine == ENGINE_SERVO || engine == ENGINE_SYSTEM_WEBKIT {
+                return Err(Failure::new(Status::Unsupported, OTHER_ENGINE_UNSUPPORTED));
             }
-            _ => return invalid("unknown engine"),
+            return invalid("unknown engine");
         }
         let view = allocate_handle()?;
         runtime.create_view(view)?;
@@ -1068,7 +1148,7 @@ pub unsafe extern "C" fn explorerkit_ffi_runtime_create(
     store_id: *const u8,
     out_runtime: *mut u64,
 ) -> Status {
-    export(|| unsafe { create_runtime(wake, context, store_id, out_runtime, servo_host) })
+    export(|| unsafe { create_runtime(wake, context, store_id, out_runtime, platform_host) })
 }
 
 /// Updates every view and returns their events. See `include/ExplorerKitFFI.h`.
@@ -1082,13 +1162,13 @@ pub unsafe extern "C" fn explorerkit_ffi_runtime_update(
     out_bytes: *mut *mut u8,
     out_length: *mut usize,
 ) -> Status {
-    export(|| unsafe { update_runtime::<ServoHost>(runtime, out_bytes, out_length) })
+    export(|| unsafe { update_runtime::<PlatformHost>(runtime, out_bytes, out_length) })
 }
 
 /// Drops a runtime and every view it holds. See `include/ExplorerKitFFI.h`.
 #[no_mangle]
 pub extern "C" fn explorerkit_ffi_runtime_destroy(runtime: u64) -> Status {
-    export(|| destroy_runtime::<ServoHost>(runtime))
+    export(|| destroy_runtime::<PlatformHost>(runtime))
 }
 
 /// Frees bytes returned by `explorerkit_ffi_runtime_update`, on any thread.
@@ -1146,21 +1226,21 @@ pub unsafe extern "C" fn explorerkit_ffi_view_create(
     engine: u32,
     out_view: *mut u64,
 ) -> Status {
-    export(|| unsafe { create_view::<ServoHost>(runtime, engine, out_view) })
+    export(|| unsafe { create_view::<PlatformHost>(runtime, engine, out_view) })
 }
 
-/// Attaches a view to an app `NSView`. See `include/ExplorerKitFFI.h`.
+/// Attaches a view to an app `NSView` or `UIView`. See `include/ExplorerKitFFI.h`.
 ///
 /// # Safety
 ///
-/// `parent` must be a live `NSView *`.
+/// `parent` must be a live `NSView *` on macOS or `UIView *` on iOS.
 #[no_mangle]
 pub unsafe extern "C" fn explorerkit_ffi_view_attach(
     view: u64,
     parent: *mut c_void,
     viewport: ExplorerKitFFIViewport,
 ) -> Status {
-    export(|| attach_view::<ServoHost>(view, parent, viewport))
+    export(|| attach_view::<PlatformHost>(view, parent, viewport))
 }
 
 /// Updates an attached view's viewport. See `include/ExplorerKitFFI.h`.
@@ -1169,13 +1249,13 @@ pub extern "C" fn explorerkit_ffi_view_update_viewport(
     view: u64,
     viewport: ExplorerKitFFIViewport,
 ) -> Status {
-    export(|| update_view_viewport::<ServoHost>(view, viewport))
+    export(|| update_view_viewport::<PlatformHost>(view, viewport))
 }
 
-/// Detaches a view from its `NSView`. See `include/ExplorerKitFFI.h`.
+/// Detaches a view from its parent view. See `include/ExplorerKitFFI.h`.
 #[no_mangle]
 pub extern "C" fn explorerkit_ffi_view_detach(view: u64) -> Status {
-    export(|| detach_view::<ServoHost>(view))
+    export(|| detach_view::<PlatformHost>(view))
 }
 
 /// Dispatches one ControllerCommand v1 envelope. See `include/ExplorerKitFFI.h`.
@@ -1189,10 +1269,10 @@ pub unsafe extern "C" fn explorerkit_ffi_view_dispatch_command(
     command: *const u8,
     command_length: usize,
 ) -> Status {
-    export(|| unsafe { dispatch_view_command::<ServoHost>(view, command, command_length) })
+    export(|| unsafe { dispatch_view_command::<PlatformHost>(view, command, command_length) })
 }
 
-/// Dispatches one input event to a Servo view. See `include/ExplorerKitFFI.h`.
+/// Dispatches one input event to a view. See `include/ExplorerKitFFI.h`.
 ///
 /// # Safety
 ///
@@ -1202,14 +1282,15 @@ pub unsafe extern "C" fn explorerkit_ffi_view_dispatch_input(
     view: u64,
     input: ExplorerKitFFIInput,
 ) -> Status {
-    export(|| dispatch_view_input::<ServoHost>(view, input))
+    export(|| dispatch_view_input::<PlatformHost>(view, input))
 }
 
 /// Destroys a view. See `include/ExplorerKitFFI.h`.
 #[no_mangle]
 pub extern "C" fn explorerkit_ffi_view_destroy(view: u64) -> Status {
-    export(|| destroy_view::<ServoHost>(view))
+    export(|| destroy_view::<PlatformHost>(view))
 }
 
-#[cfg(test)]
+// The fake-host tests check the macOS engine rules; they run on macOS only.
+#[cfg(all(test, target_os = "macos"))]
 mod tests;
