@@ -185,9 +185,14 @@ closes. You can keep the runtime alive with zero views and create new ones
 later.
 
 - `Runtime::destroy_webview(view)` detaches and closes one view, invalidates
-  its handle, and drops its queued events. Other views keep working. If detach
-  fails, the view stays registered so you can retry. An exportable view
-  returns this retryable error while you still hold its GPU frames.
+  its handle, and drops its queued events. Other views keep working. While you
+  still hold an exportable view's GPU frames, destroy fails and the view stays
+  registered. Complete the frames, then retry. If you dropped a frame's
+  `GpuFrameCompletion` without calling it, that frame is never released, so
+  destroy keeps failing until the host is dropped. A Servo view whose detach
+  fails for any other reason is released anyway. Its handle is invalidated,
+  and destroy returns the detach error, which `HostError::is_view_released`
+  marks.
 - A successful native `window.close()` retires that view immediately and
   reports `Closed`, even with an exported frame outstanding. The frame keeps
   its IOSurface alive independently; complete it after the last GPU read as
