@@ -1,6 +1,10 @@
 //! Standalone WebView2 pages hosted by an app-owned Win32 message loop.
 
-use std::{cell::RefCell, collections::HashMap, num::NonZeroIsize, path::PathBuf, rc::Rc};
+mod decisions;
+mod native;
+mod observations;
+
+use std::{collections::HashMap, num::NonZeroIsize, path::PathBuf, rc::Rc};
 
 use ::windows::Win32::{
     Foundation::HWND,
@@ -10,15 +14,14 @@ use ::windows::Win32::{
         SWP_NOZORDER, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
     },
 };
-use raw_window_handle::{RawWindowHandle, Win32WindowHandle, WindowHandle};
-use wry::{
-    NewWindowResponse, PermissionResponse, WebContext, WebView, WebViewBuilder,
-    WebViewBuilderExtWindows,
-};
+use decisions::Decisions;
+use native::{Apartment, Controller};
+use observations::Observations;
+use webview2_com::Microsoft::Web::WebView2::Win32::*;
 
 use crate::{
     events::PopupRequestPolicy,
-    host::{Host, HostError},
+    host::{Host, HostError, WebViewRegistrar},
     input::HostInputEvent,
     runtime::SessionHandle,
     webview::{WebViewCommand, WebViewHandle},
@@ -30,7 +33,11 @@ use crate::{
 pub struct WindowsWebView2Host {
     parent: Box<ParentResolver>,
     views: HashMap<WebViewHandle, Page>,
-    context: WebContext,
+    registrar: Option<WebViewRegistrar>,
+    folder: PathBuf,
+    environment: Option<ICoreWebView2Environment>,
+    // Declared last so every COM owner is released before CoUninitialize.
+    _apartment: Apartment,
 }
 
 type ParentResolver = dyn Fn(&HostSurface) -> Option<NonZeroIsize>;
@@ -39,7 +46,7 @@ type ParentResolver = dyn Fn(&HostSurface) -> Option<NonZeroIsize>;
 struct Page {
     native: Option<MountedPage>,
     pending_url: Option<String>,
-    events: Rc<RefCell<Vec<HostEvent>>>,
+    observations: Rc<Observations>,
     viewport: Option<SurfaceViewport>,
 }
 
@@ -47,11 +54,17 @@ fn error(message: impl std::fmt::Display) -> HostError {
     HostError::new(message.to_string())
 }
 
-// Drop the controller before destroying its parent. If Wry creates a child
-// and subsequently fails to create the controller, dropping Mount removes it.
 struct MountedPage {
-    webview: WebView,
+    decisions: Rc<Decisions>,
+    core: ICoreWebView2,
+    controller: Controller,
     mount: Mount,
+}
+
+impl Drop for MountedPage {
+    fn drop(&mut self) {
+        self.decisions.retire();
+    }
 }
 
 struct Mount(HWND);
@@ -102,7 +115,10 @@ impl WindowsWebView2Host {
         Ok(Self {
             parent: Box::new(parent),
             views: HashMap::new(),
-            context: WebContext::new(Some(folder)),
+            registrar: None,
+            folder,
+            environment: None,
+            _apartment: Apartment::enter()?,
         })
     }
 
@@ -114,16 +130,49 @@ impl WindowsWebView2Host {
 }
 
 impl Host for WindowsWebView2Host {
+    fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
+        self.registrar = Some(registrar);
+    }
+
+    fn shutdown(&mut self) -> Result<(), HostError> {
+        self.views.clear();
+        Ok(())
+    }
+    fn perform_all_updates(
+        &mut self,
+        ids: &[WebViewHandle],
+    ) -> Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError> {
+        self.views.retain(|_, page| !page.observations.closed.get());
+        Ok(ids
+            .iter()
+            .filter(|id| self.views.contains_key(id))
+            .map(|id| (*id, Ok(self.views[id].observations.events.take())))
+            .collect())
+    }
     fn create_webview(&mut self, _: SessionHandle, id: WebViewHandle) -> Result<(), HostError> {
+        self.views.retain(|_, page| !page.observations.closed.get());
         self.views.insert(id, Page::default());
         Ok(())
     }
 
     fn destroy_webview(&mut self, id: WebViewHandle) -> Result<(), HostError> {
-        self.views
+        let page = self
+            .views
             .remove(&id)
-            .map(drop)
-            .ok_or_else(|| error("unknown WebView2 page"))
+            .ok_or_else(|| error("unknown WebView2 page"))?;
+        // Settle before releasing the controller. App destruction has no native Closed event.
+        page.observations.closed.set(true);
+        if let Some(native) = &page.native {
+            native.decisions.retire();
+            if let Some(registrar) = &self.registrar {
+                for event in page.observations.events.take() {
+                    if matches!(event, HostEvent::SimpleDialogDismissed { .. }) {
+                        registrar.record_event(id, event);
+                    }
+                }
+            }
+        }
+        Ok(())
     }
 
     fn attach_surface(
@@ -156,8 +205,19 @@ impl Host for WindowsWebView2Host {
         if page.native.is_some() {
             return Err(error("WebView2 page is already attached"));
         }
-        // STATIC provides an SDK-owned Win32 child. Only this child is
-        // subclassed by Wry, so dropping it cannot disturb a sibling view.
+        let registrar = self
+            .registrar
+            .clone()
+            .ok_or_else(|| error("WebView2 needs the Runtime registrar"))?;
+        let env = match &self.environment {
+            Some(env) => env.clone(),
+            None => {
+                let env = native::environment(&self.folder)?;
+                self.environment = Some(env.clone());
+                env
+            }
+        };
+        // The controller and mount belong to the SDK. Sibling HWNDs belong to the app.
         let mount = Mount(
             unsafe {
                 CreateWindowExW(
@@ -177,36 +237,43 @@ impl Host for WindowsWebView2Host {
             }
             .map_err(error)?,
         );
-        let raw =
-            NonZeroIsize::new(mount.0 .0 as isize).ok_or_else(|| error("null mount window"))?;
-        let parent = unsafe {
-            WindowHandle::borrow_raw(RawWindowHandle::Win32(Win32WindowHandle::new(raw)))
+        let controller = Controller::open(&env, mount.0)?;
+        let core = unsafe { controller.0.CoreWebView2() }.map_err(error)?;
+        controller.resize(width, height)?;
+        native::install_policies(&core).map_err(error)?;
+        let observations = Rc::new(Observations::default());
+        let failure_page = observations.clone();
+        let failed_controller = controller.0.clone();
+        let failure_registrar = registrar.clone();
+        let pending = Rc::new(std::cell::OnceCell::<std::rc::Weak<Decisions>>::new());
+        let failed_decisions = pending.clone();
+        let failed = std::cell::Cell::new(false);
+        let fatal_close = Rc::new(move || {
+            if !failed.replace(true) {
+                let state = failed_decisions.get().and_then(std::rc::Weak::upgrade);
+                failure_page.close(id, &failure_registrar, state.as_deref());
+                let _ = unsafe { failed_controller.Close() };
+            }
+        });
+        let decisions =
+            Decisions::install(id, &core, &env, observations.events.clone(), fatal_close)?;
+        let _ = pending.set(Rc::downgrade(&decisions));
+        observations
+            .install(&core, id, registrar, &decisions)
+            .map_err(error)?;
+        let mounted = MountedPage {
+            decisions,
+            core,
+            controller,
+            mount,
         };
-        // Report unusable storage to the app before WebView2 can display a
-        // modal initialization error inside the host's message loop.
-        if let Some(directory) = self.context.data_directory() {
-            std::fs::create_dir_all(directory).map_err(error)?;
-        }
-        let events = Rc::new(RefCell::new(Vec::new()));
-        let titles = Rc::clone(&events);
-        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context)
-            .with_focused(false)
-            .with_additional_browser_args("")
-            .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
-            .with_download_started_handler(|_, _| false)
-            .with_permission_handler(|_| PermissionResponse::Deny)
-            .with_document_title_changed_handler(move |title| {
-                titles
-                    .borrow_mut()
-                    .push(HostEvent::PageTitleChanged { title: Some(title) })
-            });
+        unsafe { mounted.controller.0.SetIsVisible(true) }.map_err(error)?;
         if let Some(url) = &page.pending_url {
-            builder = builder.with_url(url);
+            mounted.decisions.navigate(&mounted.core, url)?;
         }
-        let webview = builder.build(&parent).map_err(error)?;
-        page.native = Some(MountedPage { webview, mount });
+        page.native = Some(mounted);
         page.pending_url = None;
-        page.events = events;
+        page.observations = observations;
         page.viewport = Some(viewport);
         Ok(vec![])
     }
@@ -218,15 +285,14 @@ impl Host for WindowsWebView2Host {
         _: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
         let page = self.page(id)?;
-        let mount = &page
+        let native = page
             .native
             .as_ref()
-            .ok_or_else(|| error("WebView2 page is unattached"))?
-            .mount;
+            .ok_or_else(|| error("WebView2 page is unattached"))?;
         let (x, y, width, height) = bounds(viewport)?;
         unsafe {
             SetWindowPos(
-                mount.0,
+                native.mount.0,
                 None,
                 x,
                 y,
@@ -236,6 +302,7 @@ impl Host for WindowsWebView2Host {
             )
         }
         .map_err(error)?;
+        native.controller.resize(width, height)?;
         page.viewport = Some(viewport);
         Ok(vec![])
     }
@@ -285,15 +352,56 @@ impl Host for WindowsWebView2Host {
         let page = self.page(id)?;
         match (command, &page.native) {
             (WebViewCommand::LoadUrl(request), Some(native)) => {
-                native.webview.load_url(&request.url).map_err(error)?
+                native.decisions.navigate(&native.core, &request.url)?
             }
             (WebViewCommand::LoadUrl(request), None) => {
                 page.pending_url = Some(request.url.clone())
             }
-            (WebViewCommand::Focus, Some(native)) => native.webview.focus().map_err(error)?,
+            (WebViewCommand::Focus, Some(native)) => unsafe {
+                native
+                    .controller
+                    .0
+                    .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
+            }
+            .map_err(error)?,
             _ => return Err(error("unsupported WebView2 command for this page")),
         }
         Ok(vec![])
+    }
+
+    fn resolve_navigation_request(
+        &mut self,
+        id: WebViewHandle,
+        request: &str,
+        allow: bool,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let page = self.page(id)?;
+        page.native
+            .as_ref()
+            .ok_or_else(|| error("WebView2 page is unattached"))?
+            .decisions
+            .resolve_navigation(request, allow)?;
+        Ok(page.observations.events.take())
+    }
+
+    fn resolve_simple_dialog(
+        &mut self,
+        id: WebViewHandle,
+        request: &str,
+        confirmed: bool,
+        value: Option<&str>,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        let page = self.page(id)?;
+        page.native
+            .as_ref()
+            .ok_or_else(|| error("WebView2 page is unattached"))?
+            .decisions
+            .resolve_dialog(request, confirmed, value)?;
+        Ok(page.observations.events.take())
+    }
+
+    fn system_webview_is_loading(&mut self, id: WebViewHandle) -> Result<bool, HostError> {
+        Ok(self.page(id)?.observations.loading.get().is_some())
     }
 
     fn synthesize_webview_command_events(&self) -> bool {
@@ -301,7 +409,7 @@ impl Host for WindowsWebView2Host {
     }
 
     fn perform_updates(&mut self, id: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
-        Ok(std::mem::take(&mut *self.page(id)?.events.borrow_mut()))
+        Ok(self.page(id)?.observations.events.take())
     }
 
     fn observe_webview_events(

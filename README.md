@@ -214,8 +214,8 @@ grateful to the people who build them.
 - [WebKit](https://webkit.org): the system web view on Apple platforms
   (`WKWebView`) and on Linux ([WebKitGTK](https://webkitgtk.org)).
 - [WebView2](https://developer.microsoft.com/microsoft-edge/webview2/): the
-  system web view on Windows, driven through
-  [Wry](https://github.com/tauri-apps/wry).
+  system web view on Windows, hosted directly through
+  [webview2-com](https://crates.io/crates/webview2-com).
 
 **Native bindings**
 

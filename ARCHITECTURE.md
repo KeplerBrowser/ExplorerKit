@@ -36,7 +36,7 @@ flowchart TD
   runtime -. "macOS: per view" .-> webkit
   runtime -. "iOS: Rust apps" .-> webkit
   runtime -. "Linux: per view on X11 or Wayland" .-> webkit
-  runtime -. "Windows: standalone host" .-> webview2((WebView2))
+  runtime -. "Windows: direct Win32 controller" .-> webview2((WebView2))
   controller -. "iOS: portable controller" .-> webkit
 ```
 

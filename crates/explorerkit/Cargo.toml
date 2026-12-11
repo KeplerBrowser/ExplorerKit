@@ -33,7 +33,7 @@ path = "examples/webkit-automation/main.rs"
 required-features = ["macos-webkit-automation"]
 
 [features]
-windows-webview2 = ["dep:wry", "dep:raw-window-handle", "dep:windows"]
+windows-webview2 = ["dep:webview2-com", "dep:windows"]
 default = []
 ios-webkit = [
     "dep:block2",
@@ -126,8 +126,8 @@ webkit2gtk = { version = "2.0", optional = true, features = ["v2_38"] }
 x11rb = { version = "0.13", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
-wry = { workspace = true, optional = true }
-windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading"] }
+webview2-com = { workspace = true, optional = true }
+windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Com"] }
 
 [[test]]
 name = "windows-webview2-page"
