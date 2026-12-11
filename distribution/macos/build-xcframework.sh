@@ -112,6 +112,25 @@ clang_remap_flags=(
   "-ffile-prefix-map=${root}=/src/explorerkit"
   "-ffile-prefix-map=${target_dir}=/target"
 )
+# SpiderMonkey's unified sources include each file by a path relative to the
+# object folder that compiles it, so clang spells a Cargo home outside the
+# target directory as "./" and then "../" up to the folder both share. Its object root sits six
+# folders below the target directory, and it compiles from up to three folders
+# below that root.
+shared_parent="${target_dir}"
+until [ "${shared_parent}" = "/" ] ||
+  [[ "${cargo_home}" == "${shared_parent}/"* ]]; do
+  shared_parent="$(dirname -- "${shared_parent}")"
+done
+shared_prefix="${shared_parent%/}/"
+IFS=/ read -ra target_below_shared <<< "${target_dir#"${shared_prefix}"}"
+for depth in 0 1 2 3; do
+  up_count=$((${#target_below_shared[@]} + 6 + depth))
+  printf -v up '%*s' "${up_count}" ''
+  clang_remap_flags+=(
+    "-ffile-prefix-map=./${up// /../}${cargo_home#"${shared_prefix}"}=/cargo"
+  )
+done
 export CFLAGS="${CFLAGS:+${CFLAGS} }-mmacosx-version-min=14.0 ${clang_remap_flags[*]}"
 # mozjs_sys appends CXXFLAGS directly to "-stdlib=libc++"; keep the leading separator.
 export CXXFLAGS=" ${clang_remap_flags[*]}"
