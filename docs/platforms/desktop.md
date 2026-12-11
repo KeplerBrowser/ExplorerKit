@@ -144,7 +144,13 @@ runtime.load_url(page, "https://example.com")?;
 Supply an absolute directory for WebView2 browsing data. Give
 `update_surface_viewport` the slot origin and size in parent-relative physical
 pixels after layout changes. Win32 delivers input to the child. Call
-`perform_all_updates` and drain events to receive document titles.
+`perform_all_updates` and drain events to receive URL, title and loading changes.
+Answer each `NavigationRequested` with `resolve_navigation_request` and each
+`SimpleDialogRequested` with `resolve_simple_dialog` on the originating view.
+A pending decision holds that native request until you answer or destroy its
+view. Navigation approval covers intercepted HTTP(S) document requests.
+A host requiring approval before every navigation cannot obtain that guarantee
+on Windows. A native page close delivers one `Closed` and retires the handle.
 To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).

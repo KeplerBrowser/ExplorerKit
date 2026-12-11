@@ -71,6 +71,7 @@ not a semver-stable SDK yet.
 | `explorerkit-embedder/src/servo_adapter.rs` | Servo-free state for translating delegate calls into ExplorerKit events |
 | `explorerkit/src/surface_host.rs` | `SurfaceHost`: Servo rendering contexts for native and offscreen targets |
 | `explorerkit/src/surface/macos/exportable.rs` | The macOS exportable `RenderingContext` and its IOSurface pool |
+| `explorerkit/src/webview/windows.rs` | `WindowsWebView2Host` mounts native WebView2 controllers and routes document requests, dialogs and close events through the Rust Runtime. |
 | `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view, and the AppKit shell for system views |
 | `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, calling only Foundation and WebKit APIs and no private WebKit interfaces. The AppKit shell in `macos` and the UIKit shell in `ios` place its views; `apple/ui_delegate.rs` holds the shared `WKUIDelegate`. On iOS, `apple/wk_web_view.rs` declares `WKWebView`, which objc2-web-kit binds only for AppKit |
 | `explorerkit/src/webview/ios.rs` | `IosViewHost`: system WebKit views in app-owned `UIView`s, with the UIKit shell in `ios/uikit.rs` |

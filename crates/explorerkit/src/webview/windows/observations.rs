@@ -1,0 +1,141 @@
+use super::{decisions::Decisions, HostEvent, WebViewHandle, WebViewRegistrar};
+use crate::LoadStatusKind;
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
+use windows::{core::PWSTR, Win32::Foundation::E_POINTER};
+
+#[derive(Default)]
+pub(super) struct Observations {
+    pub events: Rc<RefCell<Vec<HostEvent>>>,
+    pub closed: Cell<bool>,
+    pub loading: Cell<Option<u64>>,
+}
+
+impl Observations {
+    fn push(&self, event: HostEvent) {
+        if !self.closed.get() {
+            self.events.borrow_mut().push(event);
+        }
+    }
+
+    pub fn close(
+        &self,
+        id: WebViewHandle,
+        registrar: &WebViewRegistrar,
+        decisions: Option<&Decisions>,
+    ) {
+        if !self.closed.replace(true) {
+            if let Some(decisions) = decisions {
+                decisions.retire();
+            }
+            for event in self.events.take() {
+                registrar.record_event(id, event);
+            }
+            registrar.retire_webview(id);
+        }
+    }
+
+    pub fn install(
+        self: &Rc<Self>,
+        core: &ICoreWebView2,
+        id: WebViewHandle,
+        registrar: WebViewRegistrar,
+        decisions: &Rc<Decisions>,
+    ) -> windows::core::Result<()> {
+        let mut token = 0;
+        let page = self.clone();
+        unsafe {
+            core.add_DocumentTitleChanged(
+                &DocumentTitleChangedEventHandler::create(Box::new(move |view, _| {
+                    let mut title = PWSTR::null();
+                    view.ok_or(E_POINTER)?.DocumentTitle(&mut title)?;
+                    let title = CoTaskMemPWSTR::from(title).to_string();
+                    page.push(HostEvent::PageTitleChanged { title: Some(title) });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            core.add_SourceChanged(
+                &SourceChangedEventHandler::create(Box::new(move |view, _| {
+                    let mut url = PWSTR::null();
+                    view.ok_or(E_POINTER)?.Source(&mut url)?;
+                    page.push(HostEvent::UrlChanged {
+                        url: CoTaskMemPWSTR::from(url).to_string(),
+                    });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            core.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let mut nav = 0;
+                    args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
+                    if page.loading.replace(Some(nav)) != Some(nav) {
+                        page.push(HostEvent::LoadStatusChanged {
+                            status: LoadStatusKind::Started,
+                        });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            core.add_NavigationCompleted(
+                &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    let mut nav = 0;
+                    args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
+                    if page.loading.get() == Some(nav) {
+                        page.loading.set(None);
+                        page.push(HostEvent::LoadStatusChanged {
+                            status: LoadStatusKind::Complete,
+                        });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            let pending = Rc::downgrade(decisions);
+            let terminal = registrar.clone();
+            core.add_ProcessFailed(
+                &ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                    let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+                    args.ok_or(E_POINTER)?.ProcessFailedKind(&mut kind)?;
+                    if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
+                        page.close(id, &terminal, pending.upgrade().as_deref());
+                    } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                        || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_FRAME_RENDER_PROCESS_EXITED
+                    {
+                        if let Some(state) = pending.upgrade() {
+                            state.reset_pending();
+                        }
+                        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                            && page.loading.take().is_some()
+                        {
+                            page.push(HostEvent::LoadStatusChanged {
+                                status: LoadStatusKind::Complete,
+                            });
+                        }
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            let decisions = Rc::downgrade(decisions);
+            core.add_WindowCloseRequested(
+                &WindowCloseRequestedEventHandler::create(Box::new(move |_, _| {
+                    page.close(id, &registrar, decisions.upgrade().as_deref());
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+        }
+        Ok(())
+    }
+}

@@ -10,16 +10,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 mod page {
     use std::{
         error::Error,
-        io::{BufRead, BufReader, Write},
-        net::TcpListener,
+        io::{BufRead, BufReader, Read, Write},
+        net::{TcpListener, TcpStream},
         num::NonZeroIsize,
+        sync::{Arc, Mutex},
         thread,
         time::{Duration, Instant, SystemTime, UNIX_EPOCH},
     };
 
     use explorerkit::{
-        webview::windows::WindowsWebView2Host, HostEvent, HostSurface, Runtime, SurfacePoint,
-        SurfaceSize, SurfaceViewport, WebViewHandle,
+        controls::SimpleDialogKind, webview::windows::WindowsWebView2Host, HostEvent, HostSurface,
+        LoadStatusKind, Runtime, SessionHandle, SurfacePoint, SurfaceSize, SurfaceViewport,
+        WebViewHandle,
     };
     use windows::{
         core::{w, BOOL},
@@ -39,24 +41,101 @@ mod page {
         f.onclick=e=>report('click '+e.isTrusted); f.oninput=()=>report('text '+f.value);
         </script>"#;
 
-    fn serve_page() -> std::io::Result<String> {
+    // The parent drives each step with a real click. A frame POST must keep its
+    // target, method and encoded body through the native decision.
+    const POLICY: &str = r#"<!doctype html><style>button{position:fixed;inset:0}iframe{display:none}</style>
+        <iframe name=slot></iframe><button>Continue</button>
+        <form target=slot method=post><input name=token value="a b&amp;c"></form>
+        <script>
+        let step=0, lengthBeforeDeny;
+        const form=document.forms[0];
+        onload=()=>{document.title='policy ready'};
+        document.querySelector('button').onclick=()=>{
+          switch(++step){
+          case 1: form.action='/allowed';form.submit();break;
+          case 2: lengthBeforeDeny=history.length;form.action='/denied';form.submit();break;
+          case 3: document.title='frame after deny '+frames.slot.location.pathname+' '+
+              frames.slot.marker+' '+(history.length===lengthBeforeDeny);break;
+          case 4: alert('notice');
+              const yes=confirm('accept?'), no=confirm('decline?');
+              const value=prompt('edit?','seed'), cancelled=prompt('cancel?','seed');
+              document.title='dialogs '+[yes,no,value,cancelled===null].join(' ');break;
+          case 5: location.href=URL.createObjectURL(new Blob(['<title>blob landed</title>'],{type:'text/html'}));break;
+          }
+        };
+        </script>"#;
+
+    const CLOSING: &str = r#"<!doctype html><style>button{position:fixed;inset:0}iframe{display:none}</style>
+        <iframe name=slot></iframe><form action=/retired method=post target=slot></form>
+        <button onclick="window.close()">Close</button>
+        <script>onload=()=>document.forms[0].submit()</script>"#;
+
+    struct Request {
+        method: String,
+        path: String,
+        body: Vec<u8>,
+        marker: bool,
+    }
+
+    type Requests = Arc<Mutex<Vec<Request>>>;
+
+    fn respond(mut stream: TcpStream, requests: Requests) -> std::io::Result<()> {
+        stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+        let mut reader = BufReader::new(&stream);
+        let mut line = String::new();
+        reader.read_line(&mut line)?;
+        let mut parts = line.split_whitespace();
+        let (Some(method), Some(path)) = (parts.next(), parts.next()) else {
+            return Ok(());
+        };
+        let (method, path) = (method.to_owned(), path.to_owned());
+        let mut length = 0;
+        let mut marker = false;
+        loop {
+            line.clear();
+            if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
+                break;
+            }
+            if let Some((name, value)) = line.split_once(':') {
+                if name.eq_ignore_ascii_case("content-length") {
+                    length = value.trim().parse().map_err(std::io::Error::other)?;
+                }
+                marker |= name.eq_ignore_ascii_case("X-ExplorerKit-App-Navigation");
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        let html = match path.as_str() {
+            "/policy" => POLICY,
+            "/allowed" => {
+                "<script>window.marker='live';parent.document.title='frame allowed'</script>"
+            }
+            "/closing" => CLOSING,
+            "/unanswered" => "<script>onload=()=>confirm('unfinished')</script>",
+            _ => HTML,
+        };
+        requests.lock().unwrap().push(Request {
+            method,
+            path,
+            body,
+            marker,
+        });
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len())
+    }
+
+    fn serve_page() -> std::io::Result<(String, Requests)> {
         let server = TcpListener::bind(("127.0.0.1", 0))?;
         let url = format!("http://{}", server.local_addr()?);
+        let requests = Requests::default();
+        let log = Arc::clone(&requests);
         thread::spawn(move || {
-            for mut stream in server.incoming().flatten() {
+            for stream in server.incoming().flatten() {
                 // Chromium may open a second, speculative connection before sending a request.
-                thread::spawn(move || -> std::io::Result<()> {
-                    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
-                    for line in BufReader::new(&stream).lines() {
-                        if line?.is_empty() {
-                            break;
-                        }
-                    }
-                    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{HTML}", HTML.len())
-                });
+                let log = Arc::clone(&log);
+                thread::spawn(move || respond(stream, log));
             }
         });
-        Ok(url)
+        Ok((url, requests))
     }
 
     fn viewport(x: i32, y: i32, width: u32, height: u32) -> SurfaceViewport {
@@ -67,35 +146,63 @@ mod page {
         )
     }
 
+    fn pump(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        view: WebViewHandle,
+        events: &mut Vec<HostEvent>,
+    ) -> Result<(), Box<dyn Error>> {
+        let mut msg = MSG::default();
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        sdk.perform_all_updates()?;
+        for event in sdk.drain_events() {
+            assert_eq!(event.webview, view, "event from retired view");
+            println!("{view:?} {:?}", event.event);
+            events.push(event.event);
+        }
+        Ok(())
+    }
+
+    fn wait_event(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        view: WebViewHandle,
+        events: &mut Vec<HostEvent>,
+        expected: &str,
+        matches: impl Fn(&HostEvent) -> bool,
+    ) -> Result<HostEvent, Box<dyn Error>> {
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            if let Some(index) = events.iter().position(&matches) {
+                return Ok(events.remove(index));
+            }
+            if Instant::now() >= until {
+                return Err(
+                    format!("timed out waiting for {expected}; observed {events:?}").into(),
+                );
+            }
+            pump(sdk, view, events)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn wait_title(
         sdk: &mut Runtime<WindowsWebView2Host>,
         view: WebViewHandle,
+        events: &mut Vec<HostEvent>,
         expected: &str,
     ) -> Result<(), Box<dyn Error>> {
-        let until = Instant::now() + Duration::from_secs(15);
-        loop {
-            let mut msg = MSG::default();
-            unsafe {
-                while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-            }
-            sdk.perform_all_updates()?;
-            for event in sdk.drain_events() {
-                assert_eq!(event.webview, view, "event from retired view");
-                if let HostEvent::PageTitleChanged { title: Some(title) } = event.event {
-                    println!("{view:?} DOM {title}");
-                    if title == expected {
-                        return Ok(());
-                    }
-                }
-            }
-            if Instant::now() >= until {
-                return Err(format!("timed out waiting for {expected}").into());
-            }
-            thread::sleep(Duration::from_millis(5));
-        }
+        wait_event(
+            sdk,
+            view,
+            events,
+            expected,
+            |event| matches!(event, HostEvent::PageTitleChanged {title: Some(title)} if title == expected),
+        )?;
+        Ok(())
     }
 
     fn renderer(parent: HWND) -> Result<HWND, Box<dyn Error>> {
@@ -150,8 +257,183 @@ mod page {
         Ok(())
     }
 
+    fn click(child: HWND) -> windows::core::Result<()> {
+        let point = LPARAM((20 << 16) | 20);
+        unsafe {
+            PostMessageW(Some(child), WM_MOUSEMOVE, WPARAM(0), point)?;
+            PostMessageW(Some(child), WM_LBUTTONDOWN, WPARAM(1), point)?;
+            PostMessageW(Some(child), WM_LBUTTONUP, WPARAM(0), point)?;
+        }
+        Ok(())
+    }
+
+    fn navigation(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        view: WebViewHandle,
+        events: &mut Vec<HostEvent>,
+        expected: &str,
+    ) -> Result<String, Box<dyn Error>> {
+        match wait_event(sdk, view, events, expected, |event| {
+            matches!(event, HostEvent::NavigationRequested { .. })
+        })? {
+            HostEvent::NavigationRequested { navigation_id, url } => {
+                assert_eq!(url, expected);
+                Ok(navigation_id)
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn check_policy(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        session: SessionHandle,
+        parent: HWND,
+        url: &str,
+        requests: &Requests,
+    ) -> Result<(), Box<dyn Error>> {
+        let initial = viewport(12, 20, 480, 320);
+        let view = sdk.create_webview(session)?;
+        let mut events = Vec::new();
+        // This path also exercises an explicit app URL queued before attach.
+        sdk.load_url(view, format!("{url}/policy"))?;
+        sdk.attach_surface_with_viewport(view, HostSurface::new("page"), initial)?;
+        wait_title(sdk, view, &mut events, "policy ready")?;
+        let child = renderer(parent)?;
+        click(child)?;
+        let allow = navigation(sdk, view, &mut events, &format!("{url}/allowed"))?;
+        assert!(!requests
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.path == "/allowed"));
+        sdk.resolve_navigation_request(view, &allow, true)?;
+        wait_title(sdk, view, &mut events, "frame allowed")?;
+        assert!(sdk.resolve_navigation_request(view, &allow, false).is_err());
+        click(child)?;
+        let deny = navigation(sdk, view, &mut events, &format!("{url}/denied"))?;
+        sdk.resolve_navigation_request(view, &deny, false)?;
+        click(child)?;
+        wait_title(
+            sdk,
+            view,
+            &mut events,
+            "frame after deny /allowed live true",
+        )?;
+
+        click(child)?;
+        for (kind, message, confirmed, value) in [
+            (SimpleDialogKind::Alert, "notice", true, None),
+            (SimpleDialogKind::Confirm, "accept?", true, None),
+            (SimpleDialogKind::Confirm, "decline?", false, None),
+            (SimpleDialogKind::Prompt, "edit?", true, Some("replacement")),
+            (SimpleDialogKind::Prompt, "cancel?", false, None),
+        ] {
+            let event = wait_event(sdk, view, &mut events, message, |e| {
+                matches!(e, HostEvent::SimpleDialogRequested { .. })
+            })?;
+            let HostEvent::SimpleDialogRequested {
+                dialog_id,
+                kind: actual_kind,
+                message: actual_message,
+                default_value,
+            } = event
+            else {
+                unreachable!()
+            };
+            assert_eq!(actual_kind, kind);
+            assert_eq!(actual_message, message);
+            assert_eq!(
+                default_value.as_deref(),
+                (kind == SimpleDialogKind::Prompt).then_some("seed")
+            );
+            sdk.resolve_simple_dialog(view, &dialog_id, confirmed, value)?;
+            assert!(sdk
+                .resolve_simple_dialog(view, &dialog_id, confirmed, value)
+                .is_err());
+        }
+        wait_title(
+            sdk,
+            view,
+            &mut events,
+            "dialogs true false replacement true",
+        )?;
+        // Discard prior load observations before the page navigates to its blob.
+        events.retain(|e| !matches!(e, HostEvent::LoadStatusChanged { .. }));
+        click(child)?;
+        wait_event(
+            sdk,
+            view,
+            &mut events,
+            "blob URL",
+            |e| matches!(e, HostEvent::UrlChanged {url} if url.starts_with("blob:")),
+        )?;
+        for expected in [LoadStatusKind::Started, LoadStatusKind::Complete] {
+            wait_event(
+                sdk,
+                view,
+                &mut events,
+                "blob load status",
+                |e| matches!(e, HostEvent::LoadStatusChanged {status} if *status==expected),
+            )?;
+        }
+        wait_title(sdk, view, &mut events, "blob landed")?;
+        assert!(!events
+            .iter()
+            .any(|e| matches!(e, HostEvent::NavigationRequested { .. })));
+        sdk.load_url(view, format!("{url}/unanswered"))?;
+        let dialog = wait_event(
+            sdk,
+            view,
+            &mut events,
+            "unanswered confirm",
+            |e| matches!(e, HostEvent::SimpleDialogRequested {kind: SimpleDialogKind::Confirm, message, ..} if message == "unfinished"),
+        )?;
+        let HostEvent::SimpleDialogRequested { dialog_id, .. } = dialog else {
+            unreachable!()
+        };
+        sdk.destroy_webview(view)?;
+        events.clear();
+        pump(sdk, view, &mut events)?;
+        assert_eq!(
+            events,
+            [HostEvent::SimpleDialogDismissed {
+                dialog_id: dialog_id.clone()
+            }]
+        );
+        assert!(sdk
+            .resolve_simple_dialog(view, &dialog_id, true, None)
+            .is_err());
+
+        let closing = sdk.create_webview(session)?;
+        events.clear();
+        sdk.attach_surface_with_viewport(closing, HostSurface::new("page"), initial)?;
+        sdk.load_url(closing, format!("{url}/closing"))?;
+        let retired = navigation(sdk, closing, &mut events, &format!("{url}/retired"))?;
+        click(renderer(parent)?)?;
+        wait_event(sdk, closing, &mut events, "native close", |e| {
+            matches!(e, HostEvent::Closed)
+        })?;
+        pump(sdk, closing, &mut events)?;
+        assert!(!events.contains(&HostEvent::Closed));
+        assert!(sdk
+            .resolve_navigation_request(closing, retired, true)
+            .is_err());
+        assert!(sdk.load_url(closing, url).is_err());
+        assert!(unsafe { GetWindow(parent, GW_CHILD) }.is_err());
+        let wire = requests.lock().unwrap();
+        let allowed: Vec<_> = wire.iter().filter(|r| r.path == "/allowed").collect();
+        assert_eq!(allowed.len(), 1);
+        assert_eq!(allowed[0].method, "POST");
+        assert_eq!(allowed[0].body, b"token=a+b%26c");
+        assert!(!wire
+            .iter()
+            .any(|r| r.path == "/denied" || r.path == "/retired" || r.marker));
+        println!("Loopback received the allowed frame POST once with token=a+b%26c, no denied or retired POSTs, and no app navigation marker");
+        Ok(())
+    }
+
     pub(super) fn run() -> Result<(), Box<dyn Error>> {
-        let url = serve_page()?;
+        let (url, requests) = serve_page()?;
         let folder = std::env::temp_dir().join(format!(
             "explorerkit-webview2-test-{}-{}",
             std::process::id(),
@@ -221,27 +503,56 @@ mod page {
         let session = sdk.create_session();
         let mut previous = None;
         for name in ["first", "reopened"] {
+            let mut events = Vec::new();
             let view = sdk.create_webview(session)?;
             assert_ne!(Some(view), previous);
+            // The previous attachment warmed the environment. Interrupt only the new
+            // controller, then let the same view retry while COM completions are pumped.
+            if previous.is_some() {
+                const QUIT_CODE: i32 = 37;
+                unsafe { PostQuitMessage(QUIT_CODE) };
+                let error = sdk
+                    .attach_surface_with_viewport(view, HostSurface::new("page"), initial)
+                    .expect_err("WM_QUIT must interrupt controller creation");
+                assert!(error.to_string().contains("WM_QUIT"), "{error}");
+                let mut quit = MSG::default();
+                // PostQuitMessage synthesizes WM_QUIT after higher-priority queued work.
+                let until = Instant::now() + Duration::from_secs(3);
+                loop {
+                    if unsafe { PeekMessageW(&mut quit, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        if quit.message == WM_QUIT {
+                            break;
+                        }
+                        unsafe {
+                            let _ = TranslateMessage(&quit);
+                            DispatchMessageW(&quit);
+                        }
+                    } else {
+                        thread::sleep(Duration::from_millis(2));
+                    }
+                    assert!(
+                        Instant::now() < until,
+                        "interrupted attach swallowed WM_QUIT"
+                    );
+                }
+                assert_eq!((quit.message, quit.wParam.0), (WM_QUIT, QUIT_CODE as usize));
+                assert!(unsafe { GetWindow(parent, GW_CHILD) }.is_err());
+                println!("Controller attach interrupted; parent has no mount, outer loop received WM_QUIT({QUIT_CODE})");
+            }
             sdk.attach_surface_with_viewport(view, HostSurface::new("page"), initial)?;
             sdk.load_url(view, format!("{url}/{name}"))?;
-            wait_title(&mut sdk, view, &format!("/{name} 480x320"))?;
+            wait_title(&mut sdk, view, &mut events, &format!("/{name} 480x320"))?;
             check_bounds(parent, initial)?;
             sdk.update_surface_viewport(view, resized)?;
-            wait_title(&mut sdk, view, &format!("/{name} 240x160"))?;
+            wait_title(&mut sdk, view, &mut events, &format!("/{name} 240x160"))?;
             check_bounds(parent, resized)?;
             let child = renderer(parent)?;
-            let point = LPARAM((20 << 16) | 20);
-            unsafe {
-                PostMessageW(Some(child), WM_MOUSEMOVE, WPARAM(0), point)?;
-                PostMessageW(Some(child), WM_LBUTTONDOWN, WPARAM(1), point)?;
-                PostMessageW(Some(child), WM_LBUTTONUP, WPARAM(0), point)?;
-            }
-            wait_title(&mut sdk, view, &format!("/{name} click true"))?;
+            click(child)?;
+            wait_title(&mut sdk, view, &mut events, &format!("/{name} click true"))?;
             unsafe {
                 PostMessageW(Some(child), WM_CHAR, WPARAM(b'K' as usize), LPARAM(1))?;
             }
-            wait_title(&mut sdk, view, &format!("/{name} text K"))?;
+            wait_title(&mut sdk, view, &mut events, &format!("/{name} text K"))?;
             sdk.destroy_webview(view)?;
             assert!(
                 unsafe { GetWindow(parent, GW_CHILD) }.is_err(),
@@ -254,6 +565,7 @@ mod page {
             println!("{view:?} destroyed while attached; application parent has no child");
             previous = Some(view);
         }
+        check_policy(&mut sdk, session, parent, &url, &requests)?;
         sdk.shutdown()?;
         unsafe {
             DestroyWindow(parent)?;

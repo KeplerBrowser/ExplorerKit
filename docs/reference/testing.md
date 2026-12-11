@@ -19,7 +19,11 @@ cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features 
 
 The loopback page reports its dimensions, click and typed text through its
 document title. The fixture destroys each view while attached and reuses the
-app window for a fresh handle. For unattended use, build with `--no-run` and
+app window for a fresh handle. The fixture also exercises network document
+decisions, page dialogs, local document loading and native close.
+Check the selected Windows dependency graph with
+`cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --target x86_64-pc-windows-msvc`.
+For unattended use, build with `--no-run` and
 launch the resulting test executable on a separate Win32 desktop. Check the
 process exit code as well as the shutdown message.
 

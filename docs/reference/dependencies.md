@@ -107,7 +107,7 @@ dependency keeps its own license. The main ones:
 | Project | License | Used for |
 | --- | --- | --- |
 | [Servo](https://servo.org) | MPL-2.0 | The web engine |
-| [WRY](https://github.com/tauri-apps/wry) | MIT or Apache-2.0 | System web views on Windows |
+| [webview2-com](https://crates.io/crates/webview2-com) | MIT | Rust bindings to the Windows WebView2 runtime |
 | [surfman](https://github.com/servo/surfman) | MIT, Apache-2.0, or MPL-2.0 | GPU surfaces |
 | [raw-window-handle](https://github.com/rust-windowing/raw-window-handle) | MIT, Apache-2.0, or Zlib | Native window handles |
 
