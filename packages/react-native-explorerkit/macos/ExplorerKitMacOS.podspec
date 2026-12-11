@@ -17,7 +17,7 @@ Pod::Spec.new do |s|
   s.frameworks   = "AppKit"
 
   if ENV["EXPLORERKIT_BUILD_FROM_SOURCE"] == "1"
-    s.vendored_frameworks = "../.explorerkit-source/current/ExplorerKit.xcframework"
+    s.vendored_frameworks = "../.explorerkit-source/current/ExplorerKitFFI.xcframework"
   else
     s.dependency "ExplorerKitMacOSBinary", package["version"]
   end

@@ -172,7 +172,7 @@ function sourceIdentity(sourceRoot, packageVersion) {
   const sourceManifestPath = join(sourceRoot, 'crates/Cargo.toml');
   const sourceHeaderPath = join(
     sourceRoot,
-    'crates/explorerkit-ffi/include/explorerkit_desktop_private.h'
+    'crates/explorerkit-ffi/include/ExplorerKitFFI.h'
   );
   const sourceBuilder = join(
     sourceRoot,
@@ -279,12 +279,12 @@ function stageFramework(sourceFramework, identity) {
         '--extattr',
         '--acl',
         sourceFramework,
-        join(nextOutput, 'ExplorerKit.xcframework'),
+        join(nextOutput, 'ExplorerKitFFI.xcframework'),
       ],
       { stdio: 'inherit' }
     );
     verifyXCFramework(
-      join(nextOutput, 'ExplorerKit.xcframework'),
+      join(nextOutput, 'ExplorerKitFFI.xcframework'),
       'inherit'
     );
     writeFileSync(
@@ -347,7 +347,7 @@ function main() {
     sourceRoot,
     packageVersion
   );
-  const stagedFramework = join(currentOutput, 'ExplorerKit.xcframework');
+  const stagedFramework = join(currentOutput, 'ExplorerKitFFI.xcframework');
   if (
     sameIdentity(readCurrentIdentity(), identity) &&
     isValidXCFramework(stagedFramework)
@@ -372,7 +372,7 @@ function main() {
     const builtFramework = join(
       artifactDirectory,
       'stage',
-      'ExplorerKit.xcframework'
+      'ExplorerKitFFI.xcframework'
     );
     accessSync(join(builtFramework, 'Info.plist'), constants.R_OK);
     stageFramework(builtFramework, identity);

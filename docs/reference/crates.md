@@ -43,7 +43,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
-| `explorerkit-ffi` | A private C boundary that lets the React Native macOS adapter create, attach, command, update, drain, and destroy a Rust-owned Servo host | View ownership, React Native APIs, or any stable ABI promise |
+| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. On macOS it runs Servo views; the React Native macOS adapter uses it | React Native APIs, system WebKit views (refused as unsupported), or any stable ABI promise |
 | `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
@@ -167,6 +167,7 @@ notice.
 | Android native library | `explorerkit_host_android` (`libexplorerkit_host_android.so`) |
 | Android Gradle project | `:explorerkit-host-android` |
 | iOS binary | `ExplorerKitController.xcframework` (`libexplorerkit_controller_ffi.a`) |
+| macOS binary | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`) |
 | CocoaPods pod (iOS) | `ExplorerKit` |
 | CocoaPods pod (macOS, repository only) | `ExplorerKitMacOS` |
 | npm package | `react-native-explorerkit` |

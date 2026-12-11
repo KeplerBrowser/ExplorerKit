@@ -182,7 +182,7 @@ React Native on iOS
 
 React Native on macOS (prototype)
   → react-native-explorerkit (macos/ExplorerView.mm)
-  → explorerkit-ffi (private C boundary)
+  → explorerkit-ffi (ExplorerKitFFI: runtime and view handles)
   → explorerkit + explorerkit-embedder
   → Servo
 ```
@@ -223,7 +223,7 @@ crates/                          Rust crates (one Cargo workspace)
   explorerkit-embedder/             Shared core and Servo integration
   explorerkit-host/                 Host-neutral surface types
   explorerkit-host-android/         Android host (Rust) and its Gradle module
-  explorerkit-ffi/                  Private C boundary for React Native macOS
+  explorerkit-ffi/                  ExplorerKitFFI: runtime and view handles
   explorerkit-controller-ffi/       Servo-free controller for iOS
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages
