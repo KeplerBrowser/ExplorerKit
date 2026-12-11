@@ -35,7 +35,7 @@ flowchart TD
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
   runtime -. "iOS: Rust apps" .-> webkit
-  runtime -. "Linux: per view on X11" .-> webkit
+  runtime -. "Linux: per view on X11 or Wayland" .-> webkit
   runtime -. "Windows: standalone host" .-> webview2((WebView2))
   controller -. "iOS: portable controller" .-> webkit
 ```
@@ -46,7 +46,8 @@ to compile and, when both are included, choose per view. See
 [macOS build selection](docs/reference/macos-system-webview.md#set-up).
 Linux apps can also [choose per view](docs/platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime)
 when their runtime supports both engines, or use the standalone WebKitGTK
-host. Windows apps can use Servo or create a standalone
+host on X11. Linux Wayland hosts can composite WebKitGTK frames in the app.
+Windows apps can use Servo or create a standalone
 [WebView2 host](docs/platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
 Android uses Servo. On iOS, the
 portable Rust controller drives `WKWebView`. A Rust iOS app can run system
@@ -60,7 +61,7 @@ WebKit views under `Runtime` with `IosViewHost`. See
 | **Your app** | Windows, tabs, menus, toolbars, layout, the event loop, and how prompts look | Your code |
 | **Adapter** | Native views and handles, input translation, threads, presenting UI, native completion objects | `packages/react-native-explorerkit`, `crates/explorerkit-host-android/android`, `crates/explorerkit-ffi` |
 | **Core** | Command names and validation, request IDs, pending prompts, answer checking, web view and surface lifetimes | `crates/explorerkit-embedder`, `crates/explorerkit`, `crates/explorerkit-host` |
-| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, WebKitGTK on Linux X11, and WebView2 on Windows |
+| **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, WebKitGTK on Linux, and WebView2 on Windows |
 
 ## Principles
 
@@ -73,8 +74,8 @@ accepted design decision first.
 
 2. **Servo first; the system web view is a compatibility layer.** Each web
    view runs on Servo or, where a platform offers the compatibility layer, on
-   the platform's own web view. Native Rust apps on macOS and Linux X11
-   choose the engine at view creation, and ExplorerKit never switches on its own. The
+   the platform's own web view. Native Rust apps on macOS and Linux choose the
+   engine at view creation, and ExplorerKit never switches on its own. The
    compatibility layer lets apps ship while Servo matures; it is not a second
    engine to design for.
 

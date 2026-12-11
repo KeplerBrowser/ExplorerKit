@@ -13,7 +13,7 @@ use std::fmt;
 #[cfg(feature = "servo")]
 use webrender_api::units::{DeviceIntPoint, DeviceIntRect, DeviceIntSize};
 
-/// RGBA pixels read from one CPU-offscreen Servo frame.
+/// Owned RGBA pixels from an offscreen frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SurfaceFrameImage {
     width: u32,
@@ -22,6 +22,15 @@ pub struct SurfaceFrameImage {
 }
 
 impl SurfaceFrameImage {
+    #[cfg(all(feature = "linux-system-webview", target_os = "linux"))]
+    pub(crate) fn from_rgba(width: u32, height: u32, rgba: Vec<u8>) -> Self {
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
     /// Returns the image width in physical pixels.
     pub fn width(&self) -> u32 {
         self.width

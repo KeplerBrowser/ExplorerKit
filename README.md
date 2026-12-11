@@ -65,7 +65,7 @@ reports, and [How it works](ARCHITECTURE.md) covers the layers and the rules.
 | Platform | Engine today | Status |
 | --- | --- | --- |
 | macOS: Rust | Servo or the system web view (`WKWebView`), chosen per view | 🧪 Experimental |
-| Linux X11: Rust | The system web view (WebKitGTK), or Servo per view¹ | 🧪 Experimental |
+| Linux (X11 and Wayland): Rust | Servo or the system web view (WebKitGTK), chosen per view¹ | 🧪 Experimental |
 | Android: Kotlin or React Native | Servo | 🧪 Experimental |
 | iOS: React Native | The system web view (`WKWebView`)² | 🧪 Experimental |
 | Windows: Rust | The system web view (WebView2), in a standalone host | 🧪 Experimental |
@@ -73,8 +73,8 @@ reports, and [How it works](ARCHITECTURE.md) covers the layers and the rules.
 | macOS: React Native | Servo | 🔬 Prototype, not supported |
 
 ¹ A Linux app can [mix Servo and WebKitGTK views](docs/platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime)
-in one runtime. [What works where](docs/reference/capabilities.md#linux-webkitgtk)
-says which of them have been tested.
+in one runtime. On Wayland, use the [opt-in composited host](docs/platforms/desktop.md#composite-webkitgtk-on-native-wayland).
+See [What works where](docs/reference/capabilities.md#linux-webkitgtk) for the supported capabilities.
 
 ² Apple requires WebKit for most iOS apps, and Servo doesn't support iOS
 yet. On iOS, ExplorerKit keeps the same `<ExplorerView>` API and the same Rust

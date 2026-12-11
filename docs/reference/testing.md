@@ -119,6 +119,20 @@ program name, check for the persistent cookie and a local storage marker.
 When a change affects storage locations, first write the marker on the base
 revision and verify it remains readable after updating.
 
+## Linux Wayland WebKitGTK
+
+Run the [Wayland mixed host](../platforms/desktop.md#composite-webkitgtk-on-native-wayland)
+under a native compositor with XWayland disabled and `DISPLAY` unset. Render
+a Servo page through a dedicated Wayland EGL backing surface while a WebKitGTK
+page presents frames to the same host. Check viewport dimensions and target
+the newly exposed part of a resized WebKitGTK text field. Submit the focus,
+pointer press and release, and all key transitions through Runtime. Repeat
+with fresh fields during ordinary CPU load. Assert that focus precedes the
+first key, the field receives the exact text, and the trusted click and each
+key pair are delivered once. WebKit may emit DOM `click` after the first key.
+Detach or destroy the WebKitGTK view, verify frame delivery stops and Servo
+stays live, and repeat the X11 native control.
+
 ## macOS WebKit automation
 
 The durable native test exercises the public Rust API and standard driver

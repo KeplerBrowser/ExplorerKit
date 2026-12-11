@@ -8,7 +8,7 @@ and layout. ExplorerKit draws pages into the surface you provide.
 | --- | --- |
 | macOS | Tested: whole windows, child views in a layout, several views, GPU frame export, and system WebKit views |
 | Windows | Should build through `winit`, but not verified: no CI or recorded build yet. |
-| Linux | [WebKitGTK in an app-owned X11 window](#embed-a-webkitgtk-page-on-linux-x11) |
+| Linux | [WebKitGTK in an app-owned X11 window](#embed-a-webkitgtk-page-on-linux-x11) or [composited on Wayland](#composite-webkitgtk-on-native-wayland) |
 
 ## Add ExplorerKit with Servo
 
@@ -241,6 +241,53 @@ runtime libraries when using the mixed feature.
 profile. The mixed host uses the same WebKitGTK storage as the standalone
 host. The Runtime session and Servo directory do not partition WebKitGTK
 cookies or local storage.
+
+## Composite WebKitGTK on native Wayland
+
+Enable `linux-system-webview` and use the mixed host on the app's GTK UI
+thread. GTK must select Wayland. This mode runs without XWayland.
+
+```rust
+let host = LinuxViewHost::new_with_wayland_webkit(
+    servo_delegate,
+    servo_options,
+    move |view, surface, viewport, image| {
+        canvas.replace_webkit_frame(view, surface, viewport, image);
+    },
+);
+let mut runtime = Runtime::new(host);
+let session = runtime.create_session();
+let page = runtime.create_webview_with_options(
+    session,
+    LinuxWebViewOptions::new(LinuxWebViewKind::SystemWebView),
+)?;
+runtime.attach_surface_with_viewport(page, HostSurface::new("page"), viewport)?;
+runtime.load_url(page, "https://example.com")?;
+```
+
+The callback receives an owned, tightly packed RGBA8 image in physical
+viewport pixels after GTK has produced damage. Retain the latest image for
+the canvas and discard it when detaching, destroying, or retiring the view.
+Call `perform_all_updates` regularly on the owning thread. The callback
+must not reenter the Runtime. After resizing, hit-test the new geometry when
+the matching viewport has presented a frame.
+
+The app owns hit testing and focus. After attaching, send focus transitions,
+pointer motion and button press/release, and logical key press/release in
+order with `dispatch_input_event`. Send pointer positions in view-local
+physical pixels. Send blur when focus leaves the page. Key presses target
+the attached, focused view. WebKit controls the timing of DOM events, so the
+field can receive its first key after `focusin` and before DOM `click`.
+
+For Servo's `OffscreenSurface::new`, supply a dedicated app-owned Wayland
+drawable and its display handle. The drawable can use the app's existing
+Wayland connection. Keep the handles valid through detach or destroy.
+Read the Servo frame in `SurfaceDelegate::present_frame` with
+`SurfaceFrame::read_rgba` and composite it in the same canvas.
+
+WebKitGTK uses software drawing for these CPU frames. Managed children,
+wheel forwarding, physical key identity and IME composition are outside
+this mode. Ordinary views keep the same browsing context rules as on X11.
 
 ## Accept page-created WebKitGTK views on Linux X11
 

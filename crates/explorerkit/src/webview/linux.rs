@@ -33,6 +33,10 @@ use crate::{
 
 mod children;
 mod javascript;
+#[cfg(feature = "linux-system-webview")]
+mod wayland;
+#[cfg(feature = "linux-system-webview")]
+use wayland::{FrameSink, WaylandSlot};
 
 pub use children::X11NewWebViewDestination;
 use children::{ChildRequests, DestinationHandler, NewWebViewHandler, PendingChildren};
@@ -51,15 +55,25 @@ pub use mixed::{LinuxViewHost, LinuxWebViewKind, LinuxWebViewOptions};
 
 /// A WebKitGTK runtime host for app-owned X11 windows.
 pub struct LinuxX11ViewHost {
-    parent_for_surface: Rc<SurfaceParent>,
-    display: gdk::Display,
-    connection: Rc<RustConnection>,
-    root: Window,
+    placement: Placement,
     views: HashMap<WebViewHandle, NativeView>,
     web_context: Option<WebContext>,
     pending_children: Rc<PendingChildren>,
     registrar: Option<WebViewRegistrar>,
     destination_handler: Option<Rc<DestinationHandler>>,
+}
+
+enum Placement {
+    X11(X11Placement),
+    #[cfg(feature = "linux-system-webview")]
+    Wayland(Rc<RefCell<FrameSink>>),
+}
+
+struct X11Placement {
+    parent_for_surface: Rc<SurfaceParent>,
+    display: gdk::Display,
+    connection: Rc<RustConnection>,
+    root: Window,
 }
 
 impl LinuxX11ViewHost {
@@ -84,27 +98,33 @@ impl LinuxX11ViewHost {
     }
 
     fn from_parent_resolver(parent_for_surface: Rc<SurfaceParent>) -> Result<Self, HostError> {
-        if gtk::is_initialized() && !gtk::is_initialized_main_thread() {
-            return Err(host_error("the host must run on the GTK UI thread"));
-        }
-        gtk::init().map_err(host_error)?;
-        let display = gdk::Display::default()
-            .filter(|display| display.backend().is_x11())
-            .ok_or_else(|| host_error("an X11 display is required"))?;
+        let display = gtk_display(gdk::Backend::X11)?;
         let (connection, screen) =
             x11rb::connect(Some(display.name().as_str())).map_err(host_error)?;
         let root = connection.setup().roots[screen].root;
-        Ok(Self {
+        Ok(Self::with_placement(Placement::X11(X11Placement {
             parent_for_surface,
             display,
             connection: Rc::new(connection),
             root,
+        })))
+    }
+
+    #[cfg(feature = "linux-system-webview")]
+    fn from_wayland(present: Rc<RefCell<FrameSink>>) -> Result<Self, HostError> {
+        gtk_display(gdk::Backend::Wayland)?;
+        Ok(Self::with_placement(Placement::Wayland(present)))
+    }
+
+    fn with_placement(placement: Placement) -> Self {
+        Self {
+            placement,
             views: HashMap::new(),
             web_context: None,
             pending_children: Rc::default(),
             registrar: None,
             destination_handler: None,
-        })
+        }
     }
 
     /// Supplies an app-owned X11 surface for each accepted child request.
@@ -152,6 +172,12 @@ impl LinuxX11ViewHost {
                         if view.closed.get() {
                             Vec::new()
                         } else {
+                            #[cfg(feature = "linux-system-webview")]
+                            if let (Placement::Wayland(sink), ViewSlot::Wayland(slot)) =
+                                (&self.placement, &mut view.slot)
+                            {
+                                slot.present(handle, sink);
+                            }
                             view.drain_events()
                         }
                     })
@@ -183,16 +209,24 @@ impl Host for LinuxX11ViewHost {
         _session: SessionHandle,
         webview: WebViewHandle,
     ) -> Result<(), HostError> {
-        let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
-        let requests = ChildRequests::new(self, webview);
+        let (slot, requests) = match &self.placement {
+            Placement::X11(x11) => (
+                ViewSlot::X11(X11Slot::new(x11.connection.clone(), x11.display.clone())?),
+                Some(ChildRequests::new(self, x11, webview)),
+            ),
+            #[cfg(feature = "linux-system-webview")]
+            Placement::Wayland(_) => (ViewSlot::Wayland(WaylandSlot::new()), None),
+        };
         let context = match self.web_context.take() {
             Some(context) => context,
             None => browsing_context()?,
         };
         let page = WebView::builder().web_context(&context);
         self.web_context = Some(context);
-        self.views
-            .insert(webview, NativeView::new(page, slot, requests, false));
+        self.views.insert(
+            webview,
+            NativeView::new(page, slot, webview, self.registrar.clone(), requests, false),
+        );
         Ok(())
     }
 
@@ -219,10 +253,21 @@ impl Host for LinuxX11ViewHost {
         surface: &HostSurface,
         viewport: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
-        let parent = (self.parent_for_surface)(surface)
-            .ok_or_else(|| host_error("surface has no X11 parent"))?;
-        let view = self.view(webview)?;
-        view.attach(parent, viewport)?;
+        match &self.placement {
+            Placement::X11(x11) => {
+                let parent = (x11.parent_for_surface)(surface)
+                    .ok_or_else(|| host_error("surface has no X11 parent"))?;
+                self.view(webview)?.attach_x11(parent, viewport)?;
+            }
+            #[cfg(feature = "linux-system-webview")]
+            Placement::Wayland(_) => {
+                let view = self.view(webview)?;
+                view.slot
+                    .wayland_mut()
+                    .attach(&view.page, surface, viewport)?;
+                view.viewport.set(Some(viewport));
+            }
+        }
         Ok(Vec::new())
     }
 
@@ -235,10 +280,25 @@ impl Host for LinuxX11ViewHost {
         let viewport = view
             .viewport
             .get()
-            .ok_or_else(|| host_error("webview has no attached X11 surface"))?
-            .with_size(size);
-        view.resize(X11Bounds::try_from(viewport)?)?;
-        view.viewport.set(Some(viewport));
+            .ok_or_else(|| host_error("webview has no attached surface"))?;
+        view.set_viewport(viewport.with_size(size), None)?;
+        Ok(Vec::new())
+    }
+
+    #[cfg(feature = "linux-system-webview")]
+    fn set_surface_scale_factor(
+        &mut self,
+        webview: WebViewHandle,
+        scale_factor: f32,
+    ) -> Result<Vec<HostEvent>, HostError> {
+        if matches!(self.placement, Placement::Wayland(_)) {
+            let view = self.view(webview)?;
+            let viewport = view
+                .viewport
+                .get()
+                .ok_or_else(|| wayland::error("no attached surface"))?;
+            view.set_viewport(viewport.with_scale_factor(scale_factor), Some(viewport))?;
+        }
         Ok(Vec::new())
     }
 
@@ -248,21 +308,29 @@ impl Host for LinuxX11ViewHost {
         viewport: SurfaceViewport,
         previous_viewport: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
-        let view = self.view(webview)?;
-        if viewport.origin != previous_viewport.origin || viewport.size != previous_viewport.size {
-            view.resize(X11Bounds::try_from(viewport)?)?;
-        }
-        view.viewport.set(Some(viewport));
+        self.view(webview)?
+            .set_viewport(viewport, Some(previous_viewport))?;
         Ok(Vec::new())
     }
 
     fn detach_surface(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
-        let root = self.root;
-        let view = self.view(webview)?;
-        view.slot.widget.hide();
-        view.slot.display.sync();
-        view.slot.reparent(root, 0, 0)?;
-        view.viewport.set(None);
+        match &self.placement {
+            Placement::X11(x11) => {
+                let root = x11.root;
+                let view = self.view(webview)?;
+                let slot = view.slot.x11();
+                slot.widget.hide();
+                slot.display.sync();
+                slot.reparent(root, 0, 0)?;
+                view.viewport.set(None);
+            }
+            #[cfg(feature = "linux-system-webview")]
+            Placement::Wayland(_) => {
+                let view = self.view(webview)?;
+                view.slot.wayland_mut().detach(&view.page);
+                view.viewport.set(None);
+            }
+        }
         Ok(Vec::new())
     }
 
@@ -276,6 +344,10 @@ impl Host for LinuxX11ViewHost {
                 self.set_new_webview_handler(webview, None)?;
                 Ok(Vec::new())
             }
+            #[cfg(feature = "linux-system-webview")]
+            PopupRequestPolicy::ManagedChild if matches!(self.placement, Placement::Wayland(_)) => {
+                Err(wayland::error("managed children are unsupported"))
+            }
             PopupRequestPolicy::ManagedChild => Err(host_error(
                 "use the per-view new webview handler for WebKitGTK children",
             )),
@@ -287,6 +359,10 @@ impl Host for LinuxX11ViewHost {
         webview: WebViewHandle,
         handler: Option<Rc<NewWebViewHandler>>,
     ) -> Result<(), HostError> {
+        #[cfg(feature = "linux-system-webview")]
+        if handler.is_some() && matches!(self.placement, Placement::Wayland(_)) {
+            return Err(wayland::error("managed children are unsupported"));
+        }
         if handler.is_some() && self.destination_handler.is_none() {
             return Err(host_error("no X11 child destination handler is installed"));
         }
@@ -333,9 +409,16 @@ impl Host for LinuxX11ViewHost {
 
     fn dispatch_input_event(
         &mut self,
-        _webview: WebViewHandle,
-        _event: &HostInputEvent,
+        webview: WebViewHandle,
+        event: &HostInputEvent,
     ) -> Result<Vec<HostEvent>, HostError> {
+        #[cfg(feature = "linux-system-webview")]
+        if matches!(self.placement, Placement::Wayland(_)) {
+            let view = self.view(webview)?;
+            view.slot.wayland_mut().dispatch(&view.page, event)?;
+            return Ok(Vec::new());
+        }
+        let _ = (webview, event);
         Err(host_error("synthetic input is unsupported by this host"))
     }
 
@@ -346,17 +429,7 @@ impl Host for LinuxX11ViewHost {
     fn perform_updates(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
         self.view(webview)?;
         pump_gtk();
-        let view = self
-            .views
-            .get_mut(&webview)
-            .expect("view was present before GTK");
-        let events = if view.closed.get() {
-            Vec::new()
-        } else {
-            view.drain_events()
-        };
-        self.collect_children();
-        Ok(events)
+        self.drain_updates(&[webview]).remove(0).1
     }
 
     fn perform_all_updates(
@@ -382,7 +455,7 @@ struct NativeView {
     closed: Rc<Cell<bool>>,
     evaluations: javascript::Evaluations,
     page: WebView,
-    slot: X11Slot,
+    slot: ViewSlot,
     events: Rc<RefCell<Vec<HostEvent>>>,
     viewport: Rc<Cell<Option<SurfaceViewport>>>,
     ready: Rc<Cell<bool>>,
@@ -390,11 +463,18 @@ struct NativeView {
 }
 
 impl NativeView {
-    fn new(builder: WebViewBuilder, slot: X11Slot, requests: ChildRequests, child: bool) -> Self {
+    fn new(
+        builder: WebViewBuilder,
+        slot: ViewSlot,
+        source: WebViewHandle,
+        registrar: Option<WebViewRegistrar>,
+        requests: Option<ChildRequests>,
+        child: bool,
+    ) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
-        let handler = requests.handler.clone();
-        let registrar = requests.registrar.clone();
-        let source = requests.source;
+        let handler = requests
+            .as_ref()
+            .map_or_else(Rc::default, |requests| requests.handler.clone());
         // Media may start without a user gesture.
         let autoplay = WebsitePolicies::builder()
             .autoplay(AutoplayPolicy::Allow)
@@ -404,13 +484,23 @@ impl NativeView {
         if let Some(settings) = WebViewExt::settings(&page) {
             settings.set_enable_developer_extras(cfg!(debug_assertions));
         }
-        let request_events = events.clone();
-        page.connect_create(move |opener, action| {
-            let url = action.request().and_then(|request| request.uri())?;
-            requests
-                .request(url.into(), opener, &request_events)
-                .map(Cast::upcast)
-        });
+        if let Some(requests) = requests {
+            let request_events = events.clone();
+            page.connect_create(move |opener, action| {
+                let url = action.request().and_then(|request| request.uri())?;
+                requests
+                    .request(url.into(), opener, &request_events)
+                    .map(Cast::upcast)
+            });
+        }
+        #[cfg(feature = "linux-system-webview")]
+        if matches!(slot, ViewSlot::Wayland(_)) {
+            if let Some(settings) = WebViewExt::settings(&page) {
+                settings.set_hardware_acceleration_policy(
+                    webkit2gtk::HardwareAccelerationPolicy::Never,
+                );
+            }
+        }
         page.connect_permission_request(|_, request| {
             request.deny();
             true
@@ -431,7 +521,11 @@ impl NativeView {
             }
             Propagation::Stop
         });
-        slot.widget.add(&page);
+        match &slot {
+            ViewSlot::X11(slot) => slot.widget.add(&page),
+            #[cfg(feature = "linux-system-webview")]
+            ViewSlot::Wayland(slot) => slot.widget.add(&page),
+        }
         let load_events = events.clone();
         page.connect_load_changed(move |_, event| {
             let status = match event {
@@ -473,7 +567,7 @@ impl NativeView {
         let ready = Rc::new(Cell::new(!child));
         let closed = Rc::new(Cell::new(false));
         if child {
-            let widget = slot.widget.downgrade();
+            let widget = slot.x11().widget.downgrade();
             let ready_to_show = ready.clone();
             let surface = viewport.clone();
             let live = Rc::downgrade(&closed);
@@ -517,14 +611,19 @@ impl NativeView {
         }
     }
 
-    fn attach(&mut self, parent: NonZeroU32, viewport: SurfaceViewport) -> Result<(), HostError> {
+    fn attach_x11(
+        &mut self,
+        parent: NonZeroU32,
+        viewport: SurfaceViewport,
+    ) -> Result<(), HostError> {
         let bounds = X11Bounds::try_from(viewport)?;
-        self.slot.reparent(parent.get(), bounds.x, bounds.y)?;
+        let slot = self.slot.x11();
+        slot.reparent(parent.get(), bounds.x, bounds.y)?;
         if self.ready.get() {
-            self.slot.widget.show_all();
-            self.slot.display.sync();
+            slot.widget.show_all();
+            slot.display.sync();
         }
-        self.resize(bounds)?;
+        slot.resize(bounds)?;
         self.viewport.set(Some(viewport));
         Ok(())
     }
@@ -533,20 +632,48 @@ impl NativeView {
         std::mem::take(&mut *self.events.borrow_mut())
     }
 
-    fn resize(&self, bounds: X11Bounds) -> Result<(), HostError> {
-        self.slot
-            .connection
-            .configure_window(
-                self.slot.id,
-                &ConfigureWindowAux::new()
-                    .x(i32::from(bounds.x))
-                    .y(i32::from(bounds.y))
-                    .width(u32::from(bounds.width))
-                    .height(u32::from(bounds.height)),
-            )
-            .map_err(host_error)?
-            .check()
-            .map_err(host_error)
+    fn set_viewport(
+        &mut self,
+        viewport: SurfaceViewport,
+        previous: Option<SurfaceViewport>,
+    ) -> Result<(), HostError> {
+        match &mut self.slot {
+            ViewSlot::X11(slot) => {
+                if previous.is_none_or(|previous| {
+                    viewport.origin != previous.origin || viewport.size != previous.size
+                }) {
+                    slot.resize(X11Bounds::try_from(viewport)?)?;
+                }
+            }
+            #[cfg(feature = "linux-system-webview")]
+            ViewSlot::Wayland(slot) => slot.resize(&self.page, viewport)?,
+        }
+        self.viewport.set(Some(viewport));
+        Ok(())
+    }
+}
+
+enum ViewSlot {
+    X11(X11Slot),
+    #[cfg(feature = "linux-system-webview")]
+    Wayland(WaylandSlot),
+}
+
+impl ViewSlot {
+    fn x11(&self) -> &X11Slot {
+        match self {
+            Self::X11(slot) => slot,
+            #[cfg(feature = "linux-system-webview")]
+            Self::Wayland(_) => unreachable!("only X11 views have X11 slots"),
+        }
+    }
+
+    #[cfg(feature = "linux-system-webview")]
+    fn wayland_mut(&mut self) -> &mut WaylandSlot {
+        match self {
+            Self::Wayland(slot) => slot,
+            Self::X11(_) => unreachable!("only Wayland views have Wayland slots"),
+        }
     }
 }
 
@@ -638,6 +765,19 @@ fn browsing_context() -> Result<WebContext, HostError> {
     Ok(context)
 }
 
+fn gtk_display(backend: gdk::Backend) -> Result<gdk::Display, HostError> {
+    if gtk::is_initialized() && !gtk::is_initialized_main_thread() {
+        return Err(host_error("the host must run on the GTK UI thread"));
+    }
+    gtk::init().map_err(host_error)?;
+    gdk::Display::default()
+        .filter(|display| display.backend() == backend)
+        .ok_or_else(|| match backend {
+            gdk::Backend::X11 => host_error("an X11 display is required"),
+            _ => HostError::new("Linux Wayland WebKitGTK: a Wayland display is required"),
+        })
+}
+
 fn pump_gtk() {
     // Give the app's event loop time even when GTK keeps finding more work.
     for _ in 0..32 {
@@ -672,6 +812,21 @@ impl X11Slot {
             connection,
             display,
         })
+    }
+
+    fn resize(&self, bounds: X11Bounds) -> Result<(), HostError> {
+        self.connection
+            .configure_window(
+                self.id,
+                &ConfigureWindowAux::new()
+                    .x(i32::from(bounds.x))
+                    .y(i32::from(bounds.y))
+                    .width(u32::from(bounds.width))
+                    .height(u32::from(bounds.height)),
+            )
+            .map_err(host_error)?
+            .check()
+            .map_err(host_error)
     }
 
     fn reparent(&self, parent: Window, x: i16, y: i16) -> Result<(), HostError> {

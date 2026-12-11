@@ -4,7 +4,7 @@ pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewComman
 
 #[cfg(all(feature = "linux-webkit", target_os = "linux"))]
 /// WebKitGTK child views for app-owned X11 windows.
-/// With `linux-system-webview`, the module also offers a mixed Servo and WebKitGTK host.
+/// With `linux-system-webview`, the mixed host also offers composited WebKitGTK on Wayland.
 pub mod linux;
 
 #[cfg(all(feature = "windows-webview2", target_os = "windows"))]

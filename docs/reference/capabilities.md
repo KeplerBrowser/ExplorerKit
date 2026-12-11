@@ -14,7 +14,7 @@ page wins, and the other page should be fixed.
   tested on macOS.
 - Views that a macOS Rust app runs on the system web view have their own
   list in [macOS system web view](macos-system-webview.md).
-- The Linux X11 compatibility host has its own [capability list](#linux-webkitgtk).
+- The Linux WebKitGTK hosts have their own [capability list](#linux-webkitgtk).
 - Rust iOS apps on `IosViewHost` have their own
   [capability list](#ios-system-webkit-rust).
 
@@ -82,13 +82,15 @@ Inspector from the context menu.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
 
 With `linux-system-webview`, one Runtime and session can own both Servo and
-WebKitGTK views. The app chooses the engine at creation. So far only WebKitGTK
-views have been tested on Linux. A native X11 click can focus a WebKitGTK text
-field for typing. Runtime focus, blur, and synthetic input are unsupported on
-WebKitGTK views.
+WebKitGTK views. The app chooses the engine at creation. On X11, the window
+system delivers click and keyboard input. Runtime focus, blur, and synthetic
+input remain unsupported on the X11 WebKitGTK path.
 
-Native Wayland, managed page-created views, synthetic input, frame export,
-and other system-WebView control APIs are unsupported on this host.
+The opt-in [Wayland mixed host](../platforms/desktop.md#composite-webkitgtk-on-native-wayland)
+delivers CPU RGBA frames for ordinary WebKitGTK views. The app submits ordered
+focus, pointer motion and button events, and logical keys through Runtime.
+Managed children, wheel forwarding, physical key identity, IME composition,
+and WebKit GPU export are outside this mode.
 
 ### iOS system WebKit (Rust)
 
