@@ -1049,9 +1049,15 @@ where
         let _is_servo = self.view_is_servo(webview)?;
         #[cfg(feature = "servo")]
         if _is_servo {
-            self.servo.destroy_webview(webview)?;
-            self.views.remove(&webview);
-            return Ok(());
+            let destroyed = self.servo.destroy_webview(webview);
+            if destroyed
+                .as_ref()
+                .err()
+                .is_none_or(HostError::is_view_released)
+            {
+                self.views.remove(&webview);
+            }
+            return destroyed;
         }
         #[cfg(feature = "macos-webkit")]
         {

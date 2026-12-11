@@ -183,9 +183,15 @@ where
     }
 
     fn destroy_webview(&mut self, view: WebViewHandle) -> Result<(), HostError> {
-        self.backend(view)?.destroy_webview(view)?;
-        self.engines.remove(&view);
-        Ok(())
+        let destroyed = self.backend(view)?.destroy_webview(view);
+        if destroyed
+            .as_ref()
+            .err()
+            .is_none_or(HostError::is_view_released)
+        {
+            self.engines.remove(&view);
+        }
+        destroyed
     }
 
     fn perform_updates(&mut self, view: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {

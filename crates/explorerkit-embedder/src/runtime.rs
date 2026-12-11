@@ -173,17 +173,33 @@ pub enum HostCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostError {
     message: String,
+    view_released: bool,
 }
 
 impl HostError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            view_released: false,
+        }
+    }
+
+    /// A `destroy_webview` failure after which the host released the view anyway.
+    pub fn view_released(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            view_released: true,
         }
     }
 
     pub fn message(&self) -> &str {
         &self.message
+    }
+
+    /// Whether the host released the view despite this `destroy_webview` failure, so its
+    /// handle is no longer registered and a retry would fail.
+    pub fn is_view_released(&self) -> bool {
+        self.view_released
     }
 }
 
@@ -320,6 +336,8 @@ pub trait Host {
     ///
     /// Servo-backed hosts close a view by dropping its last `servo::WebView` handle.
     /// The default rejects destruction so hosts cannot silently retain a removed view.
+    /// An error keeps the view registered for a retry unless it is
+    /// [`HostError::view_released`], which reports a failure after the view was released.
     fn destroy_webview(&mut self, _webview: WebViewHandle) -> Result<(), HostError> {
         Err(HostError::new(
             "this host does not support destroying individual webviews",
@@ -1149,14 +1167,22 @@ impl<H: Host> Runtime<H> {
     /// receipts survive. Terminal `SimpleDialogDismissed` receipts also survive,
     /// so a native completion settled during destruction can dismiss host UI.
     /// This does not synthesize `Closed`; later commands return `UnknownWebView`.
+    /// A host error leaves the view registered for a retry, unless the host released the
+    /// view anyway ([`HostError::is_view_released`]); then the handle is invalidated as on
+    /// success and the error is still returned.
     pub fn destroy_webview(&mut self, webview: WebViewHandle) -> Result<(), RuntimeError> {
         self.webview_state(webview, |_| ())?;
-        self.call_host(|host| host.destroy_webview(webview))?;
+        let result = self.call_host(|host| host.destroy_webview(webview));
+        match &result {
+            Ok(()) => {}
+            Err(RuntimeError::Host(error)) if error.is_view_released() => {}
+            Err(_) => return result,
+        }
         self.registry
             .lock()
             .expect("Runtime registry poisoned")
             .destroy_webview(webview);
-        Ok(())
+        result
     }
 
     /// Attempts to close all views and perform final host shutdown, consuming this runtime.
@@ -2512,7 +2538,7 @@ mod tests {
         commands: Vec<WebViewHandle>,
         observed: usize,
         fail_observer: bool,
-        fail_destroy: bool,
+        destroy_error: Option<HostError>,
         supports_children: bool,
     }
 
@@ -2535,11 +2561,7 @@ mod tests {
             }
         }
         fn destroy_webview(&mut self, _: WebViewHandle) -> Result<(), HostError> {
-            if self.fail_destroy {
-                Err(HostError::new("outstanding frame"))
-            } else {
-                Ok(())
-            }
+            self.destroy_error.clone().map_or(Ok(()), Err)
         }
         fn dispatch_webview_command(
             &mut self,
@@ -2710,8 +2732,17 @@ mod tests {
 
     #[test]
     fn explicit_destroy_preserves_only_terminal_dialog_and_child_receipts_in_both_queues() {
-        for journal in [false, true] {
-            let mut runtime = Runtime::new(JournalHost::default());
+        let released = HostError::view_released("detach failed");
+        for (journal, destroy_error) in [
+            (false, None),
+            (true, None),
+            (false, Some(released.clone())),
+            (true, Some(released)),
+        ] {
+            let mut runtime = Runtime::new(JournalHost {
+                destroy_error: destroy_error.clone(),
+                ..JournalHost::default()
+            });
             let session = runtime.create_session();
             let source = runtime.create_webview(session).unwrap();
             let registrar = runtime.host().registrar.clone().unwrap();
@@ -2744,7 +2775,10 @@ mod tests {
             if !journal {
                 runtime.registry.lock().unwrap().drain_journal();
             }
-            runtime.destroy_webview(source).unwrap();
+            assert_eq!(
+                runtime.destroy_webview(source),
+                destroy_error.map_or(Ok(()), |error| Err(RuntimeError::Host(error)))
+            );
             registrar.record_event(
                 source,
                 HostEvent::SimpleDialogDismissed {
@@ -2764,7 +2798,10 @@ mod tests {
             assert!(!events
                 .iter()
                 .any(|event| matches!(event.event, HostEvent::Closed)));
-            assert!(runtime.reload(source).is_err());
+            assert_eq!(
+                runtime.reload(source),
+                Err(RuntimeError::UnknownWebView(source))
+            );
             assert!(runtime.reload(child_handle).is_ok());
         }
     }
@@ -3105,10 +3142,10 @@ mod tests {
         let mut runtime = Runtime::new(JournalHost::default());
         let session = runtime.create_session();
         let source = runtime.create_webview(session).unwrap();
-        runtime.host_mut().fail_destroy = true;
+        runtime.host_mut().destroy_error = Some(HostError::new("outstanding frame"));
         assert!(runtime.destroy_webview(source).is_err());
         runtime.reload(source).unwrap();
-        runtime.host_mut().fail_destroy = false;
+        runtime.host_mut().destroy_error = None;
         let registrar = runtime.host().registrar.clone().unwrap();
         registrar.retire_webview(source);
         registrar.retire_webview(source);

@@ -255,6 +255,12 @@ trait ServoWebViewDriver {
 
     fn detach(&mut self) -> Result<Vec<HostEvent>, HostError>;
 
+    /// The app still holds GPU frames exported from this view, so detach refuses until it
+    /// completes them.
+    fn holds_exported_frames(&self) -> bool {
+        false
+    }
+
     fn dispatch_command(&mut self, command: WebViewCommand) -> Result<(), HostError>;
 
     fn resolve_navigation_request(
@@ -876,19 +882,34 @@ impl<S: SurfaceHostServices> Host for SurfaceHost<S> {
                 webview.raw()
             )));
         }
-        // Keep the view and its handles valid if detachment fails, so callers can retry.
-        if let Some(view) = self.surface_webviews.get_mut(&webview) {
-            view.detach()?;
+        // Only consumer-held GPU frames keep the view registered, so callers retry after
+        // completing them. Any other detach failure still releases the view, so a broken
+        // renderer cannot pin it until host drop; dropping the driver answers its prompts.
+        let release_error = match self.surface_webviews.get_mut(&webview) {
+            Some(view) => match view.detach() {
+                Ok(_) => None,
+                Err(error) if view.holds_exported_frames() => return Err(error),
+                Err(error) => Some(HostError::view_released(error.message())),
+            },
+            None => None,
+        };
+        if release_error.is_none() {
+            self.surface_webviews.remove(&webview);
         }
-        self.surface_webviews.remove(&webview);
         self.attached_surfaces.remove(&webview);
         self.pending_commands.remove(&webview);
         self.pending_events.remove(&webview);
         self.poisoned_webviews.remove(&webview);
         self.created_webviews.remove(&webview);
         self.new_webview_handlers.remove(&webview);
+        if release_error.is_some() {
+            // A renderer that failed to detach may also panic while dropping.
+            if let Some(view) = self.surface_webviews.remove(&webview) {
+                drop_surface_webview(view);
+            }
+        }
         self.calls.push(HostCall::DestroyWebView { webview });
-        Ok(())
+        release_error.map_or(Ok(()), Err)
     }
 
     fn perform_all_updates(
@@ -1881,6 +1902,13 @@ impl ServoWebViewDriver for SurfaceWebView {
         Ok(events)
     }
 
+    #[cfg(target_os = "macos")]
+    fn holds_exported_frames(&self) -> bool {
+        self.render_target
+            .exportable_context()
+            .is_some_and(|context| context.outstanding_frames() != 0)
+    }
+
     fn dispatch_command(&mut self, command: WebViewCommand) -> Result<(), HostError> {
         self.webview
             .dispatch_command(command)
@@ -2202,9 +2230,14 @@ mod tests {
             .iter()
             .any(|entry| entry.starts_with("present:2:second:")));
         faults.fail_detach.set(true);
-        assert!(runtime.destroy_webview(first).is_err());
+        faults.holds_frames.set(true);
+        assert!(matches!(
+            runtime.destroy_webview(first),
+            Err(ExplorerKitError::Host(error)) if !error.is_view_released()
+        ));
         assert_eq!(faults.drops.get(), 0);
         faults.fail_detach.set(false);
+        faults.holds_frames.set(false);
         runtime.destroy_webview(first).unwrap();
         assert_eq!(log.take(), vec!["detach"]);
         assert_eq!(faults.drops.get(), 1);
@@ -2229,6 +2262,44 @@ mod tests {
     }
 
     #[test]
+    fn destroying_a_view_whose_detach_fails_still_releases_it() {
+        let log = SharedLog::default();
+        let faults = FakeFaults::default();
+        let mut runtime =
+            fake_runtime_with_faults(log.clone(), Rc::new(Cell::new(false)), faults.clone());
+        let session = runtime.create_session();
+        let first = runtime.create_webview(session).unwrap();
+        let second = runtime.create_webview(session).unwrap();
+        for (view, name) in [(first, "first"), (second, "second")] {
+            runtime
+                .attach_surface(view, HostSurface::new(name), SurfaceSize::new(320, 240))
+                .unwrap();
+        }
+        runtime.perform_all_updates().unwrap();
+        log.take();
+
+        faults.fail_detach.set(true);
+        assert_eq!(
+            runtime.destroy_webview(first),
+            Err(ExplorerKitError::Host(HostError::view_released(
+                "detach failed"
+            )))
+        );
+        faults.fail_detach.set(false);
+
+        assert_eq!(faults.drops.get(), 1);
+        assert_eq!(
+            runtime.reload(first),
+            Err(ExplorerKitError::UnknownWebView(first))
+        );
+        runtime.perform_all_updates().unwrap();
+        assert!(log
+            .take()
+            .iter()
+            .any(|entry| entry.starts_with("present:2:second:")));
+    }
+
+    #[test]
     fn final_shutdown_retires_all_views_and_engine_after_detach_errors() {
         let log = SharedLog::default();
         let faults = FakeFaults::default();
@@ -2246,7 +2317,9 @@ mod tests {
         faults.fail_detach.set(true);
         assert_eq!(
             runtime.shutdown(),
-            Err(ExplorerKitError::Host(HostError::new("detach failed")))
+            Err(ExplorerKitError::Host(HostError::view_released(
+                "detach failed"
+            )))
         );
         assert_eq!(faults.detach_attempts.get(), 2);
         assert_eq!(faults.drops.get(), 2);
@@ -2399,6 +2472,7 @@ mod tests {
         fail_attach: Rc<Cell<bool>>,
         panic_attach: Rc<Cell<bool>>,
         fail_detach: Rc<Cell<bool>>,
+        holds_frames: Rc<Cell<bool>>,
         detach_attempts: Rc<Cell<usize>>,
         panic_detach: Rc<Cell<bool>>,
         driver_updates: Rc<RefCell<VecDeque<FakeUpdateFault>>>,
@@ -2549,6 +2623,10 @@ mod tests {
             self.surface = None;
             self.log.push("detach");
             Ok(self.pending_events.drain(..).collect())
+        }
+
+        fn holds_exported_frames(&self) -> bool {
+            self.faults.holds_frames.get()
         }
 
         fn dispatch_command(&mut self, command: WebViewCommand) -> Result<(), HostError> {
@@ -2822,8 +2900,13 @@ mod tests {
                 .iter()
                 .any(|entry| entry.starts_with("create:") || entry.starts_with("command:load:")));
             faults.fail_detach.set(true);
-            assert!(runtime.destroy_webview(child).is_err());
+            faults.holds_frames.set(true);
+            assert!(matches!(
+                runtime.destroy_webview(child),
+                Err(ExplorerKitError::Host(error)) if !error.is_view_released()
+            ));
             faults.fail_detach.set(false);
+            faults.holds_frames.set(false);
             runtime.destroy_webview(child).unwrap();
         }
     }
