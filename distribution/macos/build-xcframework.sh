@@ -23,7 +23,7 @@ reject_path_whitespace "physical CARGO_TARGET_DIR" "${target_dir}"
 export CARGO_TARGET_DIR="${target_dir}"
 
 package_json="${root}/packages/react-native-explorerkit/package.json"
-header="${root}/crates/explorerkit-host-desktop/include/explorerkit_desktop_private.h"
+header="${root}/crates/explorerkit-ffi/include/explorerkit_desktop_private.h"
 package_version="$(bun -e 'console.log(require(process.argv[1]).version)' "${package_json}")"
 version="${EXPLORERKIT_BINARY_VERSION:-${package_version}}"
 output="${EXPLORERKIT_ARTIFACT_DIR:-/private/tmp/explorerkit-macos-${version}}"
@@ -122,7 +122,7 @@ export AR_x86_64_apple_darwin="$(xcrun --find ar)"
 for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo rustc \
     --manifest-path "${root}/crates/Cargo.toml" \
-    --package explorerkit-host-desktop \
+    --package explorerkit-ffi \
     --target "${target}" \
     --release \
     --locked
@@ -132,7 +132,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
     x86_64-apple-darwin) clang_target="x86_64-apple-macos14.0" ;;
   esac
 
-  archive="${target_dir}/${target}/release/libexplorerkit_host_desktop.a"
+  archive="${target_dir}/${target}/release/libexplorerkit_ffi.a"
   for object_name in jsapi jsglue; do
     members="$(xcrun ar -t "${archive}" | grep -E "(^|-)${object_name}[.]o$" || true)"
     member_count="$(printf '%s\n' "${members}" | sed '/^$/d' | wc -l | tr -d ' ')"
@@ -285,7 +285,7 @@ native_lifecycle="${work}/macos-native-lifecycle"
 xcrun clang++ -std=c++17 -fobjc-arc \
   -I "${framework}/Headers" \
   -F "${stage}" \
-  "${root}/crates/explorerkit-host-desktop/tests/macos_native_lifecycle.mm" \
+  "${root}/crates/explorerkit-ffi/tests/macos_native_lifecycle.mm" \
   -framework ExplorerKit \
   -framework AppKit \
   -o "${native_lifecycle}"

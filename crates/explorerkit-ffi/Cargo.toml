@@ -1,5 +1,5 @@
 [package]
-name = "explorerkit-host-desktop"
+name = "explorerkit-ffi"
 version = "0.1.0"
 edition = "2021"
 publish = false

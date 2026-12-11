@@ -6,9 +6,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
-const PACKAGE: &str = "explorerkit-host-desktop";
+const PACKAGE: &str = "explorerkit-ffi";
 
-const STATIC_LIBRARY: &str = "libexplorerkit_host_desktop.a";
+const STATIC_LIBRARY: &str = "libexplorerkit_ffi.a";
 
 #[test]
 fn c_boundary() {
@@ -20,7 +20,7 @@ fn c_boundary() {
         None => workspace_dir.join("target"),
     };
 
-    println!("building the explorerkit-host-desktop static library");
+    println!("building the explorerkit-ffi static library");
     let cargo = env::var_os("CARGO").unwrap_or_else(|| OsString::from("cargo"));
     let mut build = Command::new(cargo);
     build

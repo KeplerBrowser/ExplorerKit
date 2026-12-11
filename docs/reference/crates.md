@@ -9,8 +9,8 @@ belongs.
 ```mermaid
 flowchart TD
   desktop["examples: desktop-winit, desktop-gpui"] --> explorerkit
-  rnmac["react-native-explorerkit (macOS)"] --> hostdesktop["explorerkit-host-desktop"]
-  hostdesktop --> explorerkit
+  rnmac["react-native-explorerkit (macOS)"] --> appleffi["explorerkit-ffi"]
+  appleffi --> explorerkit
   rnandroid["react-native-explorerkit (Android)"] --> androidmodule["Android Gradle module<br/>crates/explorerkit-host-android/android"]
   kotlin["examples: android-kotlin-browser, android-native-example"] --> androidmodule
   androidmodule --> hostandroid["explorerkit-host-android"]
@@ -43,7 +43,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
-| `explorerkit-host-desktop` | A private C boundary that lets the React Native macOS adapter create, attach, command, update, drain, and destroy a Rust-owned Servo host | View ownership, React Native APIs, or any stable ABI promise |
+| `explorerkit-ffi` | A private C boundary that lets the React Native macOS adapter create, attach, command, update, drain, and destroy a Rust-owned Servo host | View ownership, React Native APIs, or any stable ABI promise |
 | `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every

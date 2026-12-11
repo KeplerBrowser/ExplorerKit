@@ -58,7 +58,7 @@ WebKit views under `Runtime` with `IosViewHost`. See
 | Layer | Owns | Lives in |
 | --- | --- | --- |
 | **Your app** | Windows, tabs, menus, toolbars, layout, the event loop, and how prompts look | Your code |
-| **Adapter** | Native views and handles, input translation, threads, presenting UI, native completion objects | `packages/react-native-explorerkit`, `crates/explorerkit-host-android/android`, `crates/explorerkit-host-desktop` |
+| **Adapter** | Native views and handles, input translation, threads, presenting UI, native completion objects | `packages/react-native-explorerkit`, `crates/explorerkit-host-android/android`, `crates/explorerkit-ffi` |
 | **Core** | Command names and validation, request IDs, pending prompts, answer checking, web view and surface lifetimes | `crates/explorerkit-embedder`, `crates/explorerkit`, `crates/explorerkit-host` |
 | **Engine** | Rendering, networking, storage, and page execution | Servo (crates.io `servo` 0.6.0), `WKWebView` on Apple platforms, WebKitGTK on Linux X11, and WebView2 on Windows |
 
@@ -181,7 +181,7 @@ React Native on iOS
 
 React Native on macOS (prototype)
   → react-native-explorerkit (macos/ExplorerView.mm)
-  → explorerkit-host-desktop (private C boundary)
+  → explorerkit-ffi (private C boundary)
   → explorerkit + explorerkit-embedder
   → Servo
 ```
@@ -222,7 +222,7 @@ crates/                          Rust crates (one Cargo workspace)
   explorerkit-embedder/             Shared core and Servo integration
   explorerkit-host/                 Host-neutral surface types
   explorerkit-host-android/         Android host (Rust) and its Gradle module
-  explorerkit-host-desktop/         Private C boundary for React Native macOS
+  explorerkit-ffi/                  Private C boundary for React Native macOS
   explorerkit-controller-ffi/       Servo-free controller for iOS
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages

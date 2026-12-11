@@ -54,7 +54,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   const header = readFileSync(
     new URL(
-      '../../../../crates/explorerkit-host-desktop/include/explorerkit_desktop_private.h',
+      '../../../../crates/explorerkit-ffi/include/explorerkit_desktop_private.h',
       import.meta.url
     ),
     'utf8'
@@ -75,7 +75,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   const cargoManifest = readFileSync(
     new URL(
-      '../../../../crates/explorerkit-host-desktop/Cargo.toml',
+      '../../../../crates/explorerkit-ffi/Cargo.toml',
       import.meta.url
     ),
     'utf8'
@@ -113,7 +113,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   expect(macosPodspec).not.toContain('curl');
   expect(macosPodspec).not.toContain('download');
   expect(macosPodspec).not.toContain('OTHER_LIBTOOLFLAGS');
-  expect(macosPodspec).not.toContain('libexplorerkit_host_desktop.a');
+  expect(macosPodspec).not.toContain('libexplorerkit_ffi.a');
   expect(macosPodspec).not.toContain('${PODS_TARGET_SRCROOT}/crates/Cargo.toml');
   expect(podfile).toContain(
     "if ENV['EXPLORERKIT_BUILD_FROM_SOURCE'] == '1'"
@@ -264,7 +264,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   expect(artifactBuilder).toContain('AR_x86_64_apple_darwin=');
   expect(artifactBuilder).toContain('mozjs-object-build-versions.txt');
   expect(artifactBuilder).toContain(
-    'libexplorerkit_host_desktop.a'
+    'libexplorerkit_ffi.a'
   );
   expect(artifactBuilder).toContain(
     'if [ "${EXPLORERKIT_FRAMEWORK_ONLY:-0}" = "1" ]'
@@ -644,7 +644,7 @@ test('macOS source preparation stages one owned framework per clean source ident
       join(
         sourceRoot,
         'crates',
-        'explorerkit-host-desktop',
+        'explorerkit-ffi',
         'include'
       ),
       { recursive: true }
@@ -674,7 +674,7 @@ test('macOS source preparation stages one owned framework per clean source ident
       join(
         sourceRoot,
         'crates',
-        'explorerkit-host-desktop',
+        'explorerkit-ffi',
         'include',
         'explorerkit_desktop_private.h'
       ),
@@ -744,11 +744,11 @@ ln -s Info.plist "\${framework}/Current"
     const untrackedBuildInput = join(
       sourceRoot,
       'crates',
-      'explorerkit-host-desktop',
+      'explorerkit-ffi',
       'src',
       'untracked.rs'
     );
-    mkdirSync(join(sourceRoot, 'crates', 'explorerkit-host-desktop', 'src'));
+    mkdirSync(join(sourceRoot, 'crates', 'explorerkit-ffi', 'src'));
     writeFileSync(untrackedBuildInput, 'build input\n');
     const dirty = runPreparer();
     expect(dirty.success).toBe(false);
