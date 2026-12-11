@@ -1,4 +1,4 @@
-#![cfg(any(target_os = "macos", target_os = "windows"))]
+#![cfg(target_os = "macos")]
 
 use std::env;
 use std::ffi::OsString;
@@ -8,11 +8,6 @@ use std::process::{Command, Output};
 
 const PACKAGE: &str = "explorerkit-host-desktop";
 
-#[cfg(target_os = "macos")]
-const STATIC_LIBRARY: &str = "libexplorerkit_host_desktop.a";
-#[cfg(all(target_os = "windows", target_env = "msvc"))]
-const STATIC_LIBRARY: &str = "explorerkit_host_desktop.lib";
-#[cfg(all(target_os = "windows", target_env = "gnu"))]
 const STATIC_LIBRARY: &str = "libexplorerkit_host_desktop.a";
 
 #[test]
@@ -104,7 +99,6 @@ fn c_boundary() {
     );
 }
 
-#[cfg(target_os = "macos")]
 fn native_lifecycle(
     crate_dir: &Path,
     output_dir: &Path,
@@ -179,47 +173,6 @@ fn native_lifecycle(
     );
 }
 
-#[cfg(target_os = "windows")]
-fn native_lifecycle(
-    crate_dir: &Path,
-    output_dir: &Path,
-    static_library: &Path,
-    link_search: &[OsString],
-    native_libraries: &[OsString],
-) {
-    let executable = output_dir.join(format!(
-        "windows_native_lifecycle{}",
-        env::consts::EXE_SUFFIX
-    ));
-    println!("compiling and linking the Win32 HWND lifecycle harness");
-    let mut compiler = cxx_command();
-    compiler
-        .arg("-std=c++17")
-        .arg("-Wall")
-        .arg("-Wextra")
-        .arg("-Werror")
-        .arg("-I")
-        .arg(crate_dir.join("include"))
-        .arg(crate_dir.join("tests/windows_native_lifecycle.cpp"))
-        .arg(static_library)
-        .args(link_search)
-        .args(native_libraries)
-        .args(platform_linker_flags())
-        .arg("-luser32")
-        .arg("-o")
-        .arg(&executable);
-    run(
-        &mut compiler,
-        "compile and link the Win32 lifecycle harness",
-    );
-
-    println!("running the Win32 HWND lifecycle harness");
-    run(
-        &mut Command::new(&executable),
-        "run the Win32 lifecycle harness",
-    );
-}
-
 fn native_static_libraries(output: &Output) -> Vec<OsString> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     let stderr = String::from_utf8_lossy(&output.stderr);
@@ -256,19 +209,12 @@ fn run(command: &mut Command, action: &str) -> Output {
     output
 }
 
-#[cfg(target_os = "macos")]
 fn cxx_command() -> Command {
     let mut command = Command::new("xcrun");
     command.arg("clang++");
     command
 }
 
-#[cfg(target_os = "windows")]
-fn cxx_command() -> Command {
-    Command::new("clang++")
-}
-
-#[cfg(target_os = "macos")]
 fn platform_link_search() -> Vec<OsString> {
     let mut pkg_config = Command::new("pkg-config");
     pkg_config.arg("--libs-only-L").arg("freetype2");
@@ -280,17 +226,6 @@ fn platform_link_search() -> Vec<OsString> {
         .collect()
 }
 
-#[cfg(target_os = "windows")]
-fn platform_link_search() -> Vec<OsString> {
-    Vec::new()
-}
-
-#[cfg(target_os = "macos")]
 fn platform_linker_flags() -> &'static [&'static str] {
     &["-Wl,-no_fixup_chains"]
-}
-
-#[cfg(target_os = "windows")]
-fn platform_linker_flags() -> &'static [&'static str] {
-    &[]
 }

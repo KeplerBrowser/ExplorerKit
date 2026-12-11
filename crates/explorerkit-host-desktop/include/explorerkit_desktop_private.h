@@ -7,7 +7,7 @@
 #include <TargetConditionals.h>
 #endif
 
-#if (defined(__APPLE__) && TARGET_OS_OSX) || defined(_WIN32)
+#if defined(__APPLE__) && TARGET_OS_OSX
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +50,7 @@ typedef struct ExplorerKitDesktopPrivateCallbacks {
 
 typedef struct ExplorerKitDesktopPrivateNativeSurface {
   void *window;
+  /* Reserved to keep the layout stable. The bridge ignores it; pass NULL. */
   void *display;
 } ExplorerKitDesktopPrivateNativeSurface;
 
@@ -125,11 +126,11 @@ typedef struct ExplorerKitDesktopPrivateInput {
 
 /*
  * This is package-private adapter glue, not a public C SDK. Create and call a
- * host only on its UI thread: the AppKit main thread or the thread that owns
- * the Win32 child HWND. UI-thread calls and event callbacks are serialized and
- * non-reentrant. Wake callbacks are serialized with other wake callbacks, but
- * may run off the UI thread and overlap UI-thread calls/event callbacks; their
- * context must be thread-safe and must only schedule UI-thread pump/drain work.
+ * host only on its UI thread, the AppKit main thread. UI-thread calls and
+ * event callbacks are serialized and non-reentrant. Wake callbacks are
+ * serialized with other wake callbacks, but may run off the UI thread and
+ * overlap UI-thread calls/event callbacks; their context must be thread-safe
+ * and must only schedule UI-thread pump/drain work.
  * Callback context must remain valid until accepted destroy or a host-consuming
  * operation returns. Any panic after an operation accepts a live host/token is
  * host-consuming: callbacks are deactivated, the token becomes stale, and the
@@ -164,11 +165,11 @@ typedef struct ExplorerKitDesktopPrivateInput {
  * accepted, a runtime host failure is host-consuming: callbacks are deactivated
  * and every later export returns STALE_TOKEN.
  *
- * Viewport x/y/width/height and pointer x/y are child-NSView/HWND-local
+ * Viewport x/y/width/height and pointer x/y are child-NSView-local
  * physical pixels with a top-left origin; +x is right and +y is down. They are
  * never parent, window, screen, AppKit-point, or logical-DPI coordinates.
  * Native adapters own AppKit local-point conversion, Y-axis flipping, and
- * backing-scale conversion, and own any Win32 screen-to-client conversion.
+ * backing-scale conversion.
  * With SCROLL_PIXELS, delta_x/delta_y are signed physical-pixel distances in
  * the same axes (+x right, +y down), not raw wheel ticks, lines, or AppKit
  * points. Native adapters convert/invert platform wheel values before calling
