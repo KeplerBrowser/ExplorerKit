@@ -938,7 +938,18 @@ impl<S: SurfaceHostServices> Host for SurfaceHost<S> {
             }
         }
         self.sync_native_views();
-        pump_result?;
+        if let Err(error) = pump_result {
+            // Runtime cannot return both a host-wide error and tagged results. Keep the
+            // events these views presented on their usual handles.
+            if let Some(registrar) = &self.registrar {
+                for (webview, result) in results {
+                    for event in result.into_iter().flatten() {
+                        registrar.record_event(webview, event);
+                    }
+                }
+            }
+            return Err(error);
+        }
         Ok(results)
     }
 
@@ -2297,6 +2308,44 @@ mod tests {
             .take()
             .iter()
             .any(|entry| entry.starts_with("present:2:second:")));
+    }
+
+    #[test]
+    fn an_engine_error_still_presents_and_delivers_view_events() {
+        let log = SharedLog::default();
+        let faults = FakeFaults::default();
+        let mut runtime =
+            fake_runtime_with_faults(log.clone(), Rc::new(Cell::new(false)), faults.clone());
+        let session = runtime.create_session();
+        let view = runtime.create_webview(session).unwrap();
+        runtime
+            .attach_surface(view, HostSurface::new("view"), SurfaceSize::new(320, 240))
+            .unwrap();
+        runtime.drain_events();
+        let fail_engine = || {
+            *faults.engine_update.borrow_mut() =
+                Some(Box::new(|| Err(HostError::new("engine failed"))));
+        };
+
+        // The view's own update fails, so the result stays queued in the view.
+        fail_engine();
+        assert!(runtime
+            .evaluate_javascript(view, "before-engine-error", "1")
+            .is_err());
+        log.take();
+        fail_engine();
+        assert_eq!(
+            runtime.perform_all_updates(),
+            Err(ExplorerKitError::Host(HostError::new("engine failed")))
+        );
+        assert!(log
+            .take()
+            .iter()
+            .any(|entry| entry.starts_with(&format!("present:{}:view:", view.raw()))));
+        assert_eq!(evaluation_ids(&mut runtime), vec!["before-engine-error"]);
+
+        runtime.perform_all_updates().unwrap();
+        assert!(evaluation_ids(&mut runtime).is_empty());
     }
 
     #[test]
