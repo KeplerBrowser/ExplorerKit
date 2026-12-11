@@ -24,8 +24,8 @@ pub(super) type NewWebViewHandler = dyn Fn(&NewWebViewRequest) -> NewWebViewDeci
 pub(super) type PendingChildren = RefCell<HashMap<WebViewHandle, NativeView>>;
 
 pub(super) struct ChildRequests {
-    pub(super) source: WebViewHandle,
-    pub(super) registrar: Option<WebViewRegistrar>,
+    source: WebViewHandle,
+    registrar: Option<WebViewRegistrar>,
     pub(super) handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
     destination: Option<Rc<DestinationHandler>>,
     parent_for_surface: Rc<SurfaceParent>,
@@ -36,16 +36,16 @@ pub(super) struct ChildRequests {
 }
 
 impl ChildRequests {
-    pub(super) fn new(host: &LinuxX11ViewHost, source: WebViewHandle) -> Self {
+    pub(super) fn new(host: &LinuxX11ViewHost, x11: &X11Placement, source: WebViewHandle) -> Self {
         Self {
             source,
             registrar: host.registrar.clone(),
             handler: Rc::default(),
             destination: host.destination_handler.clone(),
-            parent_for_surface: host.parent_for_surface.clone(),
+            parent_for_surface: x11.parent_for_surface.clone(),
             pending: Rc::downgrade(&host.pending_children),
-            connection: host.connection.clone(),
-            display: host.display.clone(),
+            connection: x11.connection.clone(),
+            display: x11.display.clone(),
             sequence: Cell::new(0),
         }
     }
@@ -132,8 +132,15 @@ impl ChildRequests {
         };
         // WebKit loads the original request after returning the related view.
         let page = WebView::builder().related_view(opener);
-        let mut view = NativeView::new(page, slot, requests, true);
-        view.attach(parent, destination.viewport)?;
+        let mut view = NativeView::new(
+            page,
+            ViewSlot::X11(slot),
+            child,
+            self.registrar.clone(),
+            Some(requests),
+            true,
+        );
+        view.attach_x11(parent, destination.viewport)?;
         let native = view.page.clone();
         let created = PopupCreated {
             request_id: request.request_id.clone(),

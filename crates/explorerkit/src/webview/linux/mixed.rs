@@ -1,7 +1,8 @@
-use std::{collections::HashMap, num::NonZeroU32, rc::Rc};
+use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, rc::Rc};
 
 use super::{
-    DestinationHandler, LinuxX11ViewHost, SurfaceParent, ViewUpdate, X11NewWebViewDestination,
+    DestinationHandler, FrameSink, LinuxX11ViewHost, SurfaceParent, ViewUpdate,
+    X11NewWebViewDestination,
 };
 use crate::{
     controls::ContextMenuAction,
@@ -9,7 +10,10 @@ use crate::{
     host::{ConfigurableHost, Host, HostError, WebViewRegistrar},
     input::KeyboardEvent,
     runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
-    surface::{SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceHost, SurfaceHostOptions},
+    surface::{
+        SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceFrameImage, SurfaceHost,
+        SurfaceHostOptions,
+    },
     webview::{WebViewCommand, WebViewHandle},
     HostEvent, HostInputEvent, HostSurface, SurfaceSize, SurfaceViewport,
 };
@@ -20,7 +24,7 @@ pub enum LinuxWebViewKind {
     /// Create a Servo view using the app's surface delegate.
     #[default]
     Servo,
-    /// Create a WebKitGTK view for an app-owned X11 window.
+    /// Create a WebKitGTK view using the Linux host's presentation mode.
     SystemWebView,
 }
 
@@ -42,10 +46,15 @@ impl LinuxWebViewOptions {
 pub struct LinuxViewHost<S> {
     webkit: Option<LinuxX11ViewHost>,
     servo: SurfaceHost<S>,
-    parent_for_surface: Rc<SurfaceParent>,
+    placement: WebKitPlacement,
     engines: HashMap<WebViewHandle, LinuxWebViewKind>,
     registrar: Option<WebViewRegistrar>,
     destination_handler: Option<Rc<DestinationHandler>>,
+}
+
+enum WebKitPlacement {
+    X11(Rc<SurfaceParent>),
+    Wayland(Rc<RefCell<FrameSink>>),
 }
 
 impl<S> LinuxViewHost<S> {
@@ -60,10 +69,48 @@ impl<S> LinuxViewHost<S> {
         options: SurfaceHostOptions,
         parent_for_surface: impl Fn(&HostSurface) -> Option<NonZeroU32> + 'static,
     ) -> Self {
+        Self::with_placement(
+            servo_services,
+            options,
+            WebKitPlacement::X11(Rc::new(parent_for_surface)),
+        )
+    }
+
+    /// Creates a mixed host with ordinary WebKitGTK pages composited by the app on Wayland.
+    ///
+    /// WebKitGTK starts on the calling GTK UI thread when the first native view is
+    /// requested. Use `Runtime::perform_all_updates` to drive GTK and take frames.
+    /// The callback runs on that thread after GTK updates and must not reenter Runtime.
+    /// Frames are owned RGBA8 pixels in physical viewport dimensions. The app owns
+    /// placement, hit testing and keyboard focus, and sends ordered `HostInputEvent`
+    /// focus, view-local physical pointer coordinates, and logical key transitions.
+    /// Discard retained frames on detach or close. Managed children, wheel forwarding,
+    /// physical key identity and IME composition are unsupported in this mode.
+    ///
+    /// For Servo offscreen readback, keep an app-owned Wayland EGL drawable and
+    /// its display alive until its Servo view is detached or destroyed.
+    pub fn new_with_wayland_webkit(
+        servo_services: S,
+        options: SurfaceHostOptions,
+        present_frame: impl FnMut(WebViewHandle, &HostSurface, SurfaceViewport, SurfaceFrameImage)
+            + 'static,
+    ) -> Self {
+        Self::with_placement(
+            servo_services,
+            options,
+            WebKitPlacement::Wayland(Rc::new(RefCell::new(present_frame))),
+        )
+    }
+
+    fn with_placement(
+        servo_services: S,
+        options: SurfaceHostOptions,
+        placement: WebKitPlacement,
+    ) -> Self {
         Self {
             webkit: None,
             servo: SurfaceHost::new(servo_services, options),
-            parent_for_surface: Rc::new(parent_for_surface),
+            placement,
             engines: HashMap::new(),
             registrar: None,
             destination_handler: None,
@@ -138,8 +185,14 @@ where
             LinuxWebViewKind::Servo => self.servo.create_webview(session, view)?,
             LinuxWebViewKind::SystemWebView => {
                 if self.webkit.is_none() {
-                    let mut webkit =
-                        LinuxX11ViewHost::from_parent_resolver(self.parent_for_surface.clone())?;
+                    let mut webkit = match &self.placement {
+                        WebKitPlacement::X11(parent) => {
+                            LinuxX11ViewHost::from_parent_resolver(parent.clone())?
+                        }
+                        WebKitPlacement::Wayland(present) => {
+                            LinuxX11ViewHost::from_wayland(present.clone())?
+                        }
+                    };
                     webkit.registrar = self.registrar.clone();
                     webkit.destination_handler = self.destination_handler.clone();
                     self.webkit = Some(webkit);
