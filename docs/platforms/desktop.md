@@ -122,9 +122,36 @@ The rules behind each step are in [Surfaces](../concepts/surfaces.md) and
 
 ## Open an ordinary Windows page with WebView2
 
-Enable `windows-webview2` in your Windows dependency on `explorerkit`. Install
-the Microsoft Edge WebView2 Runtime on the machine. Construct the host on the
-Win32 UI thread and keep servicing that thread's message queue.
+Enable `windows-webview2` in your Windows dependency on `explorerkit`.
+Before creating a WebView2 view, call `is_webview2_runtime_installed()` to
+check for a machine-wide or current-user Evergreen registration. The query
+only reads the Windows registry. It returns `Ok(false)` when Evergreen is
+absent and reports registry read errors when it cannot establish whether
+Evergreen is installed.
+
+If Evergreen is missing, your app can obtain Microsoft's official bootstrapper
+on demand or ship it with the app. Pass the absolute path to your trusted local
+copy to `ensure_webview2_runtime(&path)` on a worker thread. This example uses a
+copy beside the app executable.
+
+```rust
+use explorerkit::webview::windows::{ensure_webview2_runtime, is_webview2_runtime_installed};
+
+if !is_webview2_runtime_installed()? {
+    let bootstrapper = std::env::current_exe()?.with_file_name("MicrosoftEdgeWebview2Setup.exe");
+    ensure_webview2_runtime(&bootstrapper)?;
+}
+```
+
+The helper checks again before running the bootstrapper, waits for it to exit,
+and verifies the registration after installation. The bootstrapper needs
+internet access to download Evergreen. Run the
+app with its usual user privileges for current-user setup. An elevated process
+requests machine-wide setup. Microsoft's updater may promote a current-user
+install to machine-wide. [Microsoft's Evergreen distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution#deploying-the-evergreen-webview2-runtime)
+
+After setup succeeds, construct the host on the Win32 UI thread and keep
+servicing that thread's message queue.
 
 ```rust
 use explorerkit::{HostSurface, Runtime, webview::windows::WindowsWebView2Host};

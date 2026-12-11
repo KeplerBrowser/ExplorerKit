@@ -1,8 +1,11 @@
 //! Standalone WebView2 pages hosted by an app-owned Win32 message loop.
 
 mod decisions;
+mod evergreen;
 mod native;
 mod observations;
+
+pub use evergreen::{ensure_webview2_runtime, is_webview2_runtime_installed};
 
 use std::{collections::HashMap, num::NonZeroIsize, path::PathBuf, rc::Rc};
 
