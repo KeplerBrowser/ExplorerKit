@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 use crate::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
-    SiteDataSnapshot, SiteDataWriteSummary,
+    SiteDataSnapshot, SiteDataWriteSummary, WebsiteStoreId,
 };
 
 use crate::{
@@ -174,6 +174,7 @@ pub enum HostCall {
 pub struct HostError {
     message: String,
     view_released: bool,
+    site_data_error_kind: Option<SiteDataErrorKind>,
 }
 
 impl HostError {
@@ -181,6 +182,7 @@ impl HostError {
         Self {
             message: message.into(),
             view_released: false,
+            site_data_error_kind: None,
         }
     }
 
@@ -189,7 +191,21 @@ impl HostError {
         Self {
             message: message.into(),
             view_released: true,
+            site_data_error_kind: None,
         }
+    }
+
+    /// Reports a typed site-data admission failure on the existing host error path.
+    pub fn site_data(kind: SiteDataErrorKind) -> Self {
+        Self {
+            site_data_error_kind: Some(kind),
+            ..Self::new(format!("website store: {kind:?}"))
+        }
+    }
+
+    /// The site-data failure category when a store selection was rejected.
+    pub fn site_data_error_kind(&self) -> Option<SiteDataErrorKind> {
+        self.site_data_error_kind
     }
 
     pub fn message(&self) -> &str {
@@ -331,6 +347,19 @@ pub trait Host {
         session: SessionHandle,
         webview: WebViewHandle,
     ) -> Result<(), HostError>;
+
+    /// Creates a root with the host's ordinary engine and optional store selection.
+    fn create_webview_with_store(
+        &mut self,
+        session: SessionHandle,
+        webview: WebViewHandle,
+        store: Option<WebsiteStoreId>,
+    ) -> Result<(), HostError> {
+        if store.is_some() {
+            return Err(HostError::site_data(SiteDataErrorKind::Unavailable));
+        }
+        self.create_webview(session, webview)
+    }
 
     /// Destroys one view, detaching its renderer before releasing its resources.
     ///
@@ -662,6 +691,20 @@ pub trait ConfigurableHost: Host {
         webview: WebViewHandle,
         options: Self::WebViewOptions,
     ) -> Result<(), HostError>;
+
+    /// Creates a root with concrete host options and an optional native store.
+    fn create_webview_with_options_and_store(
+        &mut self,
+        session: SessionHandle,
+        webview: WebViewHandle,
+        options: Self::WebViewOptions,
+        store: Option<WebsiteStoreId>,
+    ) -> Result<(), HostError> {
+        if store.is_some() {
+            return Err(HostError::site_data(SiteDataErrorKind::Unavailable));
+        }
+        self.create_webview_with_options(session, webview, options)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1020,6 +1063,58 @@ impl Drop for ChildWebViewRegistration {
     }
 }
 
+type CreateRoot<H, O> =
+    fn(&mut H, SessionHandle, WebViewHandle, O, Option<WebsiteStoreId>) -> Result<(), HostError>;
+
+/// Creates an app-owned root view with independent engine options and website store selection.
+#[must_use = "call create() to open the view"]
+pub struct WebViewBuilder<'a, H, O = ()> {
+    runtime: &'a mut Runtime<H>,
+    session: SessionHandle,
+    options: O,
+    store: Option<WebsiteStoreId>,
+    create_root: CreateRoot<H, O>,
+}
+
+impl<'a, H: Host, O> WebViewBuilder<'a, H, O> {
+    /// Selects a persistent native store before the view is allocated.
+    pub fn website_store(mut self, store: WebsiteStoreId) -> Self {
+        self.store = Some(store);
+        self
+    }
+
+    /// Selects the host's create-time options, including its engine where supported.
+    pub fn options(self, options: H::WebViewOptions) -> WebViewBuilder<'a, H, H::WebViewOptions>
+    where
+        H: ConfigurableHost,
+    {
+        WebViewBuilder {
+            runtime: self.runtime,
+            session: self.session,
+            options,
+            store: self.store,
+            create_root: H::create_webview_with_options_and_store,
+        }
+    }
+
+    /// Registers and creates the root, or returns the host's rejection.
+    pub fn create(self) -> Result<WebViewHandle, RuntimeError> {
+        let webview = self.runtime.register_root(self.session)?;
+        if let Err(error) = self.runtime.call_host(|host| {
+            (self.create_root)(host, self.session, webview, self.options, self.store)
+        }) {
+            self.runtime
+                .registry
+                .lock()
+                .expect("Runtime registry poisoned")
+                .webviews
+                .remove(&webview);
+            return Err(error);
+        }
+        Ok(webview)
+    }
+}
+
 #[derive(Debug)]
 pub struct Runtime<H> {
     host: H,
@@ -1122,16 +1217,20 @@ impl<H: Host> Runtime<H> {
         &mut self,
         session: SessionHandle,
     ) -> Result<WebViewHandle, RuntimeError> {
-        let webview = self.register_root(session)?;
-        if let Err(error) = self.call_host(|host| host.create_webview(session, webview)) {
-            self.registry
-                .lock()
-                .expect("Runtime registry poisoned")
-                .webviews
-                .remove(&webview);
-            return Err(error);
+        self.webview(session).create()
+    }
+
+    /// Starts a root creation request. Omitted options and store keep this host's defaults.
+    pub fn webview(&mut self, session: SessionHandle) -> WebViewBuilder<'_, H> {
+        WebViewBuilder {
+            runtime: self,
+            session,
+            options: (),
+            store: None,
+            create_root: |host, session, view, (), store| {
+                host.create_webview_with_store(session, view, store)
+            },
         }
-        Ok(webview)
     }
 
     /// Creates one view through a concrete host's create-time option seam.
@@ -1146,18 +1245,7 @@ impl<H: Host> Runtime<H> {
     where
         H: ConfigurableHost,
     {
-        let webview = self.register_root(session)?;
-        if let Err(error) =
-            self.call_host(|host| host.create_webview_with_options(session, webview, options))
-        {
-            self.registry
-                .lock()
-                .expect("Runtime registry poisoned")
-                .webviews
-                .remove(&webview);
-            return Err(error);
-        }
-        Ok(webview)
+        self.webview(session).options(options).create()
     }
 
     /// Closes one view and invalidates its handle without closing its siblings or session.
@@ -2540,9 +2628,19 @@ mod tests {
         fail_observer: bool,
         destroy_error: Option<HostError>,
         supports_children: bool,
+        selected_store: Option<WebsiteStoreId>,
     }
 
     impl Host for JournalHost {
+        fn create_webview_with_store(
+            &mut self,
+            session: SessionHandle,
+            webview: WebViewHandle,
+            store: Option<WebsiteStoreId>,
+        ) -> Result<(), HostError> {
+            self.selected_store = store;
+            self.create_webview(session, webview)
+        }
         fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
             self.registrar = Some(registrar);
         }
@@ -3401,6 +3499,53 @@ mod tests {
             }
             self.create_webview(session, webview)
         }
+    }
+
+    #[test]
+    fn default_host_hooks_reject_named_stores_without_allocating_a_host_view() {
+        let id = WebsiteStoreId::try_from([0x42; 16]).unwrap();
+        for bytes in [0_u128.to_be_bytes(), 1_u128.to_be_bytes()] {
+            assert_eq!(
+                WebsiteStoreId::try_from(bytes).unwrap_err().kind,
+                SiteDataErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(id.into_bytes(), [0x42; 16]);
+        let mut supported = Runtime::new(JournalHost::default());
+        let session = supported.create_session();
+        supported
+            .webview(session)
+            .website_store(id)
+            .create()
+            .unwrap();
+        assert_eq!(supported.host().selected_store, Some(id));
+        supported.create_webview(session).unwrap();
+        assert_eq!(supported.host().selected_store, None);
+        let mut ordinary = Runtime::new(PlaceholderHost::default());
+        let session = ordinary.create_session();
+        let rejected = ordinary.webview(session).website_store(id).create();
+        assert!(
+            matches!(rejected, Err(RuntimeError::Host(error)) if error.site_data_error_kind() == Some(SiteDataErrorKind::Unavailable))
+        );
+        assert!(ordinary.live_views().is_empty());
+        ordinary.webview(session).create().unwrap();
+
+        let mut configurable = Runtime::new(InputRecordingHost::default());
+        let session = configurable.create_session();
+        let rejected = configurable
+            .webview(session)
+            .website_store(id)
+            .options(true)
+            .create();
+        assert!(
+            matches!(rejected, Err(RuntimeError::Host(error)) if error.site_data_error_kind() == Some(SiteDataErrorKind::Unavailable))
+        );
+        assert!(configurable.live_views().is_empty());
+        configurable
+            .webview(session)
+            .options(true)
+            .create()
+            .unwrap();
     }
 
     #[test]

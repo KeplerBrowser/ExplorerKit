@@ -34,13 +34,17 @@ mod native {
         },
         webview::{
             macos::{
-                AppKitViewDelegate, MacOsViewHost, MacOsViewHostOptions, MacOsWebViewKind,
-                MacOsWebViewOptions, WebKitDataStoreIdentifier,
+                AppKitNewWebViewDestination, AppKitViewDelegate, MacOsViewHost,
+                MacOsViewHostOptions, MacOsWebViewKind, MacOsWebViewOptions,
+                WebKitDataStoreIdentifier,
             },
             WebViewHandle,
         },
     };
-    use objc2::{rc::autoreleasepool, AnyThread, MainThreadMarker};
+    use objc2::{
+        rc::{autoreleasepool, Retained},
+        AnyThread, MainThreadMarker,
+    };
     use objc2_foundation::{NSError, NSUUID};
     use objc2_web_kit::WKWebsiteDataStore;
     use raw_window_handle::{AppKitWindowHandle, DisplayHandle, RawWindowHandle, WindowHandle};
@@ -79,11 +83,25 @@ mod native {
         }
     }
 
+    struct PopupParent(Retained<objc2_app_kit::NSView>);
+
+    impl raw_window_handle::HasWindowHandle for PopupParent {
+        fn window_handle(&self) -> Result<WindowHandle<'_>, raw_window_handle::HandleError> {
+            let ptr = NonNull::from(&*self.0).cast();
+            // SAFETY: The parent retains this view for the borrowed handle's lifetime.
+            Ok(unsafe {
+                WindowHandle::borrow_raw(RawWindowHandle::AppKit(AppKitWindowHandle::new(ptr)))
+            })
+        }
+    }
+
     struct App {
+        popup: Option<WebViewHandle>,
         runtime: Runtime<MacOsViewHost<Slots>>,
         slots: Slots,
         window: id,
         session: SessionHandle,
+        navigation: usize,
         titles: HashMap<WebViewHandle, String>,
         urls: HashMap<WebViewHandle, String>,
     }
@@ -91,17 +109,34 @@ mod native {
     impl App {
         fn new(window: id, uuid: &NSUUID, profile: &Path) -> Self {
             let slots = Slots::default();
+            // SAFETY: This is the live window's AppKit content view on the main thread.
+            let parent = Rc::new(PopupParent(unsafe {
+                Retained::retain(window.contentView().cast()).unwrap()
+            }));
             let options = MacOsViewHostOptions::new(
                 SurfaceHostOptions::default().with_config_directory(profile),
                 WebKitDataStoreIdentifier(uuid.as_bytes()),
-            );
+            )
+            .with_new_webview_destination_handler(Rc::new(move |request| {
+                Ok(AppKitNewWebViewDestination::new(
+                    HostSurface::new(format!(
+                        "popup-{}-{}",
+                        request.source.raw(),
+                        request.request_id
+                    )),
+                    SurfaceViewport::new(SurfaceSize::new(320, 240), 1.0),
+                    parent.clone(),
+                ))
+            }));
             let mut runtime = Runtime::new(MacOsViewHost::new(slots.clone(), options));
             let session = runtime.create_session();
             Self {
                 runtime,
                 slots,
+                popup: None,
                 window,
                 session,
+                navigation: 0,
                 titles: HashMap::new(),
                 urls: HashMap::new(),
             }
@@ -111,6 +146,37 @@ mod native {
             self.runtime
                 .create_webview_with_options(self.session, MacOsWebViewOptions::new(kind))
                 .unwrap()
+        }
+
+        fn named_source(&mut self, uuid: &NSUUID) -> WebViewHandle {
+            self.runtime
+                .webview(self.session)
+                .website_store(WebsiteStoreId::try_from(uuid.as_bytes()).unwrap())
+                .options(MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView))
+                .create()
+                .unwrap()
+        }
+
+        fn child(&mut self, opener: WebViewHandle) -> WebViewHandle {
+            self.runtime
+                .set_new_webview_handler(
+                    opener,
+                    Some(Rc::new(|_| {
+                        explorerkit::runtime::NewWebViewDecision::Create
+                    })),
+                )
+                .unwrap();
+            self.runtime
+                .evaluate_javascript(
+                    opener,
+                    "open",
+                    "Boolean(window.open('about:blank','_blank'))",
+                )
+                .unwrap();
+            wait("popup creation", || {
+                self.pump();
+                self.popup.take()
+            })
         }
 
         fn create_source(&mut self) -> WebViewHandle {
@@ -147,6 +213,7 @@ mod native {
             self.runtime.perform_all_updates().unwrap();
             for event in self.runtime.drain_events() {
                 match event.event {
+                    HostEvent::PopupCreated { .. } => self.popup = event.created_webview,
                     HostEvent::NavigationRequested { navigation_id, .. } => {
                         self.runtime
                             .resolve_navigation_request(event.webview, navigation_id, true)
@@ -170,11 +237,15 @@ mod native {
         }
 
         fn navigate(&mut self, view: WebViewHandle, url: &str) -> Vec<String> {
-            self.titles.remove(&view);
-            self.runtime.load_url(view, url).unwrap();
-            wait("fixture navigation", || {
+            // Two navigations may observe exactly the same data. Give each response its own title.
+            self.navigation += 1;
+            let query = format!("?visit={}", self.navigation);
+            let url = format!("{url}{query}");
+            let prefix = format!("{query}:");
+            self.runtime.load_url(view, &url).unwrap();
+            wait(&format!("view {} navigating to {url}", view.raw()), || {
                 self.pump();
-                let title = self.titles.get(&view)?.strip_prefix("observed:")?;
+                let title = self.titles.get(&view)?.strip_prefix(&prefix)?;
                 Some(serde_json::from_str(title).unwrap())
             })
         }
@@ -264,7 +335,8 @@ mod native {
                     .unwrap();
                 let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
                 let Some(line) = lines.next() else { continue };
-                let path = line.split_ascii_whitespace().nth(1).unwrap();
+                let target = line.split_ascii_whitespace().nth(1).unwrap();
+                let path = target.split('?').next().unwrap();
                 let mut cookie = String::new();
                 for header in lines.take_while(|line| !line.is_empty()) {
                     if let Some((name, value)) = header.split_once(':') {
@@ -280,6 +352,8 @@ mod native {
                 let (seed, headers) = match path {
                     "/account/source" => ("localStorage.setItem('token','source'); localStorage.setItem('getItem','shadow');",
                         "Set-Cookie: auth=source; Path=/account; HttpOnly; Max-Age=3600; SameSite=Lax\r\n"),
+                    "/account/personal" => ("localStorage.setItem('token','personal');",
+                        "Set-Cookie: auth=personal; Path=/account; HttpOnly; Max-Age=3600; SameSite=Lax\r\n"),
                     "/second-source" => ("localStorage.setItem('token','second');", ""),
                     "/replace-source" => (r#"localStorage.setItem('token','雪🧪\u0000'); localStorage.setItem('',''); localStorage.removeItem('getItem');"#, ""),
                     "/retain" => ("localStorage.setItem('retain','destination');", ""),
@@ -288,7 +362,7 @@ mod native {
                 };
                 let cookie = serde_json::to_string(&cookie).unwrap();
                 let body = format!(
-                    "<!doctype html><meta charset=utf-8><script>{seed}document.title = 'observed:' + JSON.stringify([{cookie}, document.cookie, localStorage.getItem('token') ?? '', localStorage.getItem('retain') ?? '', localStorage.getItem('getItem') ?? '']);</script>"
+                    "<!doctype html><meta charset=utf-8><script>{seed}document.title = location.search + ':' + JSON.stringify([{cookie}, document.cookie, localStorage.getItem('token') ?? '', localStorage.getItem('retain') ?? '', localStorage.getItem('getItem') ?? '']);</script>"
                 );
                 let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n{headers}Content-Length: {}\r\n\r\n{body}", body.len());
             }
@@ -327,6 +401,22 @@ mod native {
             );
             window.orderFront_(nil);
             let mut app = App::new(window, first, profile);
+            let named = WebsiteStoreId::try_from(other.as_bytes()).unwrap();
+            for rejected in [
+                app.runtime
+                    .webview(app.session)
+                    .website_store(named)
+                    .create(),
+                app.runtime
+                    .webview(app.session)
+                    .options(MacOsWebViewOptions::new(MacOsWebViewKind::Servo))
+                    .website_store(named)
+                    .create(),
+            ] {
+                assert!(
+                    matches!(rejected, Err(explorerkit::runtime::RuntimeError::Host(error)) if error.site_data_error_kind() == Some(SiteDataErrorKind::Unavailable))
+                );
+            }
             let source = app.create_source();
             assert_eq!(
                 app.runtime.site_data_scope(source).unwrap(),
@@ -383,6 +473,30 @@ mod native {
                 SiteDataErrorKind::OwnerClosed
             );
             drop(isolated); // Keep the process-wide Servo engine available.
+
+            let personal = app.named_source(other);
+            app.attach(personal);
+            let observe = format!("{main}/account/observe");
+            assert_eq!(app.navigate(personal, &observe), ["", "", "", "", ""]);
+            app.navigate(personal, &format!("{main}/account/personal"));
+            app.committed(personal, &origin(&main), &[("token", "personal")]);
+            let alias = app.named_source(first);
+            app.attach(alias);
+            for (opener, account) in [(personal, "personal"), (alias, "source")] {
+                let page = app.navigate(opener, &observe);
+                assert_eq!(page[0], format!("auth={account}"));
+                assert_eq!(page[2], account);
+                let child = app.child(opener);
+                let page = app.navigate(child, &observe);
+                assert_eq!(page[0], format!("auth={account}"));
+                assert_eq!(page[2], account);
+                let captured = app.capture(child, selection());
+                assert_eq!(captured.cookies[0].value, account);
+                assert!(captured.local_storage[0]
+                    .entries
+                    .contains(&("token".into(), account.into())));
+                app.runtime.destroy_webview(child).unwrap();
+            }
 
             let mut without_cookies = selection();
             without_cookies.include_cookies = false;
@@ -470,7 +584,7 @@ mod native {
         }
     }
 
-    fn reopen_saved(first: &NSUUID, profile: &Path) {
+    fn reopen_saved(first: &NSUUID, other: &NSUUID, profile: &Path) {
         let port: u16 = std::fs::read_to_string(profile.join("source-port"))
             .unwrap()
             .parse()
@@ -488,6 +602,20 @@ mod native {
             );
             window.orderFront_(nil);
             let mut app = App::new(window, first, &cold_servo);
+            let personal = app.named_source(other);
+            app.attach(personal);
+            let saved = app.capture(
+                personal,
+                SiteDataSelection {
+                    include_cookies: true,
+                    local_storage_origins: vec![SiteDataOrigin::parse(&origin).unwrap()],
+                },
+            );
+            assert_eq!(saved.cookies[0].value, "personal");
+            assert_eq!(
+                saved.local_storage[0].entries,
+                [("token".into(), "personal".into())]
+            );
             let source = app.create_source();
             app.attach(source);
             let mut snapshot = app.capture(
@@ -499,13 +627,22 @@ mod native {
                 snapshot.local_storage[0].entries,
                 [("".into(), "".into()), ("token".into(), "雪🧪\0".into())]
             );
+            assert_eq!(fixture_server(port), port);
+            let observe = format!("{origin}/account/observe");
+            for (view, cookie, token) in [
+                (personal, "auth=personal", "personal"),
+                (source, "auth=source", "雪🧪\0"),
+            ] {
+                let page = app.navigate(view, &observe);
+                assert_eq!(page[0], cookie);
+                assert_eq!(page[2], token);
+            }
             #[cfg(feature = "servo")]
             {
                 let target = app.create(MacOsWebViewKind::Servo);
                 app.attach(target);
                 let operation = app.runtime.initialize_site_data(target, snapshot).unwrap();
                 assert_eq!(app.complete(operation).unwrap().local_storage_entries, 2);
-                assert_eq!(fixture_server(port), port);
                 assert_eq!(
                     app.navigate(target, &format!("{origin}/account/observe")),
                     ["", "", "雪🧪\0", "", ""]
@@ -535,6 +672,11 @@ mod native {
         );
         app.attach(destination);
         app.attach(sibling);
+        // Servo can receive a load before it has installed the new browsing context.
+        wait("Servo sibling's initial document", || {
+            app.pump();
+            (app.urls.get(&sibling).map(String::as_str) == Some("about:blank")).then_some(())
+        });
         assert_eq!(app.navigate(sibling, &target), ["", "", "", "", ""]);
         app.navigate(sibling, &format!("{main}/retain"));
 
@@ -741,27 +883,31 @@ mod native {
             if mode == "--child" {
                 exercise(&first, &other, Path::new(profile));
             } else if mode == "--saved" {
-                reopen_saved(&first, Path::new(profile));
+                reopen_saved(&first, &other, Path::new(profile));
             } else {
                 assert_eq!(mode, "--cleanup");
                 for uuid in [&first, &other] {
                     // Initialize WebKit's main run loop before invoking static cleanup.
                     drop(unsafe { WKWebsiteDataStore::dataStoreForIdentifier(uuid, mtm) });
-                    let done = Rc::new(Cell::new(false));
+                    let done = Rc::new(Cell::new(None));
                     let reply = done.clone();
                     let callback = RcBlock::new(move |error: *mut NSError| {
-                        assert!(error.is_null(), "synthetic WebKit store cleanup failed");
-                        reply.set(true);
+                        // SAFETY: WebKit owns the optional error for the duration of the callback.
+                        reply.set(Some(unsafe { error.as_ref() }.map(ToString::to_string)));
                     });
                     unsafe {
                         WKWebsiteDataStore::removeDataStoreForIdentifier_completionHandler(
                             uuid, &callback, mtm,
                         )
                     };
-                    wait("WebKit store cleanup", || {
+                    let error = wait("WebKit store cleanup", || {
                         appkit_turn();
-                        done.get().then_some(())
+                        done.take()
                     });
+                    assert!(
+                        error.is_none(),
+                        "synthetic WebKit store cleanup failed: {error:?}"
+                    );
                 }
             }
             return;

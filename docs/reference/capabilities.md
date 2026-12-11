@@ -130,8 +130,14 @@ WebKit's own UI.
 
 | Operation | Native macOS Rust host | Cargo features |
 | --- | --- | --- |
+| Select a persistent store per root and inherit it in native popups | macOS system WebKit on systems with named-store support | `macos-webkit` or `macos-system-webview` |
 | Capture from a named WebKit store on macOS 14 or later | `MacOsViewHost` with an attached system view | `macos-webkit` or `macos-system-webview` |
 | Initialize the process Servo store | `SurfaceHost` or `MacOsViewHost` with an attached blank Servo view | `servo` or `macos-system-webview` |
+
+For per-view selection, ExplorerKit checks whether WebKit provides
+`dataStoreForIdentifier:` at runtime. Native tests on arm64 macOS 27.0.1
+verified isolation at the same origin, popup inheritance, and persistence
+after restart. Native verification on macOS 14 is still pending.
 
 WebKit capture covers native cookies and committed persistent localStorage
 for selected HTTP(S) first-party origins in recognized named stores. See

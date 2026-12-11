@@ -10,7 +10,7 @@ navigate. View creation leaves both stores independent.
 Use the types in `explorerkit::site_data` and the methods on `Runtime`.
 
 1. Ask `site_data_scope(view)` how the view shares its store. A WebKit
-   `HostStore` is the named store configured by the host. A Servo
+   `HostStore` describes the system store bound to the source view, including an explicit per-view selection. A Servo
    `ProcessStore` is shared by every Servo view and session in the process.
 2. Call `capture_site_data(source, selection)` on the live WebKit source.
    Set `SiteDataSelection::include_cookies` to read all cookies in its
