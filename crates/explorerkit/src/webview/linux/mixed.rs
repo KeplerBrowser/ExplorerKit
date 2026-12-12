@@ -84,8 +84,9 @@ impl<S> LinuxViewHost<S> {
     /// Frames are owned RGBA8 pixels in physical viewport dimensions. The app owns
     /// placement, hit testing and keyboard focus, and sends ordered `HostInputEvent`
     /// focus, view-local physical pointer coordinates, and logical key transitions.
-    /// Discard retained frames on detach or close. Managed children, wheel forwarding,
-    /// physical key identity and IME composition are unsupported in this mode.
+    /// Discard retained frames on detach or close. Forward wheel and committed text through
+    /// the existing Runtime input API. Managed children, physical key identity, and IME
+    /// preedit and cancellation are unsupported in this mode.
     ///
     /// For Servo offscreen readback, keep an app-owned Wayland EGL drawable and
     /// its display alive until its Servo view is detached or destroyed.
