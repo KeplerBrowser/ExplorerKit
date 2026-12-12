@@ -9,13 +9,13 @@ use gtk::{
     glib::{self, translate::*},
     prelude::*,
 };
-use webkit2gtk::WebView;
+use webkit2gtk::{WebView, WebViewExt};
 
 use crate::{
     host::HostError,
     input::{
         HostInputEvent, KeyboardInputEvent, KeyboardInputKey, KeyboardInputState, KeyboardNamedKey,
-        PointerButton, PointerButtonAction, PointerInputEvent,
+        PointerButton, PointerButtonAction, PointerInputEvent, PointerScrollMode,
     },
     surface::SurfaceFrameImage,
     HostSurface, SurfaceViewport, WebViewHandle,
@@ -162,8 +162,20 @@ impl WaylandSlot {
             HostInputEvent::Focus { is_focused } => self.set_focus(page, *is_focused),
             HostInputEvent::Pointer(input) => self.dispatch_pointer(page, *input, *viewport)?,
             HostInputEvent::Keyboard(input) => self.dispatch_key(page, input)?,
-            HostInputEvent::ImeCommit { .. } => {
-                return Err(error("IME composition is unsupported"))
+            HostInputEvent::ImeCommit { text } => {
+                if !self.focused {
+                    return Err(error("IME input requires a focused view"));
+                }
+                if text.is_empty() {
+                    return Ok(());
+                }
+                if text.contains('\0') {
+                    return Err(error("IME commit text contains a NUL character"));
+                }
+                let context = page
+                    .input_method_context()
+                    .ok_or_else(|| error("the Wayland view has no input method context"))?;
+                context.emit_by_name::<()>("committed", &[text]);
             }
         }
         Ok(())
@@ -279,8 +291,45 @@ impl WaylandSlot {
                 }
                 deliver(event, &pointer);
             }
-            PointerInputEvent::Wheel { .. } => {
-                return Err(error("wheel forwarding is unsupported"))
+            PointerInputEvent::Wheel {
+                delta_x,
+                delta_y,
+                mode,
+                x,
+                y,
+            } => {
+                let (x, y) = logical(x, y);
+                self.pointer = (x, y);
+                let (delta_x, delta_y) = match mode {
+                    PointerScrollMode::Lines => (delta_x, delta_y),
+                    PointerScrollMode::Pixels => {
+                        // The GTK 3 backend uses a viewport-sized step per axis in
+                        // WebKit's Scrollbar::pixelsPerLineStep.
+                        let scale = f64::from(viewport.scale_factor);
+                        let ticks = |delta: f64, logical_size: i32| {
+                            let pixels_per_tick = f64::from(logical_size).powf(2.0 / 3.0).trunc();
+                            delta / scale / pixels_per_tick
+                        };
+                        (ticks(delta_x, width), ticks(delta_y, height))
+                    }
+                };
+                let mut event = event_for(gdk::EventType::Scroll, &window);
+                let native: *mut gdk::ffi::GdkEvent = event.to_glib_none_mut().0;
+                // SAFETY: Scroll uses the scroll variant.
+                unsafe {
+                    let scroll = &mut (*native).scroll;
+                    scroll.time = time;
+                    scroll.state = state;
+                    scroll.direction = gdk::ffi::GDK_SCROLL_SMOOTH;
+                    scroll.x = x;
+                    scroll.y = y;
+                    scroll.x_root = x;
+                    scroll.y_root = y;
+                    // GDK and the host input API use opposite wheel directions.
+                    scroll.delta_x = -delta_x;
+                    scroll.delta_y = -delta_y;
+                }
+                deliver(event, &pointer);
             }
         }
         Ok(())

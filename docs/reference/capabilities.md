@@ -99,9 +99,9 @@ input remain unsupported on the X11 WebKitGTK path.
 
 The opt-in [Wayland mixed host](../platforms/desktop.md#composite-webkitgtk-on-native-wayland)
 delivers CPU RGBA frames for ordinary WebKitGTK views. The app submits ordered
-focus, pointer motion and button events, and logical keys through Runtime.
-Managed children, wheel forwarding, physical key identity, IME composition,
-and WebKit GPU export are outside this mode.
+focus, pointer motion, buttons, wheel events, logical keys, and committed
+text through Runtime. Managed children, physical key identity, IME preedit
+and cancellation, and WebKit GPU export are outside this mode.
 
 ### iOS system WebKit (Rust)
 

@@ -134,6 +134,14 @@ pointer press and release, and all key transitions through Runtime. Repeat
 with fresh fields during ordinary CPU load. Assert that focus precedes the
 first key, the field receives the exact text, and the trusted click and each
 key pair are delivered once. WebKit may emit DOM `click` after the first key.
+After the resized frame arrives, send line and pixel wheel deltas through
+Runtime over a nested scroll area in the newly exposed region. Verify that
+the intended area scrolls in each direction and an adjacent area stays put.
+Wait for the editable field to gain focus and for WebKitGTK to process the
+focus change. Send one IME commit containing `你好` and verify that it appears
+once in the field. Record whether each input came from Runtime simulation
+or a physical device with a host input adapter.
+
 Detach or destroy the WebKitGTK view, verify frame delivery stops and Servo
 stays live, and repeat the X11 native control.
 

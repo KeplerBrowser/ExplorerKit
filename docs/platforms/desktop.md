@@ -279,11 +279,14 @@ must not reenter the Runtime. After resizing, hit-test the new geometry when
 the matching viewport has presented a frame.
 
 The app owns hit testing and focus. After attaching, send focus transitions,
-pointer motion and button press/release, and logical key press/release in
+pointer motion, buttons, wheel events, logical keys, and committed text in
 order with `dispatch_input_event`. Send pointer positions in view-local
-physical pixels. Send blur when focus leaves the page. Key presses target
-the attached, focused view. WebKit controls the timing of DOM events, so the
-field can receive its first key after `focusin` and before DOM `click`.
+physical pixels. Send wheel deltas as lines or physical pixels. Send blur
+when focus leaves the page. Keyboard input targets the attached, focused
+view. Send committed text after WebKitGTK has focused an editable element.
+A successful dispatch acknowledges forwarding. WebKit controls the timing
+of DOM events, so the field can receive its first key after `focusin` and
+before DOM `click`.
 
 For Servo's `OffscreenSurface::new`, supply a dedicated app-owned Wayland
 drawable and its display handle. The drawable can use the app's existing
@@ -292,8 +295,8 @@ Read the Servo frame in `SurfaceDelegate::present_frame` with
 `SurfaceFrame::read_rgba` and composite it in the same canvas.
 
 WebKitGTK uses software drawing for these CPU frames. Managed children,
-wheel forwarding, physical key identity and IME composition are outside
-this mode. Ordinary views keep the same browsing context rules as on X11.
+physical key identity, and IME preedit and cancellation are outside this
+mode. Ordinary views keep the same browsing context rules as on X11.
 
 ## Accept page-created WebKitGTK views on Linux X11
 
