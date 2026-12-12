@@ -68,8 +68,11 @@ Views using the same ID share persistent site data within their native store nam
 
 ## Clear a named website store
 
-On a [supported host](../reference/capabilities.md#site-data-transfer), close every
-root and native child using the store, then call
+On a [supported host](../reference/capabilities.md#site-data-transfer), you can
+clear a named store before creating any views. The host opens or initializes
+the store, so empty store metadata may remain even for a new ID.
+
+Close every root and native child using the store, then call
 `let mut clear = runtime.clear_website_data(store)?;`. Continue calling
 `runtime.perform_all_updates()?` on the host thread. Poll `clear.try_take()`
 until it returns `Some(result)` and check that result before reopening the store.
@@ -77,9 +80,10 @@ until it returns `Some(result)` and check that result before reopening the store
 The operation clears cookies and localStorage for all sites in the named store.
 Additional categories depend on the native host.
 It leaves the store available for reuse. The default store has no selectable ID.
-An unsupported host returns `Unavailable`. A live view or a clear in progress
-returns `Busy`. Cancelling or dropping the operation cannot undo a submitted
-clear. A failed operation can report `MayHaveChanged`.
+An unsupported host returns `Unavailable`. Only `Some(Ok(()))` confirms success.
+A live view or a clear in progress returns `Busy`. Cancelling or dropping the
+operation cannot undo a submitted clear. A failed operation can report
+`MayHaveChanged`.
 
 ## Profiles and persistent storage
 

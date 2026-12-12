@@ -248,8 +248,10 @@ under the program's XDG data and cache locations. Each named store has its own
 One host holds the store until shutdown. Another host trying to open the same
 store receives `Busy`.
 
-You can [clear a persisted store](../concepts/runtime.md#clear-a-named-website-store)
-after restart without opening a page in it. An unknown ID returns `Unavailable`.
+When you [clear a named store](../concepts/runtime.md#clear-a-named-website-store),
+WebKitGTK uses the same data and cache directories as a view with that ID.
+The host creates missing directories and waits for native clearing and readback
+even if no page has ever used the store.
 For all sites and all time, the host requests cookies, localStorage,
 sessionStorage, IndexedDB, CacheStorage, service worker registrations, and
 the memory and disk HTTP caches. WebKit can also clear associated device and
