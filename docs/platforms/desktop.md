@@ -221,11 +221,46 @@ allow it, for example while its history has a single entry. The view then
 reports `Closed`, its handle stops working, and its X11 slot is removed.
 Create a fresh view to show a page there again.
 
-Ordinary WebKitGTK views in a host share cookies. WebKitGTK saves persistent
+WebKitGTK views without a store ID share cookies in a host. WebKitGTK saves persistent
 cookies in `$XDG_DATA_HOME/<program>/explorerkit/cookies.sqlite`, using
 `~/.local/share` when `XDG_DATA_HOME` is unset. The program name is GTK's
 program name, normally the executable basename. WebKitGTK keeps using its
 existing default location for local storage and other website data.
+
+### Use separate sign-ins on Linux
+
+On X11 and Wayland, choose a [website store](../concepts/runtime.md#choose-a-store-for-a-root-view)
+before creating a WebKitGTK root. The app supplies and remembers the same 16 bytes
+to reopen each account. On the standalone X11 host, omit the `.options(...)` line.
+
+```rust
+let store = WebsiteStoreId::try_from(saved_bytes)?;
+let view = runtime.webview(session)
+    .options(LinuxWebViewOptions::new(LinuxWebViewKind::SystemWebView))
+    .website_store(store)
+    .create()?;
+```
+
+Within a host, roots with the same ID and their native children share cookies
+and localStorage. Different IDs use separate WebKitGTK data and cache directories
+under the program's XDG data and cache locations. Each named store has its own
+`cookies.sqlite`. Keep the program name and XDG locations stable across restarts.
+One host holds the store until shutdown. Another host trying to open the same
+store receives `Busy`.
+
+You can [clear a persisted store](../concepts/runtime.md#clear-a-named-website-store)
+after restart without opening a page in it. An unknown ID returns `Unavailable`.
+For all sites and all time, the host requests cookies, localStorage,
+sessionStorage, IndexedDB, CacheStorage, service worker registrations, and
+the memory and disk HTTP caches. WebKit can also clear associated device and
+media identifier salts and media cache entries. The host checks WebKitGTK's
+listing of the requested categories after native completion. Keep your account
+record if the result is uncertain.
+
+The operation leaves other stores and the named store's directory in place.
+WebKitGTK 4.1 has no separate flag for origin-private file system data.
+Clearing does not target HSTS, HTTP authentication credentials, passwords or
+autofill. It does not guarantee physical erasure.
 
 See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk).
 

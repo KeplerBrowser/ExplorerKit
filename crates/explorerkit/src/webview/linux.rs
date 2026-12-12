@@ -2,18 +2,15 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fmt::Display,
-    fs::DirBuilder,
     num::NonZeroU32,
-    os::unix::fs::DirBuilderExt,
-    path::Path,
     rc::Rc,
 };
 
 use gtk::{gdk, glib::Propagation, prelude::*};
 use webkit2gtk::{
-    AutoplayPolicy, BackForwardList, BackForwardListExt, BackForwardListItemExt, CookieManagerExt,
-    CookiePersistentStorage, DownloadExt, LoadEvent, PermissionRequestExt, SettingsExt,
-    URIRequestExt, WebContext, WebContextExt, WebView, WebViewBuilder, WebViewExt, WebsitePolicies,
+    AutoplayPolicy, BackForwardList, BackForwardListExt, BackForwardListItemExt, LoadEvent,
+    PermissionRequestExt, SettingsExt, URIRequestExt, WebView, WebViewBuilder, WebViewExt,
+    WebsitePolicies,
 };
 use x11rb::{
     connection::Connection,
@@ -26,6 +23,7 @@ use crate::{
     host::{Host, HostError, WebViewRegistrar},
     input::HostInputEvent,
     runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
+    site_data::{SiteDataError, SiteDataOperation, WebsiteStoreId},
     surface::SurfaceError,
     webview::{WebViewCommand, WebViewHandle},
     HostEvent, HostSurface, LoadStatusKind, SurfaceSize, SurfaceViewport,
@@ -33,6 +31,7 @@ use crate::{
 
 mod children;
 mod javascript;
+mod stores;
 #[cfg(feature = "linux-system-webview")]
 mod wayland;
 #[cfg(feature = "linux-system-webview")]
@@ -62,7 +61,7 @@ pub struct LinuxX11ViewHost {
     placement: Placement,
     system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, NativeView>,
-    web_context: Option<WebContext>,
+    stores: stores::Stores,
     pending_children: Rc<PendingChildren>,
     registrar: Option<WebViewRegistrar>,
     x11_destination: Option<Rc<X11DestinationHandler>>,
@@ -96,7 +95,7 @@ impl LinuxX11ViewHost {
     /// GTK. Pass parent-relative physical pixels in the surface viewport and
     /// let X11 deliver input to the native child.
     ///
-    /// Ordinary views in the host share a WebKitGTK browsing context.
+    /// Views in the host share a WebKitGTK browsing context per website store.
     /// Persistent cookies use the program's XDG data directory.
     pub fn new(
         parent_for_surface: impl Fn(&HostSurface) -> Option<NonZeroU32> + 'static,
@@ -128,7 +127,7 @@ impl LinuxX11ViewHost {
             placement,
             system_user_agent: Default::default(),
             views: HashMap::new(),
-            web_context: None,
+            stores: stores::Stores::default(),
             pending_children: Rc::default(),
             registrar: None,
             x11_destination: None,
@@ -216,15 +215,32 @@ impl Host for LinuxX11ViewHost {
         let pending = std::mem::take(&mut *self.pending_children.borrow_mut());
         drop(pending);
         self.views.clear();
-        self.web_context = None;
+        self.stores = stores::Stores::default();
         pump_gtk();
         Ok(())
     }
 
+    fn clear_website_data(
+        &mut self,
+        store: WebsiteStoreId,
+    ) -> Result<SiteDataOperation<()>, SiteDataError> {
+        self.collect_children();
+        self.stores.clear(store, self.views.values())
+    }
+
     fn create_webview(
+        &mut self,
+        session: SessionHandle,
+        webview: WebViewHandle,
+    ) -> Result<(), HostError> {
+        self.create_webview_with_store(session, webview, None)
+    }
+
+    fn create_webview_with_store(
         &mut self,
         _session: SessionHandle,
         webview: WebViewHandle,
+        store: Option<WebsiteStoreId>,
     ) -> Result<(), HostError> {
         let slot = match &self.placement {
             Placement::X11(x11) => {
@@ -249,12 +265,7 @@ impl Host for LinuxX11ViewHost {
             Some(settings)
         };
         let requests = ChildRequests::new(self, webview, settings);
-        let context = match self.web_context.take() {
-            Some(context) => context,
-            None => browsing_context()?,
-        };
-        let page = WebView::builder().web_context(&context);
-        self.web_context = Some(context);
+        let page = WebView::builder().web_context(self.stores.context(store)?);
         self.views.insert(
             webview,
             NativeView::new(page, slot, webview, self.registrar.clone(), requests, false),
@@ -779,35 +790,6 @@ fn record_history(history: &BackForwardList, events: &mut Vec<HostEvent>) {
         can_go_back,
         can_go_forward,
     });
-}
-
-fn browsing_context() -> Result<WebContext, HostError> {
-    let context = WebContext::new();
-    // WebKit draws its own scrollbars instead of the GTK theme's.
-    context.set_use_system_appearance_for_scrollbars(false);
-    let cookie_manager = context
-        .cookie_manager()
-        .ok_or_else(|| host_error("missing WebKitGTK cookie manager"))?;
-
-    let program = gtk::glib::prgname().ok_or_else(|| host_error("missing GTK program name"))?;
-    let program = Path::new(program.as_str())
-        .file_name()
-        .ok_or_else(|| host_error("invalid GTK program name"))?;
-    let directory = gtk::glib::user_data_dir().join(program).join("explorerkit");
-    DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&directory)
-        .map_err(host_error)?;
-    let cookie_path = directory.join("cookies.sqlite");
-    let cookie_path = cookie_path
-        .to_str()
-        .ok_or_else(|| host_error("WebKitGTK cookie path must be UTF-8"))?;
-
-    // Persist cookies without moving the context's other website data.
-    cookie_manager.set_persistent_storage(cookie_path, CookiePersistentStorage::Sqlite);
-    context.connect_download_started(|_, download| download.cancel());
-    Ok(context)
 }
 
 fn gtk_display(backend: gdk::Backend) -> Result<gdk::Display, HostError> {
