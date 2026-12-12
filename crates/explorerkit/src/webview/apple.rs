@@ -726,6 +726,27 @@ pub(in crate::webview) fn new_configuration(
     Ok(configuration)
 }
 
+/// Extends WebKit's application name before initialization, or returns the
+/// full override to install on the new view before it navigates.
+pub(super) fn configure_user_agent(
+    configuration: &WKWebViewConfiguration,
+    user_agent: &super::UserAgent,
+) -> Result<Option<Retained<NSString>>, HostError> {
+    if user_agent.custom.is_some() {
+        return Ok(Some(NSString::from_str(&user_agent.resolve("")?)));
+    }
+    if !user_agent.suffix.is_empty() {
+        // SAFETY: This is a fresh root configuration on the main thread.
+        unsafe {
+            let name = configuration.applicationNameForUserAgent();
+            let base = name.as_deref().map(ToString::to_string).unwrap_or_default();
+            let value = user_agent.resolve(&base)?;
+            configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&value)));
+        }
+    }
+    Ok(None)
+}
+
 /// Shares the first root's process pool. Each root selects its own website data store.
 pub(in crate::webview) fn remember_context(
     context: &mut Option<SystemWebViewContext>,

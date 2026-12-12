@@ -7,7 +7,7 @@ use webview2_com::{
     NewWindowRequestedEventHandler, PermissionRequestedEventHandler,
 };
 use windows::{
-    core::{Interface, HSTRING, PCWSTR},
+    core::{Interface, HSTRING, PCWSTR, PWSTR},
     Win32::{
         Foundation::{E_POINTER, HWND, RECT},
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
@@ -104,6 +104,24 @@ impl Controller {
 impl Drop for Controller {
     fn drop(&mut self) {
         let _ = unsafe { self.0.Close() };
+    }
+}
+
+pub(super) fn configure_user_agent(
+    core: &ICoreWebView2,
+    user_agent: &crate::webview::UserAgent,
+) -> Result<(), HostError> {
+    if user_agent == &Default::default() {
+        return Ok(());
+    }
+    // SAFETY: The controller is live on its UI thread, before the first navigation.
+    unsafe {
+        let settings: ICoreWebView2Settings2 =
+            core.Settings().map_err(error)?.cast().map_err(error)?;
+        let mut native = PWSTR::null();
+        settings.UserAgent(&mut native).map_err(error)?;
+        let value = user_agent.resolve(&webview2_com::take_pwstr(native))?;
+        settings.SetUserAgent(&HSTRING::from(value)).map_err(error)
     }
 }
 

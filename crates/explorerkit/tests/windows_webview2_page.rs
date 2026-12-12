@@ -27,9 +27,10 @@ mod page {
     };
 
     use explorerkit::{
-        controls::SimpleDialogKind, webview::windows::WindowsWebView2Host, HostEvent, HostSurface,
-        LoadStatusKind, Runtime, SessionHandle, SurfacePoint, SurfaceSize, SurfaceViewport,
-        WebViewHandle,
+        controls::SimpleDialogKind,
+        webview::{windows::WindowsWebView2Host, UserAgent},
+        HostEvent, HostSurface, LoadStatusKind, Runtime, SessionHandle, SurfacePoint, SurfaceSize,
+        SurfaceViewport, WebViewHandle,
     };
     use windows::{
         core::{w, BOOL},
@@ -44,7 +45,7 @@ mod page {
         body,input{margin:0;width:100vw;height:100vh;box-sizing:border-box}
         </style><input id=f><script>
         function report(s){document.title=location.pathname+' '+s}
-        function size(){report(Math.round(innerWidth*devicePixelRatio)+'x'+Math.round(innerHeight*devicePixelRatio))}
+        function size(){report(Math.round(innerWidth*devicePixelRatio)+'x'+Math.round(innerHeight*devicePixelRatio)+' '+navigator.userAgent)}
         onload=size; onresize=size;
         f.onclick=e=>report('click '+e.isTrusted); f.oninput=()=>report('text '+f.value);
         </script>"#;
@@ -81,6 +82,7 @@ mod page {
     struct Request {
         method: String,
         path: String,
+        user_agent: String,
         body: Vec<u8>,
         marker: bool,
     }
@@ -99,6 +101,7 @@ mod page {
         let (method, path) = (method.to_owned(), path.to_owned());
         let mut length = 0;
         let mut marker = false;
+        let mut user_agent = String::new();
         loop {
             line.clear();
             if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
@@ -109,6 +112,9 @@ mod page {
                     length = value.trim().parse().map_err(std::io::Error::other)?;
                 }
                 marker |= name.eq_ignore_ascii_case("X-ExplorerKit-App-Navigation");
+                if name.eq_ignore_ascii_case("User-Agent") {
+                    user_agent = value.trim().to_owned();
+                }
             }
         }
         let mut body = vec![0; length];
@@ -125,6 +131,7 @@ mod page {
         requests.lock().unwrap().push(Request {
             method,
             path,
+            user_agent,
             body,
             marker,
         });
@@ -517,7 +524,10 @@ mod page {
             DestroyWindow(sibling)?;
         }
         std::fs::remove_file(invalid)?;
-        let mut sdk = Runtime::new(WindowsWebView2Host::new(resolve, folder)?);
+        let mut sdk = Runtime::new(
+            WindowsWebView2Host::new(resolve, folder)?
+                .with_system_user_agent(UserAgent::custom("Example/1").append("Reader/2")),
+        );
         let session = sdk.create_session();
         let mut previous = None;
         for name in ["first", "reopened"] {
@@ -559,10 +569,25 @@ mod page {
             }
             sdk.attach_surface_with_viewport(view, HostSurface::new("page"), initial)?;
             sdk.load_url(view, format!("{url}/{name}"))?;
-            wait_title(&mut sdk, view, &mut events, &format!("/{name} 480x320"))?;
+            wait_title(
+                &mut sdk,
+                view,
+                &mut events,
+                &format!("/{name} 480x320 Example/1 Reader/2"),
+            )?;
+            let path = format!("/{name}");
+            let wire = requests.lock().unwrap();
+            let first = wire.iter().find(|request| request.path == path).unwrap();
+            assert_eq!(first.user_agent, "Example/1 Reader/2");
+            drop(wire);
             check_bounds(parent, initial)?;
             sdk.update_surface_viewport(view, resized)?;
-            wait_title(&mut sdk, view, &mut events, &format!("/{name} 240x160"))?;
+            wait_title(
+                &mut sdk,
+                view,
+                &mut events,
+                &format!("/{name} 240x160 Example/1 Reader/2"),
+            )?;
             check_bounds(parent, resized)?;
             let child = renderer(parent)?;
             click(child)?;

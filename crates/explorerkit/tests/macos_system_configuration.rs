@@ -19,6 +19,11 @@ fn main() {
     let main_thread =
         MainThreadMarker::new().expect("native configuration test runs on main thread");
     autoreleasepool(|_| {
+        if std::env::args().any(|arg| arg == "--user-agent") {
+            use cocoa::appkit::{NSApp, NSApplication, NSApplicationActivationPolicyProhibited};
+            // SAFETY: The focused test keeps the app inactive on its main thread.
+            unsafe { NSApp().setActivationPolicy_(NSApplicationActivationPolicyProhibited) };
+        }
         let mut args = std::env::args().skip(1);
         if args.next().as_deref() == Some("--inactive-scheduling-child") {
             scheduling::run_child(main_thread, &args.next().expect("fixture store identifier"));

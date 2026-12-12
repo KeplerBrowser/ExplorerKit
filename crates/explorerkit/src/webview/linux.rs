@@ -60,6 +60,7 @@ pub use mixed::{LinuxViewHost, LinuxWebViewKind, LinuxWebViewOptions};
 /// A WebKitGTK runtime host for app-owned X11 windows.
 pub struct LinuxX11ViewHost {
     placement: Placement,
+    system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, NativeView>,
     web_context: Option<WebContext>,
     pending_children: Rc<PendingChildren>,
@@ -125,6 +126,7 @@ impl LinuxX11ViewHost {
     fn with_placement(placement: Placement) -> Self {
         Self {
             placement,
+            system_user_agent: Default::default(),
             views: HashMap::new(),
             web_context: None,
             pending_children: Rc::default(),
@@ -133,6 +135,13 @@ impl LinuxX11ViewHost {
             #[cfg(feature = "linux-system-webview")]
             wayland_destination: None,
         }
+    }
+
+    /// Sets the user agent for WebKitGTK roots and related views.
+    /// Invalid values fail at root creation.
+    pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
+        self.system_user_agent = value;
+        self
     }
 
     /// Supplies an app-owned X11 surface for each accepted child request.
@@ -224,7 +233,22 @@ impl Host for LinuxX11ViewHost {
             #[cfg(feature = "linux-system-webview")]
             Placement::Wayland(_) => ViewSlot::Wayland(WaylandSlot::new()),
         };
-        let requests = ChildRequests::new(self, webview);
+        let settings = if self.system_user_agent == Default::default() {
+            None
+        } else {
+            let settings = webkit2gtk::Settings::new();
+            let native = settings
+                .user_agent()
+                .ok_or_else(|| host_error("missing WebKitGTK user agent"))?;
+            let value = self.system_user_agent.resolve(&native)?;
+            settings.set_user_agent(Some(&value));
+            // WebKitGTK's setter can reject invalid products without an error.
+            if settings.user_agent().as_deref() != Some(value.as_str()) {
+                return Err(host_error("WebKitGTK rejected the user agent"));
+            }
+            Some(settings)
+        };
+        let requests = ChildRequests::new(self, webview, settings);
         let context = match self.web_context.take() {
             Some(context) => context,
             None => browsing_context()?,
@@ -480,7 +504,11 @@ impl NativeView {
         let autoplay = WebsitePolicies::builder()
             .autoplay(AutoplayPolicy::Allow)
             .build();
-        let page = builder.website_policies(&autoplay).build();
+        let mut builder = builder.website_policies(&autoplay);
+        if let Some(settings) = &requests.settings {
+            builder = builder.settings(settings);
+        }
+        let page = builder.build();
         // Debug builds offer the Web Inspector from the page's context menu.
         if let Some(settings) = WebViewExt::settings(&page) {
             settings.set_enable_developer_extras(cfg!(debug_assertions));

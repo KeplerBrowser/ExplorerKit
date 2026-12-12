@@ -45,6 +45,9 @@ mod uikit {
             #[unsafe(method(configuration))]
             #[unsafe(method_family = none)]
             pub unsafe fn configuration(&self) -> Retained<WKWebViewConfiguration>;
+            #[unsafe(method(setCustomUserAgent:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn setCustomUserAgent(&self, custom_user_agent: Option<&NSString>);
             #[unsafe(method(navigationDelegate))]
             #[unsafe(method_family = none)]
             pub unsafe fn navigationDelegate(

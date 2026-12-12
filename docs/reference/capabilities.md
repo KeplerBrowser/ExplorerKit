@@ -55,6 +55,15 @@ native Rust, but its React Native wiring is incomplete and not supported.
 
 ## Details by capability
 
+### System user agent
+
+Rust apps can [extend or replace WebKit's user agent](macos-system-webview.md#choose-the-system-user-agent)
+with `with_system_user_agent` on `MacOsViewHostOptions` or `IosViewHost`.
+On macOS this includes native children and leaves Servo unchanged. On iPad,
+appending to WebKit's application name can add a `Mobile` token in desktop
+mode. Omit the setting to keep WebKit's native choice for each page.
+The React Native and Kotlin bindings expose no user-agent setting.
+
 ### Windows WebView2
 
 The standalone Windows Rust host supports loading a URL, attaching in an

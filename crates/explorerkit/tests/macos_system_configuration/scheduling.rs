@@ -18,7 +18,7 @@ use explorerkit::{
             MacOsWebViewKind, MacOsWebViewOptions, WebKitDataStoreIdentifier,
             WebKitInactiveSchedulingPolicy,
         },
-        WebViewHandle,
+        UserAgent, WebViewHandle,
     },
 };
 use objc2::{rc::autoreleasepool, rc::Retained, AnyThread, MainThreadMarker, MainThreadOnly};
@@ -248,18 +248,27 @@ fn await_title(runtime: &mut Runtime<MacOsViewHost<Parent>>, view: WebViewHandle
 /// Serves `METHOD PATH` titled pages with a POST form, and `/redirect?to=X`
 /// as a 302 to `X`, so the fixture can see redirects and form resubmission.
 fn serve() -> String {
+    serve_recording().0
+}
+
+fn serve_recording() -> (String, std::sync::mpsc::Receiver<(String, String)>) {
+    let (send, receive) = std::sync::mpsc::channel();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         // One thread per connection: WebKit may open one and send nothing.
         for mut stream in listener.incoming().flatten() {
-            std::thread::spawn(move || respond(&mut stream));
+            let send = send.clone();
+            std::thread::spawn(move || respond(&mut stream, send));
         }
     });
-    base
+    (base, receive)
 }
 
-fn respond(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
+fn respond(
+    stream: &mut std::net::TcpStream,
+    send: std::sync::mpsc::Sender<(String, String)>,
+) -> std::io::Result<()> {
     use std::io::{BufRead, BufReader, Read, Write};
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
@@ -276,6 +285,11 @@ fn respond(stream: &mut std::net::TcpStream) -> std::io::Result<()> {
         }
         if let Some(value) = header.to_ascii_lowercase().strip_prefix("content-length:") {
             length = value.trim().parse().unwrap_or(0);
+        }
+        if let Some((name, value)) = header.split_once(':') {
+            if name.eq_ignore_ascii_case("user-agent") {
+                let _ = send.send((path.clone(), value.trim().to_owned()));
+            }
         }
     }
     reader.read_exact(&mut vec![0; length])?;
@@ -1095,6 +1109,163 @@ fn exercise_navigation_delegate(
     println!("WebKit navigation delegate passed");
 }
 
+fn exercise_user_agent(store: &NSUUID, parent: &Retained<NSView>, viewport: SurfaceViewport) {
+    let (base, requests) = serve_recording();
+    let mut default = String::new();
+    for (index, agent) in [
+        None,
+        Some(UserAgent::default()),
+        Some(UserAgent::default().append("Example/1").append("Reader/2")),
+        Some(UserAgent::custom("Other/3")),
+        Some(UserAgent::custom("Other/3").append("Reader/2")),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let destination = Rc::new(Parent(parent.clone()));
+        let mut options = MacOsViewHostOptions::new(
+            SurfaceHostOptions::default(),
+            WebKitDataStoreIdentifier(store.as_bytes()),
+        )
+        .with_new_webview_destination_handler(Rc::new(move |_| {
+            Ok(AppKitNewWebViewDestination::new(
+                HostSurface::new("child"),
+                viewport,
+                destination.clone(),
+            ))
+        }));
+        if let Some(agent) = agent {
+            options = options.with_system_user_agent(agent);
+        }
+        let mut runtime = Runtime::new(MacOsViewHost::new(Parent(parent.clone()), options));
+        let session = runtime.create_session();
+        let create = |runtime: &mut Runtime<MacOsViewHost<Parent>>, path: &str| {
+            let root = runtime
+                .create_webview_with_options(
+                    session,
+                    MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+                )
+                .unwrap();
+            runtime
+                .load_url(root, format!("{base}/redirect?to={path}"))
+                .unwrap();
+            runtime
+                .attach_surface_with_viewport(root, HostSurface::new("root"), viewport)
+                .unwrap();
+            await_title(runtime, root, &format!("GET {path}"));
+            root
+        };
+        let root = create(&mut runtime, "/root");
+        let js = evaluate(&mut runtime, root, "navigator.userAgent");
+        if index == 0 {
+            default = js.as_str().unwrap().to_owned();
+            assert!(!default.is_empty());
+        }
+        let expected = match index {
+            0 | 1 => default.clone(),
+            2 => format!("{default} Example/1 Reader/2"),
+            3 => "Other/3".to_owned(),
+            _ => "Other/3 Reader/2".to_owned(),
+        };
+        assert_eq!(js, expected);
+        runtime
+            .set_new_webview_handler(root, Some(Rc::new(|_| NewWebViewDecision::Create)))
+            .unwrap();
+        runtime
+            .evaluate_javascript(
+                root,
+                "open",
+                "window.child = window.open('/child', '_blank'); true",
+            )
+            .unwrap();
+        let child = await_event(&mut runtime, "UA popup", |event| event.created_webview);
+        await_title(&mut runtime, child, "GET /child");
+        assert_eq!(
+            evaluate(&mut runtime, child, "window.opener.child === window"),
+            true
+        );
+        assert_eq!(
+            evaluate(&mut runtime, child, "navigator.userAgent"),
+            expected
+        );
+        // SAFETY: The child is still mounted on the AppKit thread.
+        let child_store = unsafe { last_native(parent).configuration().websiteDataStore() };
+        runtime.destroy_webview(child).unwrap();
+        let native = last_native(parent);
+        // SAFETY: The root and the retained store belong to this thread.
+        assert!(std::ptr::eq(&*child_store, &*unsafe {
+            native.configuration().websiteDataStore()
+        }));
+        runtime.detach_surface(root).unwrap();
+        runtime
+            .attach_surface_with_viewport(root, HostSurface::new("again"), viewport)
+            .unwrap();
+        assert_eq!(
+            evaluate(&mut runtime, root, "navigator.userAgent"),
+            expected
+        );
+        runtime.destroy_webview(root).unwrap();
+        let next = create(&mut runtime, "/next");
+        assert_eq!(
+            evaluate(&mut runtime, next, "navigator.userAgent"),
+            expected
+        );
+        runtime.destroy_webview(next).unwrap();
+        let seen: Vec<_> = requests
+            .try_iter()
+            .filter(|(path, _)| path != "/favicon.ico")
+            .collect();
+        let paths = [
+            "/redirect?to=/root",
+            "/root",
+            "/child",
+            "/redirect?to=/next",
+            "/next",
+        ];
+        assert_eq!(seen, paths.map(|path| (path.to_owned(), expected.clone())));
+
+        #[cfg(feature = "servo")]
+        if expected == "Other/3 Reader/2" {
+            let servo = runtime.create_webview(session).unwrap();
+            runtime.load_url(servo, format!("{base}/servo")).unwrap();
+            runtime
+                .attach_surface_with_viewport(servo, HostSurface::new("servo"), viewport)
+                .unwrap();
+            await_title(&mut runtime, servo, "GET /servo");
+            let default = servo::UserAgentPlatform::default().to_user_agent_string();
+            assert_eq!(
+                evaluate(&mut runtime, servo, "navigator.userAgent"),
+                default
+            );
+            let request = requests.try_iter().find(|(path, _)| path == "/servo");
+            assert_eq!(request.unwrap().1, default);
+            runtime.destroy_webview(servo).unwrap();
+            println!("Servo kept its own user agent in the mixed host");
+        }
+    }
+    let options = MacOsViewHostOptions::new(
+        SurfaceHostOptions::default(),
+        WebKitDataStoreIdentifier(store.as_bytes()),
+    )
+    .with_system_user_agent(UserAgent::custom("Bad\r\nHeader"));
+    let mut runtime = Runtime::new(MacOsViewHost::new(Parent(parent.clone()), options));
+    let session = runtime.create_session();
+    let root = runtime
+        .create_webview_with_options(
+            session,
+            MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
+        )
+        .unwrap();
+    runtime.load_url(root, format!("{base}/invalid")).unwrap();
+    let error = runtime
+        .attach_surface_with_viewport(root, HostSurface::new("invalid"), viewport)
+        .unwrap_err();
+    assert!(error.to_string().contains("invalid user agent"));
+    runtime.destroy_webview(root).unwrap();
+    assert!(requests.try_recv().is_err());
+    println!("WebKit root, redirect, popup, reattachment and recreated user agents passed");
+}
+
 fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
     NSApplication::sharedApplication(mtm).finishLaunching();
     // SAFETY: This window belongs to the process main thread and its Retained owns the release.
@@ -1109,9 +1280,14 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
         window.setReleasedWhenClosed(false);
         window
     };
-    window.orderFront(None);
     let parent = window.contentView().unwrap();
     let viewport = SurfaceViewport::new(SurfaceSize::new(320, 240), 1.0);
+    exercise_user_agent(store, &parent, viewport);
+    if std::env::args().any(|arg| arg == "--user-agent") {
+        window.close();
+        return;
+    }
+    window.orderFront(None);
     let destination = Rc::new(Parent(parent.clone()));
     let options = MacOsViewHostOptions::new(
         SurfaceHostOptions::default(),
@@ -1298,6 +1474,7 @@ pub(super) fn run(mtm: MainThreadMarker) {
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .arg("--inactive-scheduling-child")
         .arg(uuid.UUIDString().to_string())
+        .args(std::env::args().skip(1))
         .status()
         .unwrap();
     if NSProcessInfo::processInfo()
@@ -1319,9 +1496,8 @@ pub(super) fn run(mtm: MainThreadMarker) {
             wait("fixture store cleanup", || done.get().then_some(()));
         }
     }
-    assert!(
-        status.success(),
-        "WebKit inactive scheduling fixture failed"
-    );
-    println!("WebKit inactive scheduling passed");
+    assert!(status.success(), "WebKit configuration fixture failed");
+    if !std::env::args().any(|arg| arg == "--user-agent") {
+        println!("WebKit inactive scheduling passed");
+    }
 }

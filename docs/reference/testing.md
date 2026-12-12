@@ -17,10 +17,12 @@ Windows host, its dependencies, or Runtime attachment and destruction:
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --test windows-webview2-page
 ```
 
-The loopback page reports its dimensions, click and typed text through its
-document title. The fixture destroys each view while attached and reuses the
-app window for a fresh handle. The fixture also exercises network document
-decisions, page dialogs, local document loading and native close.
+The loopback page reports its dimensions, user agent, click and typed text
+through its document title. The fixture checks the custom user agent against
+the first HTTP request and JavaScript in both views. It destroys each view
+while attached and reuses the app window for a fresh handle. The fixture also
+exercises network document decisions, page dialogs, local document loading
+and native close.
 Check the selected Windows dependency graph with
 `cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --target x86_64-pc-windows-msvc`.
 For unattended use, build with `--no-run` and
@@ -95,6 +97,11 @@ and edit each document differently. Request both values through Runtime,
 overlap requests, and check result IDs, view handles, and tagged values.
 Exercise a pending request as its document or view goes away, then verify
 that later evaluations reach the new document.
+
+For WebKitGTK user-agent changes, compare the first loopback request with
+`navigator.userAgent` for a root and its related child. Check omission, two
+appended products and a custom base with a suffix. Verify rejected products
+fail root creation. Check that a Servo page in the mixed host keeps its default.
 
 For Linux WebKitGTK child creation, use trusted X11 clicks on a loopback page
 with a `target="_blank"` link and a button that calls `window.open`. Verify
@@ -433,6 +440,11 @@ rests on a one-time simulator run, recorded in the pull request that added
 for the iOS host, or after changing its attach, prompt or teardown paths, run
 a simulator check again and record it the same way.
 
+For iOS user-agent changes, queue a loopback URL before attachment. Compare
+the first request with `navigator.userAgent` for omission, an appended product
+and a custom value. Check the application name in both iPhone and iPad desktop
+content modes, where the native defaults can differ.
+
 For native acceptance, compile the same app-owned `MacOsViewHost` consumer
 source in the three engine configurations. Keep its constructor, delegate,
 `SurfaceFrame` and GPU resource signatures unchanged. Inspect each actual
@@ -526,6 +538,19 @@ close either view while the other keeps responding. This needs an interactive
 macOS session.
 
 ### System web view on macOS
+
+After changing user-agent composition, system view creation or popup handling,
+run the focused WebKit regression with a hidden window.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml -p explorerkit --locked --features macos-webkit --test macos-system-configuration -- --user-agent
+```
+
+It compares the first loopback request, redirect and child request with
+`navigator.userAgent` for the default, appended and custom cases. It also
+checks the opener, store, reattachment and a new root on the same host.
+Run the same command with `--features macos-system-webview` to check that
+Servo keeps its own user agent alongside the WebKit override.
 
 Rerun these when you change `MacOsViewHost`, system JavaScript evaluation,
 or system favicon decoding, history retention, callback scheduling, child callbacks
