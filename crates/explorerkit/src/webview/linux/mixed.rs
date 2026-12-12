@@ -63,7 +63,7 @@ enum WebKitPlacement {
 impl<S> LinuxViewHost<S> {
     /// Creates a host without initializing either engine.
     ///
-    /// Ordinary view creation selects Servo. A request for a WebKitGTK view
+    /// Ordinary view creation selects Servo. Creating a WebKitGTK view or clearing a named store
     /// initializes GTK on the calling UI thread and can return an error if GTK
     /// or X11 is unavailable. The resolver and native surface contract are the
     /// same as for [LinuxX11ViewHost].
@@ -81,8 +81,9 @@ impl<S> LinuxViewHost<S> {
 
     /// Creates a mixed host with ordinary WebKitGTK pages composited by the app on Wayland.
     ///
-    /// WebKitGTK starts on the calling GTK UI thread when the first native view is
-    /// requested. Use `Runtime::perform_all_updates` to drive GTK and take frames.
+    /// WebKitGTK starts on the calling GTK UI thread when the app first requests
+    /// a native view or clears a named store. Use `Runtime::perform_all_updates`
+    /// to drive GTK and take frames.
     /// The callback runs on that thread after GTK updates and must not reenter Runtime.
     /// Frames are owned RGBA8 pixels in physical viewport dimensions. The app owns
     /// placement, hit testing and keyboard focus. Send ordered `HostInputEvent` focus,

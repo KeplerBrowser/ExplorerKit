@@ -86,6 +86,7 @@ impl Stores {
             .context
             .website_data_manager()
             .ok_or_else(|| SiteDataError::admission(Kind::Unavailable))?;
+        check_writable(&manager).map_err(SiteDataError::admission)?;
         let (operation, completion) = operation_pair(Arc::new(|| {}));
         store.pending.replace(Some(completion));
         let types = WebsiteDataTypes::COOKIES
@@ -156,6 +157,7 @@ impl NamedStore {
         {
             return Err(Kind::Unavailable);
         }
+        check_writable(&manager)?;
         Ok(Self {
             context: configure(context, &data).map_err(|_| Kind::Unavailable)?,
             pending: RefCell::default(),
@@ -175,6 +177,23 @@ impl NamedStore {
             stage: SiteDataStage::Cleanup,
             mutation: SiteDataMutation::MayHaveChanged,
         }));
+    }
+}
+
+// WebKit can remove cookies from the live jar even when its SQLite write fails.
+// Check again on clear because permissions can change after opening a store.
+fn check_writable(manager: &WebsiteDataManager) -> Result<(), Kind> {
+    let data = manager.base_data_directory().ok_or(Kind::Unavailable)?;
+    let cache = manager.base_cache_directory().ok_or(Kind::Unavailable)?;
+    const W_OK: i32 = 2;
+    if glib::access(data.as_str(), W_OK) != 0 || glib::access(cache.as_str(), W_OK) != 0 {
+        return Err(Kind::NativeWrite);
+    }
+    let cookies = Path::new(data.as_str()).join("cookies.sqlite");
+    match File::options().read(true).write(true).open(cookies) {
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(()),
+        Err(_) => Err(Kind::NativeWrite),
     }
 }
 

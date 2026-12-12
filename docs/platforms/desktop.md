@@ -253,9 +253,10 @@ after restart without opening a page in it. An unknown ID returns `Unavailable`.
 For all sites and all time, the host requests cookies, localStorage,
 sessionStorage, IndexedDB, CacheStorage, service worker registrations, and
 the memory and disk HTTP caches. WebKit can also clear associated device and
-media identifier salts and media cache entries. The host checks WebKitGTK's
-listing of the requested categories after native completion. Keep your account
-record if the result is uncertain.
+media identifier salts and media cache entries. The host rejects unwritable
+storage paths with `NativeWrite` and checks WebKitGTK's listing of the requested
+categories after native completion. A native listing cannot confirm every
+disk write. Keep your account record if the result is uncertain.
 
 The operation leaves other stores and the named store's directory in place.
 WebKitGTK 4.1 has no separate flag for origin-private file system data.
