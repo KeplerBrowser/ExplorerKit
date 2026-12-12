@@ -21,6 +21,10 @@ use crate::{
     HostSurface, SurfaceViewport, WebViewHandle,
 };
 
+mod ime;
+
+use ime::HostInputMethod;
+
 pub(super) type FrameSink =
     dyn FnMut(WebViewHandle, &HostSurface, SurfaceViewport, SurfaceFrameImage);
 
@@ -29,6 +33,7 @@ pub(super) struct WaylandSlot {
     surface: Option<(HostSurface, SurfaceViewport)>,
     damaged: Rc<Cell<bool>>,
     focused: bool,
+    ime: Option<HostInputMethod>,
     buttons: gdk::ModifierType,
     pointer: (f64, f64),
 }
@@ -47,6 +52,7 @@ impl WaylandSlot {
             surface: None,
             damaged,
             focused: false,
+            ime: None,
             buttons: gdk::ModifierType::empty(),
             pointer: (0.0, 0.0),
         }
@@ -163,22 +169,48 @@ impl WaylandSlot {
             HostInputEvent::Pointer(input) => self.dispatch_pointer(page, *input, *viewport)?,
             HostInputEvent::Keyboard(input) => self.dispatch_key(page, input)?,
             HostInputEvent::ImeCommit { text } => {
-                if !self.focused {
-                    return Err(error("IME input requires a focused view"));
-                }
+                self.check_ime_text(text)?;
                 if text.is_empty() {
                     return Ok(());
-                }
-                if text.contains('\0') {
-                    return Err(error("IME commit text contains a NUL character"));
                 }
                 let context = page
                     .input_method_context()
                     .ok_or_else(|| error("the Wayland view has no input method context"))?;
                 context.emit_by_name::<()>("committed", &[text]);
+                self.finish_preedit();
             }
+            HostInputEvent::ImePreedit { text, cursor_utf16 } => {
+                self.check_ime_text(text)?;
+                if *cursor_utf16 as usize > text.encode_utf16().count() {
+                    return Err(error("IME cursor is outside the preedit text"));
+                }
+                if text.is_empty() {
+                    self.finish_preedit();
+                } else {
+                    self.ime
+                        .get_or_insert_with(|| HostInputMethod::new(page))
+                        .update_preedit(text, *cursor_utf16);
+                }
+            }
+            HostInputEvent::ImeCancel => self.finish_preedit(),
         }
         Ok(())
+    }
+
+    fn check_ime_text(&self, text: &str) -> Result<(), HostError> {
+        if !self.focused {
+            return Err(error("IME input requires a focused view"));
+        }
+        if text.contains('\0') {
+            return Err(error("IME text contains a NUL character"));
+        }
+        Ok(())
+    }
+
+    fn finish_preedit(&self) {
+        if let Some(ime) = &self.ime {
+            ime.finish_preedit();
+        }
     }
 
     fn set_focus(&mut self, page: &WebView, focused: bool) {
@@ -188,6 +220,8 @@ impl WaylandSlot {
         self.focused = focused;
         if focused {
             page.grab_focus();
+        } else {
+            self.finish_preedit();
         }
         if let Some(window) = page.window() {
             let mut event = event_for(gdk::EventType::FocusChange, &window);
@@ -340,7 +374,9 @@ impl WaylandSlot {
             return Err(error("keyboard input requires a focused view"));
         }
         if input.is_composing {
-            return Err(error("IME composition is unsupported"));
+            return Err(error(
+                "send IME composition through the input method events",
+            ));
         }
         let key = logical_key(&input.key)?;
         let (window, seat) = input_target(page)?;

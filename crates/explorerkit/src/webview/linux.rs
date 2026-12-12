@@ -38,8 +38,12 @@ mod wayland;
 #[cfg(feature = "linux-system-webview")]
 use wayland::{FrameSink, WaylandSlot};
 
+#[cfg(feature = "linux-system-webview")]
+use children::WaylandDestinationHandler;
+#[cfg(feature = "linux-system-webview")]
+pub use children::WaylandNewWebViewDestination;
 pub use children::X11NewWebViewDestination;
-use children::{ChildRequests, DestinationHandler, NewWebViewHandler, PendingChildren};
+use children::{ChildRequests, NewWebViewHandler, PendingChildren, X11DestinationHandler};
 
 type SurfaceParent = dyn Fn(&HostSurface) -> Option<NonZeroU32>;
 type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
@@ -60,7 +64,9 @@ pub struct LinuxX11ViewHost {
     web_context: Option<WebContext>,
     pending_children: Rc<PendingChildren>,
     registrar: Option<WebViewRegistrar>,
-    destination_handler: Option<Rc<DestinationHandler>>,
+    x11_destination: Option<Rc<X11DestinationHandler>>,
+    #[cfg(feature = "linux-system-webview")]
+    wayland_destination: Option<Rc<WaylandDestinationHandler>>,
 }
 
 enum Placement {
@@ -123,7 +129,9 @@ impl LinuxX11ViewHost {
             web_context: None,
             pending_children: Rc::default(),
             registrar: None,
-            destination_handler: None,
+            x11_destination: None,
+            #[cfg(feature = "linux-system-webview")]
+            wayland_destination: None,
         }
     }
 
@@ -138,7 +146,7 @@ impl LinuxX11ViewHost {
         mut self,
         handler: impl Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError> + 'static,
     ) -> Self {
-        self.destination_handler = Some(Rc::new(handler));
+        self.x11_destination = Some(Rc::new(handler));
         self
     }
 
@@ -173,8 +181,8 @@ impl LinuxX11ViewHost {
                             Vec::new()
                         } else {
                             #[cfg(feature = "linux-system-webview")]
-                            if let (Placement::Wayland(sink), ViewSlot::Wayland(slot)) =
-                                (&self.placement, &mut view.slot)
+                            if let (true, Placement::Wayland(sink), ViewSlot::Wayland(slot)) =
+                                (view.ready.get(), &self.placement, &view.slot)
                             {
                                 slot.present(handle, sink);
                             }
@@ -209,14 +217,14 @@ impl Host for LinuxX11ViewHost {
         _session: SessionHandle,
         webview: WebViewHandle,
     ) -> Result<(), HostError> {
-        let (slot, requests) = match &self.placement {
-            Placement::X11(x11) => (
-                ViewSlot::X11(X11Slot::new(x11.connection.clone(), x11.display.clone())?),
-                Some(ChildRequests::new(self, x11, webview)),
-            ),
+        let slot = match &self.placement {
+            Placement::X11(x11) => {
+                ViewSlot::X11(X11Slot::new(x11.connection.clone(), x11.display.clone())?)
+            }
             #[cfg(feature = "linux-system-webview")]
-            Placement::Wayland(_) => (ViewSlot::Wayland(WaylandSlot::new()), None),
+            Placement::Wayland(_) => ViewSlot::Wayland(WaylandSlot::new()),
         };
+        let requests = ChildRequests::new(self, webview);
         let context = match self.web_context.take() {
             Some(context) => context,
             None => browsing_context()?,
@@ -260,13 +268,7 @@ impl Host for LinuxX11ViewHost {
                 self.view(webview)?.attach_x11(parent, viewport)?;
             }
             #[cfg(feature = "linux-system-webview")]
-            Placement::Wayland(_) => {
-                let view = self.view(webview)?;
-                view.slot
-                    .wayland_mut()
-                    .attach(&view.page, surface, viewport)?;
-                view.viewport.set(Some(viewport));
-            }
+            Placement::Wayland(_) => self.view(webview)?.attach_wayland(surface, viewport)?,
         }
         Ok(Vec::new())
     }
@@ -344,10 +346,6 @@ impl Host for LinuxX11ViewHost {
                 self.set_new_webview_handler(webview, None)?;
                 Ok(Vec::new())
             }
-            #[cfg(feature = "linux-system-webview")]
-            PopupRequestPolicy::ManagedChild if matches!(self.placement, Placement::Wayland(_)) => {
-                Err(wayland::error("managed children are unsupported"))
-            }
             PopupRequestPolicy::ManagedChild => Err(host_error(
                 "use the per-view new webview handler for WebKitGTK children",
             )),
@@ -359,12 +357,17 @@ impl Host for LinuxX11ViewHost {
         webview: WebViewHandle,
         handler: Option<Rc<NewWebViewHandler>>,
     ) -> Result<(), HostError> {
-        #[cfg(feature = "linux-system-webview")]
-        if handler.is_some() && matches!(self.placement, Placement::Wayland(_)) {
-            return Err(wayland::error("managed children are unsupported"));
-        }
-        if handler.is_some() && self.destination_handler.is_none() {
-            return Err(host_error("no X11 child destination handler is installed"));
+        if handler.is_some() {
+            match &self.placement {
+                Placement::X11(_) if self.x11_destination.is_none() => {
+                    return Err(host_error("no X11 child destination handler is installed"));
+                }
+                #[cfg(feature = "linux-system-webview")]
+                Placement::Wayland(_) if self.wayland_destination.is_none() => {
+                    return Err(wayland::error("no child destination handler is installed"));
+                }
+                _ => {}
+            }
         }
         let previous = self.view(webview)?.handler.replace(handler);
         drop(previous);
@@ -468,13 +471,11 @@ impl NativeView {
         slot: ViewSlot,
         source: WebViewHandle,
         registrar: Option<WebViewRegistrar>,
-        requests: Option<ChildRequests>,
+        requests: ChildRequests,
         child: bool,
     ) -> Self {
         let events = Rc::new(RefCell::new(Vec::new()));
-        let handler = requests
-            .as_ref()
-            .map_or_else(Rc::default, |requests| requests.handler.clone());
+        let handler = requests.handler.clone();
         // Media may start without a user gesture.
         let autoplay = WebsitePolicies::builder()
             .autoplay(AutoplayPolicy::Allow)
@@ -484,15 +485,13 @@ impl NativeView {
         if let Some(settings) = WebViewExt::settings(&page) {
             settings.set_enable_developer_extras(cfg!(debug_assertions));
         }
-        if let Some(requests) = requests {
-            let request_events = events.clone();
-            page.connect_create(move |opener, action| {
-                let url = action.request().and_then(|request| request.uri())?;
-                requests
-                    .request(url.into(), opener, &request_events)
-                    .map(Cast::upcast)
-            });
-        }
+        let request_events = events.clone();
+        page.connect_create(move |opener, action| {
+            let url = action.request().and_then(|request| request.uri())?;
+            requests
+                .request(url.into(), opener, &request_events)
+                .map(Cast::upcast)
+        });
         #[cfg(feature = "linux-system-webview")]
         if matches!(slot, ViewSlot::Wayland(_)) {
             if let Some(settings) = WebViewExt::settings(&page) {
@@ -567,21 +566,26 @@ impl NativeView {
         let ready = Rc::new(Cell::new(!child));
         let closed = Rc::new(Cell::new(false));
         if child {
-            let widget = slot.x11().widget.downgrade();
+            let x11_widget = match &slot {
+                ViewSlot::X11(slot) => Some(slot.widget.downgrade()),
+                #[cfg(feature = "linux-system-webview")]
+                ViewSlot::Wayland(_) => None,
+            };
             let ready_to_show = ready.clone();
             let surface = viewport.clone();
             let live = Rc::downgrade(&closed);
             page.connect_ready_to_show(move |_| {
                 ready_to_show.set(true);
+                let Some(widget) = x11_widget.as_ref().and_then(|widget| widget.upgrade()) else {
+                    return;
+                };
                 if live.upgrade().is_some_and(|closed| !closed.get()) && surface.get().is_some() {
-                    if let Some(widget) = widget.upgrade() {
-                        widget.show_all();
-                    }
+                    widget.show_all();
                 }
             });
         }
 
-        // Keep the Rust owner and X11 slot of a destroyed page until GTK
+        // Keep the Rust owner and native slot of a destroyed page until GTK
         // returns to the host update loop.
         let live = Rc::downgrade(&closed);
         let close_events = events.clone();
@@ -624,6 +628,19 @@ impl NativeView {
             slot.display.sync();
         }
         slot.resize(bounds)?;
+        self.viewport.set(Some(viewport));
+        Ok(())
+    }
+
+    #[cfg(feature = "linux-system-webview")]
+    fn attach_wayland(
+        &mut self,
+        surface: &HostSurface,
+        viewport: SurfaceViewport,
+    ) -> Result<(), HostError> {
+        self.slot
+            .wayland_mut()
+            .attach(&self.page, surface, viewport)?;
         self.viewport.set(Some(viewport));
         Ok(())
     }

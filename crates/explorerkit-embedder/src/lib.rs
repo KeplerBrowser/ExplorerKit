@@ -371,8 +371,22 @@ pub enum TouchEventKind {
 pub enum HostInputEvent {
     Pointer(PointerInputEvent),
     Keyboard(KeyboardInputEvent),
-    ImeCommit { text: String },
-    Focus { is_focused: bool },
+    ImeCommit {
+        text: String,
+    },
+    /// Update marked text from the host input method.
+    ///
+    /// The cursor is an offset in UTF-16 code units from the start of the text.
+    /// An empty update clears the current preedit.
+    ImePreedit {
+        text: String,
+        cursor_utf16: u32,
+    },
+    /// Clear marked text without committing it.
+    ImeCancel,
+    Focus {
+        is_focused: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
