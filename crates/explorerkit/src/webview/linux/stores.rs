@@ -39,11 +39,6 @@ struct NamedStore {
     _directory_lock: File,
 }
 
-enum OpenMode {
-    CreateIfMissing,
-    Existing,
-}
-
 impl Stores {
     pub(super) fn context(&mut self, id: Option<WebsiteStoreId>) -> Result<&WebContext, HostError> {
         let Some(id) = id else {
@@ -54,16 +49,14 @@ impl Stores {
             }
             return Ok(self.default.as_ref().expect("initialized default context"));
         };
-        let store = self
-            .named(id, OpenMode::CreateIfMissing)
-            .map_err(HostError::site_data)?;
+        let store = self.named(id).map_err(HostError::site_data)?;
         Ok(&store.context)
     }
 
-    fn named(&mut self, id: WebsiteStoreId, mode: OpenMode) -> Result<&Rc<NamedStore>, Kind> {
+    fn named(&mut self, id: WebsiteStoreId) -> Result<&Rc<NamedStore>, Kind> {
         let store = match self.named.entry(id) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Rc::new(NamedStore::open(id, mode)?)),
+            Entry::Vacant(entry) => entry.insert(Rc::new(NamedStore::open(id)?)),
         };
         if store.pending.borrow().is_some() {
             return Err(Kind::Busy);
@@ -76,9 +69,7 @@ impl Stores {
         id: WebsiteStoreId,
         mut views: impl Iterator<Item = &'a NativeView>,
     ) -> Result<SiteDataOperation<()>, SiteDataError> {
-        let store = self
-            .named(id, OpenMode::Existing)
-            .map_err(SiteDataError::admission)?;
+        let store = self.named(id).map_err(SiteDataError::admission)?;
         if views.any(|view| view.page.context().as_ref() == Some(&store.context)) {
             return Err(SiteDataError::admission(Kind::Busy));
         }
@@ -119,7 +110,7 @@ impl Stores {
 }
 
 impl NamedStore {
-    fn open(id: WebsiteStoreId, mode: OpenMode) -> Result<Self, Kind> {
+    fn open(id: WebsiteStoreId) -> Result<Self, Kind> {
         let relative =
             Path::new("stores").join(format!("{:032x}", u128::from_be_bytes(id.into_bytes())));
         let data = program_directory(glib::user_data_dir())
@@ -130,13 +121,8 @@ impl NamedStore {
             .join(relative);
         let data_path = data.to_str().ok_or(Kind::InvalidInput)?;
         let cache_path = cache.to_str().ok_or(Kind::InvalidInput)?;
-        if matches!(mode, OpenMode::CreateIfMissing) {
-            create_directory(&data).map_err(|_| Kind::NativeWrite)?;
-        }
-        let directory = File::open(&data).map_err(|error| match error.kind() {
-            ErrorKind::NotFound => Kind::Unavailable,
-            _ => Kind::NativeRead,
-        })?;
+        create_directory(&data).map_err(|_| Kind::NativeWrite)?;
+        let directory = File::open(&data).map_err(|_| Kind::NativeRead)?;
         if !directory.metadata().map_err(|_| Kind::NativeRead)?.is_dir() {
             return Err(Kind::NativeRead);
         }

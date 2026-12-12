@@ -309,8 +309,9 @@ pub trait Host {
         Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
     }
 
-    /// Clears cookies and localStorage in a known, idle named website store.
+    /// Clears cookies and localStorage in an idle named website store.
     ///
+    /// Open or initialize the store even if no view has used it.
     /// Reject live views (including children) and overlapping clears with
     /// [`SiteDataErrorKind::Busy`]. Keep the store unavailable until native
     /// completion, even if the caller cancels or drops the operation.
@@ -1171,7 +1172,9 @@ impl<H: Host> Runtime<H> {
 
     /// Starts clearing cookies and localStorage in one named website store.
     ///
-    /// Close every view using this store first, including its native children.
+    /// You can clear a new ID before creating any views. The host may create
+    /// empty store metadata. Close any views using this store first, including
+    /// native children.
     /// Pump the event loop and poll [`SiteDataOperation::try_take`] before
     /// reopening it. Dropping the operation does not roll back a submitted clear.
     /// The default store cannot be selected. The store itself remains available
