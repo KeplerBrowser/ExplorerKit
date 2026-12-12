@@ -102,6 +102,7 @@ mod page {
         let mut length = 0;
         let mut marker = false;
         let mut user_agent = String::new();
+        let mut cookie = String::new();
         loop {
             line.clear();
             if reader.read_line(&mut line)? == 0 || line.trim_end().is_empty() {
@@ -112,6 +113,9 @@ mod page {
                     length = value.trim().parse().map_err(std::io::Error::other)?;
                 }
                 marker |= name.eq_ignore_ascii_case("X-ExplorerKit-App-Navigation");
+                if name.eq_ignore_ascii_case("Cookie") {
+                    cookie = value.trim().to_owned();
+                }
                 if name.eq_ignore_ascii_case("User-Agent") {
                     user_agent = value.trim().to_owned();
                 }
@@ -119,6 +123,36 @@ mod page {
         }
         let mut body = vec![0; length];
         reader.read_exact(&mut body)?;
+        if let Some(action) = path.strip_prefix("/store/") {
+            let mut header = String::new();
+            let mut script = String::new();
+            if matches!(action, "default" | "A" | "B") {
+                header = format!("Set-Cookie: sid={action}; Path=/; Max-Age=3600; HttpOnly\r\n");
+                script = format!(
+                    "localStorage.setItem('sid','{action}');
+                    await new Promise((resolve,reject)=>{{
+                        const r=indexedDB.open('account');
+                        r.onsuccess=()=>{{r.result.close();resolve()}};
+                        r.onerror=reject;
+                    }})"
+                );
+            }
+            let sent = match cookie.as_str() {
+                "" => "empty",
+                "sid=default" => "default",
+                "sid=A" => "A",
+                "sid=B" => "B",
+                _ => "unexpected",
+            };
+            return write!(stream, "HTTP/1.1 200 OK\r\n{header}Content-Type: text/html\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n<script>
+                (async()=>{{
+                const db = (await indexedDB.databases()).some(db=>db.name==='account');
+                const prior = localStorage.getItem('sid') || 'empty';
+                {script};
+                document.title = '{action}:{sent}:' + prior + ':' + db + ':' + document.cookie;
+                }})();
+            </script>");
+        }
         let html = match path.as_str() {
             "/policy" => POLICY,
             "/allowed" => {
@@ -161,11 +195,7 @@ mod page {
         )
     }
 
-    fn pump(
-        sdk: &mut Runtime<WindowsWebView2Host>,
-        view: WebViewHandle,
-        events: &mut Vec<HostEvent>,
-    ) -> Result<(), Box<dyn Error>> {
+    fn pump_messages() {
         let mut msg = MSG::default();
         unsafe {
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
@@ -173,6 +203,14 @@ mod page {
                 DispatchMessageW(&msg);
             }
         }
+    }
+
+    fn pump(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        view: WebViewHandle,
+        events: &mut Vec<HostEvent>,
+    ) -> Result<(), Box<dyn Error>> {
+        pump_messages();
         sdk.perform_all_updates()?;
         for event in sdk.drain_events() {
             assert_eq!(event.webview, view, "event from retired view");
@@ -447,7 +485,145 @@ mod page {
         Ok(())
     }
 
+    fn check_stores(
+        folder: &std::path::Path,
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        session: SessionHandle,
+        url: &str,
+    ) -> Result<(), Box<dyn Error>> {
+        use explorerkit::{
+            site_data::{SiteDataErrorKind as Kind, WebsiteStoreId},
+            ExplorerKitError,
+        };
+        let guid = unsafe { windows::Win32::System::Com::CoCreateGuid() }?.to_u128();
+        let a = WebsiteStoreId::try_from(guid.to_be_bytes())?;
+        let mut bytes = a.into_bytes();
+        bytes[15] ^= 1;
+        let b = WebsiteStoreId::try_from(bytes)?;
+        let other = sdk.create_session();
+        let visit = |sdk: &mut Runtime<WindowsWebView2Host>,
+                     view,
+                     action: &str,
+                     prior: &str,
+                     attach|
+         -> Result<(), Box<dyn Error>> {
+            sdk.load_url(view, format!("{url}/store/{action}"))?;
+            if attach {
+                sdk.attach_surface_with_viewport(
+                    view,
+                    HostSurface::new("page"),
+                    viewport(0, 0, 240, 160),
+                )?;
+            }
+            let expected = format!("{action}:{prior}:{prior}:{}:", prior != "empty");
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                pump_messages();
+                sdk.perform_all_updates()?;
+                for e in sdk.drain_events() {
+                    if e.webview == view
+                        && matches!(e.event, HostEvent::PageTitleChanged { title: Some(ref t) } if t == &expected)
+                    {
+                        println!("store HTTP, localStorage and IndexedDB {expected}");
+                        return Ok(());
+                    }
+                }
+                assert!(Instant::now() < until, "missing {expected}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        let first = sdk.webview(session).website_store(a).create()?;
+        // Environment variables and enterprise policy can override the requested folder.
+        let guard = folder.join(format!("ek{guid:032x}.lock"));
+        assert!(guard.is_file(), "WebView2 redirected the test data folder");
+        let clear_and_wait = |sdk: &mut Runtime<WindowsWebView2Host>,
+                              id: WebsiteStoreId|
+         -> Result<(), Box<dyn Error>> {
+            let mut clear = sdk.clear_website_data(id)?;
+            assert!(clear.try_take().is_none());
+            assert!(matches!(
+                sdk.webview(session).website_store(id).create(),
+                Err(ExplorerKitError::Host(e)) if e.site_data_error_kind() == Some(Kind::Busy)
+            ));
+            assert_eq!(sdk.clear_website_data(id).err().unwrap().kind, Kind::Busy);
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                pump_messages();
+                sdk.perform_all_updates()?;
+                if let Some(result) = clear.try_take() {
+                    result?;
+                    break;
+                }
+                assert!(Instant::now() < until, "native clear did not finish");
+                thread::sleep(Duration::from_millis(5));
+            }
+            Ok(())
+        };
+        // A fresh store and a repeat clear both require native completion.
+        clear_and_wait(sdk, b)?;
+        clear_and_wait(sdk, b)?;
+        println!("Fresh and repeat native clears completed");
+        let blocked = guid ^ 2;
+        std::fs::create_dir(folder.join(format!("ek{blocked:032x}.lock")))?;
+        let inaccessible = WebsiteStoreId::try_from(blocked.to_be_bytes())?;
+        assert_eq!(
+            sdk.clear_website_data(inaccessible).err().unwrap().kind,
+            Kind::NotReady
+        );
+        assert!(matches!(
+            sdk.webview(session).website_store(inaccessible).create(),
+            Err(ExplorerKitError::Host(e)) if e.site_data_error_kind() == Some(Kind::NotReady)
+        ));
+        let default = sdk.webview(session).create()?;
+        visit(sdk, default, "default", "empty", true)?;
+        assert_eq!(sdk.clear_website_data(a).err().unwrap().kind, Kind::Busy);
+        visit(sdk, first, "A", "empty", true)?;
+        let second = sdk.webview(other).website_store(a).create()?;
+        visit(sdk, second, "shared", "A", true)?;
+        let sibling = sdk.webview(session).website_store(b).create()?;
+        visit(sdk, sibling, "B", "empty", true)?;
+        sdk.destroy_webview(first)?;
+        assert_eq!(sdk.clear_website_data(a).err().unwrap().kind, Kind::Busy);
+        visit(sdk, second, "survivor", "A", false)?;
+        sdk.destroy_webview(second)?;
+        clear_and_wait(sdk, a)?;
+        let reopened = sdk.webview(session).website_store(a).create()?;
+        visit(sdk, reopened, "cleared", "empty", true)?;
+        visit(sdk, sibling, "unaffected", "B", false)?;
+        visit(sdk, default, "preserved", "default", false)?;
+        for view in [default, sibling, reopened] {
+            sdk.destroy_webview(view)?;
+        }
+        // A partial marker is a pre-dispatch failure. Ordinary browsing can recover.
+        std::fs::write(&guard, [1, 2])?;
+        let retry = sdk.webview(session).website_store(a).create()?;
+        sdk.destroy_webview(retry)?;
+        assert_eq!(guard.metadata()?.len(), 0);
+        drop(sdk.clear_website_data(a)?);
+        assert_eq!(sdk.clear_website_data(a).err().unwrap().kind, Kind::Busy);
+        let until = Instant::now() + Duration::from_secs(15);
+        loop {
+            pump_messages();
+            sdk.perform_all_updates()?;
+            match sdk.webview(session).website_store(a).create() {
+                Ok(view) => {
+                    sdk.destroy_webview(view)?;
+                    break;
+                }
+                Err(ExplorerKitError::Host(e)) if e.site_data_error_kind() == Some(Kind::Busy) => {}
+                Err(e) => return Err(e.into()),
+            }
+            assert!(Instant::now() < until, "dropped clear still pending");
+            thread::sleep(Duration::from_millis(5));
+        }
+        Ok(())
+    }
+
     pub(super) fn run() -> Result<(), Box<dyn Error>> {
+        assert!(
+            std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none(),
+            "test requires a private WebView2 folder"
+        );
         let bootstrapper =
             std::env::current_exe()?.with_file_name("MicrosoftEdgeWebview2Setup.exe");
         thread::spawn(move || {
@@ -464,6 +640,7 @@ mod page {
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos()
         ));
+        std::fs::create_dir(&folder)?;
         println!("WebView2 fixture store {}", folder.display());
         let parent = unsafe {
             CreateWindowExW(
@@ -525,7 +702,7 @@ mod page {
         }
         std::fs::remove_file(invalid)?;
         let mut sdk = Runtime::new(
-            WindowsWebView2Host::new(resolve, folder)?
+            WindowsWebView2Host::new(resolve, folder.clone())?
                 .with_system_user_agent(UserAgent::custom("Example/1").append("Reader/2")),
         );
         let session = sdk.create_session();
@@ -609,6 +786,7 @@ mod page {
             previous = Some(view);
         }
         check_policy(&mut sdk, session, parent, &url, &requests)?;
+        check_stores(&folder, &mut sdk, session, &url)?;
         sdk.shutdown()?;
         unsafe {
             DestroyWindow(parent)?;

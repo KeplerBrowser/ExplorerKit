@@ -1,5 +1,5 @@
 //! WebView2 COM objects live and dispatch on the app's Win32 UI thread.
-use super::{error, HostError};
+use super::{error, stores::Store, HostError};
 use std::{cell::Cell, path::Path, rc::Rc};
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
@@ -73,7 +73,11 @@ fn wait_for_completion<T>(result: &Cell<Option<windows::core::Result<T>>>) -> Re
 /// Closing the controller releases the native event handlers, including on partial setup.
 pub(super) struct Controller(pub ICoreWebView2Controller);
 impl Controller {
-    pub fn open(env: &ICoreWebView2Environment, parent: HWND) -> Result<Self, HostError> {
+    pub fn open(
+        env: &ICoreWebView2Environment,
+        parent: HWND,
+        store: Option<&Store>,
+    ) -> Result<Self, HostError> {
         let result = Rc::new(Cell::new(None));
         let slot = result.clone();
         let handler = CreateCoreWebView2ControllerCompletedHandler::create(Box::new(
@@ -85,7 +89,16 @@ impl Controller {
                 Ok(())
             },
         ));
-        unsafe { env.CreateCoreWebView2Controller(parent, &handler) }.map_err(error)?;
+        unsafe {
+            if let Some(store) = store {
+                env.cast::<ICoreWebView2Environment10>()
+                    .map_err(error)?
+                    .CreateCoreWebView2ControllerWithOptions(parent, &store.options, &handler)
+            } else {
+                env.CreateCoreWebView2Controller(parent, &handler)
+            }
+        }
+        .map_err(error)?;
         wait_for_completion(&result)
     }
 

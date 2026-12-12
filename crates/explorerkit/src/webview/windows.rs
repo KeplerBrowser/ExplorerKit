@@ -4,11 +4,13 @@ mod decisions;
 mod evergreen;
 mod native;
 mod observations;
+mod stores;
 
 pub use evergreen::{ensure_webview2_runtime, is_webview2_runtime_installed};
 
 use std::{collections::HashMap, num::NonZeroIsize, path::PathBuf, rc::Rc};
 
+use crate::site_data::{SiteDataError, SiteDataErrorKind, SiteDataOperation, WebsiteStoreId};
 use ::windows::Win32::{
     Foundation::HWND,
     System::Threading::GetCurrentThreadId,
@@ -20,6 +22,7 @@ use ::windows::Win32::{
 use decisions::Decisions;
 use native::{Apartment, Controller};
 use observations::Observations;
+use stores::{Clear, Store};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 
 use crate::{
@@ -39,6 +42,7 @@ pub struct WindowsWebView2Host {
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
     folder: PathBuf,
+    clears: Vec<Clear>,
     environment: Option<ICoreWebView2Environment>,
     // Declared last so every COM owner is released before CoUninitialize.
     _apartment: Apartment,
@@ -49,6 +53,8 @@ type ParentResolver = dyn Fn(&HostSurface) -> Option<NonZeroIsize>;
 #[derive(Default)]
 struct Page {
     native: Option<MountedPage>,
+    // Drop the controller before releasing the shared store lock.
+    store: Option<Store>,
     pending_url: Option<String>,
     observations: Rc<Observations>,
     viewport: Option<SurfaceViewport>,
@@ -122,6 +128,7 @@ impl WindowsWebView2Host {
             views: HashMap::new(),
             registrar: None,
             folder,
+            clears: Vec::new(),
             environment: None,
             _apartment: Apartment::enter()?,
         })
@@ -133,6 +140,16 @@ impl WindowsWebView2Host {
     pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
         self.system_user_agent = value;
         self
+    }
+
+    fn store_environment(&mut self) -> Result<&ICoreWebView2Environment, SiteDataError> {
+        if self.environment.is_none() {
+            self.environment = Some(
+                native::environment(&self.folder)
+                    .map_err(|_| SiteDataError::admission(SiteDataErrorKind::NotReady))?,
+            );
+        }
+        Ok(self.environment.as_ref().expect("initialized above"))
     }
 
     fn page(&mut self, id: WebViewHandle) -> Result<&mut Page, HostError> {
@@ -149,6 +166,7 @@ impl Host for WindowsWebView2Host {
 
     fn shutdown(&mut self) -> Result<(), HostError> {
         self.views.clear();
+        self.clears.clear();
         Ok(())
     }
     fn perform_all_updates(
@@ -156,6 +174,7 @@ impl Host for WindowsWebView2Host {
         ids: &[WebViewHandle],
     ) -> Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError> {
         self.views.retain(|_, page| !page.observations.closed.get());
+        self.clears.retain(|clear| !clear.finished());
         Ok(ids
             .iter()
             .filter(|id| self.views.contains_key(id))
@@ -166,6 +185,40 @@ impl Host for WindowsWebView2Host {
         self.views.retain(|_, page| !page.observations.closed.get());
         self.views.insert(id, Page::default());
         Ok(())
+    }
+
+    fn create_webview_with_store(
+        &mut self,
+        session: SessionHandle,
+        id: WebViewHandle,
+        store: Option<WebsiteStoreId>,
+    ) -> Result<(), HostError> {
+        let Some(store) = store else {
+            return self.create_webview(session, id);
+        };
+        let store = self
+            .store_environment()
+            .and_then(|env| Store::open(env, store))
+            .map_err(|e| HostError::site_data(e.kind))?;
+        self.views.retain(|_, page| !page.observations.closed.get());
+        self.views.insert(
+            id,
+            Page {
+                store: Some(store),
+                ..Page::default()
+            },
+        );
+        Ok(())
+    }
+
+    fn clear_website_data(
+        &mut self,
+        store: WebsiteStoreId,
+    ) -> Result<SiteDataOperation<()>, SiteDataError> {
+        self.views.retain(|_, page| !page.observations.closed.get());
+        let (clear, operation) = Clear::start(self.store_environment()?, store)?;
+        self.clears.push(clear);
+        Ok(operation)
     }
 
     fn destroy_webview(&mut self, id: WebViewHandle) -> Result<(), HostError> {
@@ -250,8 +303,13 @@ impl Host for WindowsWebView2Host {
             }
             .map_err(error)?,
         );
-        let controller = Controller::open(&env, mount.0)?;
+        let controller = Controller::open(&env, mount.0, page.store.as_ref())?;
         let core = unsafe { controller.0.CoreWebView2() }.map_err(error)?;
+        if let Some(store) = &page.store {
+            store
+                .verify(&core)
+                .map_err(|e| HostError::site_data(e.kind))?;
+        }
         native::configure_user_agent(&core, &self.system_user_agent)?;
         controller.resize(width, height)?;
         native::install_policies(&core).map_err(error)?;
