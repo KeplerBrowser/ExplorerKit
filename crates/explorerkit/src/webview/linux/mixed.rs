@@ -10,6 +10,7 @@ use crate::{
     host::{ConfigurableHost, Host, HostError, WebViewRegistrar},
     input::KeyboardEvent,
     runtime::{NewWebViewDecision, NewWebViewRequest, SessionHandle},
+    site_data::{SiteDataError, SiteDataErrorKind, SiteDataOperation, WebsiteStoreId},
     surface::{
         SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceFrameImage, SurfaceHost,
         SurfaceHostOptions,
@@ -165,6 +166,25 @@ impl<S> LinuxViewHost<S>
 where
     S: for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
 {
+    fn webkit_host(&mut self) -> Result<&mut LinuxX11ViewHost, HostError> {
+        if self.webkit.is_none() {
+            let mut webkit = match &self.placement {
+                WebKitPlacement::X11(parent) => {
+                    LinuxX11ViewHost::from_parent_resolver(parent.clone())?
+                }
+                WebKitPlacement::Wayland(present) => {
+                    LinuxX11ViewHost::from_wayland(present.clone())?
+                }
+            };
+            webkit.system_user_agent = self.system_user_agent.clone();
+            webkit.registrar = self.registrar.clone();
+            webkit.x11_destination = self.x11_destination.clone();
+            webkit.wayland_destination = self.wayland_destination.clone();
+            self.webkit = Some(webkit);
+        }
+        Ok(self.webkit.as_mut().expect("initialized WebKitGTK host"))
+    }
+
     fn is_webkit_view(&self, view: WebViewHandle) -> bool {
         self.engines.get(&view) == Some(&LinuxWebViewKind::SystemWebView)
             || self
@@ -206,6 +226,16 @@ where
         view: WebViewHandle,
         options: Self::WebViewOptions,
     ) -> Result<(), HostError> {
+        self.create_webview_with_options_and_store(session, view, options, None)
+    }
+
+    fn create_webview_with_options_and_store(
+        &mut self,
+        session: SessionHandle,
+        view: WebViewHandle,
+        options: Self::WebViewOptions,
+        store: Option<WebsiteStoreId>,
+    ) -> Result<(), HostError> {
         if self.engines.contains_key(&view) {
             return Err(HostError::new(format!(
                 "webview {} is already registered",
@@ -213,27 +243,12 @@ where
             )));
         }
         match options.kind {
-            LinuxWebViewKind::Servo => self.servo.create_webview(session, view)?,
+            LinuxWebViewKind::Servo => {
+                self.servo.create_webview_with_store(session, view, store)?
+            }
             LinuxWebViewKind::SystemWebView => {
-                if self.webkit.is_none() {
-                    let mut webkit = match &self.placement {
-                        WebKitPlacement::X11(parent) => {
-                            LinuxX11ViewHost::from_parent_resolver(parent.clone())?
-                        }
-                        WebKitPlacement::Wayland(present) => {
-                            LinuxX11ViewHost::from_wayland(present.clone())?
-                        }
-                    };
-                    webkit.system_user_agent = self.system_user_agent.clone();
-                    webkit.registrar = self.registrar.clone();
-                    webkit.x11_destination = self.x11_destination.clone();
-                    webkit.wayland_destination = self.wayland_destination.clone();
-                    self.webkit = Some(webkit);
-                }
-                self.webkit
-                    .as_mut()
-                    .expect("initialized WebKitGTK host")
-                    .create_webview(session, view)?;
+                self.webkit_host()?
+                    .create_webview_with_store(session, view, store)?;
             }
         }
         self.engines.insert(view, options.kind);
@@ -266,6 +281,15 @@ where
         view: WebViewHandle,
     ) -> Result<(), HostError> {
         self.create_webview_with_options(session, view, LinuxWebViewOptions::default())
+    }
+
+    fn clear_website_data(
+        &mut self,
+        store: WebsiteStoreId,
+    ) -> Result<SiteDataOperation<()>, SiteDataError> {
+        self.webkit_host()
+            .map_err(|_| SiteDataError::admission(SiteDataErrorKind::Unavailable))?
+            .clear_website_data(store)
     }
 
     fn destroy_webview(&mut self, view: WebViewHandle) -> Result<(), HostError> {

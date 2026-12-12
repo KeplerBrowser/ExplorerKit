@@ -93,8 +93,9 @@ and loading. The mouse's back and forward buttons move through the same
 history; the page receives no event for them. See
 [Stop loading](#stop-loading) for cancellation and the native loading flag.
 The app can move or resize the surface and detach or reattach the same page.
-Ordinary tabs in one host share cookies. Persistent cookies and local storage
-survive clean restart in the same environment.
+Views in the same [website store](../platforms/desktop.md#use-separate-sign-ins-on-linux)
+share cookies. Persistent cookies and local storage survive clean restart in
+the same environment.
 Media may start with sound without a user gesture, as on Servo views. An
 input method's composition text appears in the page, which receives
 composition events. WebKit draws the scrollbars. Debug builds offer the Web
@@ -141,13 +142,14 @@ through `EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT`.
 
 ### Site-data transfer
 
-| Operation | Native macOS Rust host | Cargo features |
+| Operation | Native Rust host | Cargo features |
 | --- | --- | --- |
 | Select a persistent store per root and inherit it in native popups | macOS system WebKit on systems with named-store support | `macos-webkit` or `macos-system-webview` |
+| Select a persistent store, inherit it in native children and [clear its website data](../platforms/desktop.md#use-separate-sign-ins-on-linux) | Linux WebKitGTK on X11 or Wayland | `linux-webkit` on X11 or `linux-system-webview` on either backend |
 | Capture from a named WebKit store on macOS 14 or later | `MacOsViewHost` with an attached system view | `macos-webkit` or `macos-system-webview` |
 | Initialize the process Servo store | `SurfaceHost` or `MacOsViewHost` with an attached blank Servo view | `servo` or `macos-system-webview` |
 
-For per-view selection, ExplorerKit checks whether WebKit provides
+For per-view selection on macOS, ExplorerKit checks whether WebKit provides
 `dataStoreForIdentifier:` at runtime. Native tests on arm64 macOS 27.0.1
 verified isolation at the same origin, popup inheritance, and persistence
 after restart. Native verification on macOS 14 is still pending.

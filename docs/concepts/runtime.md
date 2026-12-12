@@ -66,6 +66,21 @@ stays bound to the view and its native popups. Unsupported selections return
 `RuntimeError::Host` with `site_data_error_kind() == Some(SiteDataErrorKind::Unavailable)`.
 Views using the same ID share persistent site data within their native store namespace.
 
+## Clear a named website store
+
+On a [supported host](../reference/capabilities.md#site-data-transfer), close every
+root and native child using the store, then call
+`let mut clear = runtime.clear_website_data(store)?;`. Continue calling
+`runtime.perform_all_updates()?` on the host thread. Poll `clear.try_take()`
+until it returns `Some(result)` and check that result before reopening the store.
+
+The operation clears cookies and localStorage for all sites in the named store.
+Additional categories depend on the native host.
+It leaves the store available for reuse. The default store has no selectable ID.
+An unsupported host returns `Unavailable`. A live view or a clear in progress
+returns `Busy`. Cancelling or dropping the operation cannot undo a submitted
+clear. A failed operation can report `MayHaveChanged`.
+
 ## Profiles and persistent storage
 
 Native Rust hosts can choose where Servo keeps cookies, logins, HSTS data, and
