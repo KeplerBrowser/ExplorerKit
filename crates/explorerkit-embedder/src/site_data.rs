@@ -197,7 +197,7 @@ pub enum SiteDataStage {
     WriteCookies,
     /// Writing or verifying localStorage.
     WriteLocalStorage,
-    /// Retiring private helper views.
+    /// Retiring private helper views or clearing a named store's website data.
     Cleanup,
 }
 

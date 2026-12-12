@@ -309,6 +309,18 @@ pub trait Host {
         Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
     }
 
+    /// Clears cookies and localStorage in a known, idle named website store.
+    ///
+    /// Reject live views (including children) and overlapping clears with
+    /// [`SiteDataErrorKind::Busy`]. Keep the store unavailable until native
+    /// completion, even if the caller cancels or drops the operation.
+    fn clear_website_data(
+        &mut self,
+        _store: WebsiteStoreId,
+    ) -> Result<SiteDataOperation<()>, SiteDataError> {
+        Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
+    }
+
     /// Captures explicitly selected native site data. Unsupported hosts reject admission.
     fn capture_site_data(
         &mut self,
@@ -1155,6 +1167,20 @@ impl<H: Host> Runtime<H> {
         self.webview_state(view, |_| ())
             .map_err(|_| SiteDataError::admission(SiteDataErrorKind::UnknownView))?;
         self.host.site_data_scope(view)
+    }
+
+    /// Starts clearing cookies and localStorage in one named website store.
+    ///
+    /// Close every view using this store first, including its native children.
+    /// Pump the event loop and poll [`SiteDataOperation::try_take`] before
+    /// reopening it. Dropping the operation does not roll back a submitted clear.
+    /// The default store cannot be selected. The store itself remains available
+    /// for reuse after completion. Unsupported hosts return [`SiteDataErrorKind::Unavailable`].
+    pub fn clear_website_data(
+        &mut self,
+        store: WebsiteStoreId,
+    ) -> Result<SiteDataOperation<()>, SiteDataError> {
+        self.host.clear_website_data(store)
     }
 
     /// Starts an explicit native source capture. Pump the existing event loop and poll its result.
@@ -2632,6 +2658,14 @@ mod tests {
     }
 
     impl Host for JournalHost {
+        fn clear_website_data(
+            &mut self,
+            store: WebsiteStoreId,
+        ) -> Result<SiteDataOperation<()>, SiteDataError> {
+            self.selected_store = Some(store);
+            Err(SiteDataError::admission(SiteDataErrorKind::Busy))
+        }
+
         fn create_webview_with_store(
             &mut self,
             session: SessionHandle,
@@ -3499,6 +3533,22 @@ mod tests {
             }
             self.create_webview(session, webview)
         }
+    }
+
+    #[test]
+    fn clear_website_data_forwards_the_id_and_preserves_admission_errors() {
+        let id = WebsiteStoreId::try_from([0x42; 16]).unwrap();
+        let mut unsupported = Runtime::new(PlaceholderHost::default());
+        assert_eq!(
+            unsupported.clear_website_data(id).err(),
+            Some(SiteDataError::admission(SiteDataErrorKind::Unavailable))
+        );
+        let mut runtime = Runtime::new(JournalHost::default());
+        assert_eq!(
+            runtime.clear_website_data(id).err(),
+            Some(SiteDataError::admission(SiteDataErrorKind::Busy))
+        );
+        assert_eq!(runtime.host().selected_store, Some(id));
     }
 
     #[test]
