@@ -22,7 +22,13 @@ through its document title. The fixture checks the custom user agent against
 the first HTTP request and JavaScript in both views. It destroys each view
 while attached and reuses the app window for a fresh handle. The fixture also
 exercises network document decisions, page dialogs, local document loading
-and native close.
+and native close. It checks profile isolation and scoped clearing with
+loopback HttpOnly cookies, localStorage and IndexedDB. It also checks
+fresh and repeated clears, busy stores and inaccessible storage. When changing
+store lifetime, also restart the browser with the same synthetic folder and origin.
+Clear one named ID before opening any view, restart again and verify the
+default and sibling still have their data while the cleared ID is empty.
+
 Check the selected Windows dependency graph with
 `cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features windows-webview2 --target x86_64-pc-windows-msvc`.
 For unattended use, build with `--no-run` and

@@ -84,6 +84,30 @@ denies new windows, permission grants, and downloads. Retained detach and
 reattach, history controls, and JavaScript evaluation are unsupported in
 this host. See [Windows desktop embedding](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
 
+Use `runtime.webview(session).website_store(id).create()` for a persistent
+WebView2 profile in the host's user data folder. Omitting the ID keeps the
+existing default profile. An explicit ID requires WebView2 multiple-profile
+support. ExplorerKit checks the profile before navigating and never falls
+back to the default.
+
+Call `runtime.clear_website_data(id)` for an idle named profile.
+You can clear an ID before its first use. WebView2 opens or initializes
+the profile and clears it through the same native operation on every call.
+Empty profile metadata can remain.
+Close its views first, including unattached roots. Keep pumping Win32 messages
+and `runtime.perform_all_updates()` until `try_take()` returns a result, even
+with no views open. ExplorerKit keeps the profile busy until completion if
+you drop the operation. If shutdown interrupts a clear, its outcome is unknown.
+Wait for the previous WebView2 browser process to exit before retrying.
+
+The host asks [WebView2 Profile2](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile2)
+to clear all site data and service worker registrations across the selected
+profile's origins. This includes cookies, localStorage, IndexedDB and CacheStorage.
+It leaves the profile, passwords, autofill, browsing history and disk cache in
+place. A native failure may leave partial changes. The busy check coordinates
+ExplorerKit hosts sharing the same folder. The app must coordinate any other
+clients of that profile.
+
 ### Linux WebKitGTK
 
 An app-created WebKitGTK view can load a URL, draw in an X11 child window,
@@ -146,6 +170,7 @@ through `EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT`.
 | --- | --- | --- |
 | Select a persistent store per root and inherit it in native popups | macOS system WebKit on systems with named-store support | `macos-webkit` or `macos-system-webview` |
 | Select a persistent store, inherit it in native children and [clear its website data](../platforms/desktop.md#use-separate-sign-ins-on-linux) | Linux WebKitGTK on X11 or Wayland | `linux-webkit` on X11 or `linux-system-webview` on either backend |
+| Select a persistent profile per root and [clear its website data](#windows-webview2) | Windows WebView2 | `windows-webview2` |
 | Capture from a named WebKit store on macOS 14 or later | `MacOsViewHost` with an attached system view | `macos-webkit` or `macos-system-webview` |
 | Initialize the process Servo store | `SurfaceHost` or `MacOsViewHost` with an attached blank Servo view | `servo` or `macos-system-webview` |
 
