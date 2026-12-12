@@ -35,6 +35,7 @@ use crate::{
 /// The application pumps Win32 messages and calls Runtime updates to drain native events.
 pub struct WindowsWebView2Host {
     parent: Box<ParentResolver>,
+    system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
     folder: PathBuf,
@@ -117,12 +118,21 @@ impl WindowsWebView2Host {
         }
         Ok(Self {
             parent: Box::new(parent),
+            system_user_agent: Default::default(),
             views: HashMap::new(),
             registrar: None,
             folder,
             environment: None,
             _apartment: Apartment::enter()?,
         })
+    }
+
+    /// Sets the user agent before each WebView2 page navigates. Invalid values
+    /// fail on attachment. An override can clear User-Agent Client Hints and
+    /// affect workers shared with other views.
+    pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
+        self.system_user_agent = value;
+        self
     }
 
     fn page(&mut self, id: WebViewHandle) -> Result<&mut Page, HostError> {
@@ -242,6 +252,7 @@ impl Host for WindowsWebView2Host {
         );
         let controller = Controller::open(&env, mount.0)?;
         let core = unsafe { controller.0.CoreWebView2() }.map_err(error)?;
+        native::configure_user_agent(&core, &self.system_user_agent)?;
         controller.resize(width, height)?;
         native::install_policies(&core).map_err(error)?;
         let observations = Rc::new(Observations::default());

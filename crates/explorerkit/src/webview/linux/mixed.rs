@@ -45,6 +45,7 @@ impl LinuxWebViewOptions {
 /// Hosts Servo and WebKitGTK views in the same Linux runtime.
 pub struct LinuxViewHost<S> {
     webkit: Option<LinuxX11ViewHost>,
+    system_user_agent: crate::webview::UserAgent,
     servo: SurfaceHost<S>,
     placement: WebKitPlacement,
     engines: HashMap<WebViewHandle, LinuxWebViewKind>,
@@ -112,6 +113,7 @@ impl<S> LinuxViewHost<S> {
     ) -> Self {
         Self {
             webkit: None,
+            system_user_agent: Default::default(),
             servo: SurfaceHost::new(servo_services, options),
             placement,
             engines: HashMap::new(),
@@ -119,6 +121,13 @@ impl<S> LinuxViewHost<S> {
             x11_destination: None,
             wayland_destination: None,
         }
+    }
+
+    /// Sets the user agent for WebKitGTK roots and related views on X11 and Wayland.
+    /// Servo views keep their own user agent. Invalid values fail at root creation.
+    pub fn with_system_user_agent(mut self, value: crate::webview::UserAgent) -> Self {
+        self.system_user_agent = value;
+        self
     }
 
     /// Installs the X11 child destination callback for WebKitGTK sources.
@@ -215,6 +224,7 @@ where
                             LinuxX11ViewHost::from_wayland(present.clone())?
                         }
                     };
+                    webkit.system_user_agent = self.system_user_agent.clone();
                     webkit.registrar = self.registrar.clone();
                     webkit.x11_destination = self.x11_destination.clone();
                     webkit.wayland_destination = self.wayland_destination.clone();

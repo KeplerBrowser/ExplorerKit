@@ -43,6 +43,7 @@ pub(super) type PendingChildren = RefCell<HashMap<WebViewHandle, NativeView>>;
 
 pub(super) struct ChildRequests {
     source: WebViewHandle,
+    pub(super) settings: Option<webkit2gtk::Settings>,
     registrar: Option<WebViewRegistrar>,
     pub(super) handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
     pending: Weak<PendingChildren>,
@@ -62,7 +63,11 @@ enum ChildPlacement {
 }
 
 impl ChildRequests {
-    pub(super) fn new(host: &LinuxX11ViewHost, source: WebViewHandle) -> Self {
+    pub(super) fn new(
+        host: &LinuxX11ViewHost,
+        source: WebViewHandle,
+        settings: Option<webkit2gtk::Settings>,
+    ) -> Self {
         let placement = match &host.placement {
             Placement::X11(x11) => ChildPlacement::X11 {
                 destination: host.x11_destination.clone(),
@@ -75,6 +80,7 @@ impl ChildRequests {
         };
         Self {
             source,
+            settings,
             registrar: host.registrar.clone(),
             handler: Rc::default(),
             pending: Rc::downgrade(&host.pending_children),
@@ -144,6 +150,8 @@ impl ChildRequests {
         let child = registration.webview();
         let requests = Self {
             source: child,
+            // A related view needs the opener's settings as well as its context.
+            settings: self.settings.clone(),
             registrar: self.registrar.clone(),
             handler: Rc::new(RefCell::new(Some(handler))),
             pending: self.pending.clone(),

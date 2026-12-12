@@ -85,6 +85,32 @@ An app can forward its own build flags to `explorerkit/servo` and
 `cfg(feature = "…")` flags in the app. The React Native macOS framework remains
 Servo-only; these choices apply to the native Rust facade.
 
+## Choose the system user agent
+
+Set the user agent once on the host options, before creating the runtime.
+Omit the setting or pass `UserAgent::default()` to keep WebKit's default.
+
+```rust
+use explorerkit::webview::UserAgent;
+
+let options = MacOsViewHostOptions::new(surface_host_options, WebKitDataStoreIdentifier(store_id))
+    .with_system_user_agent(UserAgent::default().append("Example/1.0"));
+```
+
+With the default base, `append` extends WebKit's application name before it
+creates the view. To supply the whole string, use
+`UserAgent::custom("Example/1.0")`. Further calls to `append` add each nonempty
+suffix in order with a space between parts. A blank custom base or a control
+character causes attachment to fail before navigation.
+
+WebKit sends the configured value on the first ordinary page request, including
+a load queued before attachment. Native children keep the opener's user agent
+and website store. Servo views in the same runtime keep their own default.
+The app chooses the product names and versions. See
+[HTTP User-Agent](https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5),
+[Fetch request defaults](https://fetch.spec.whatwg.org/#http-network-or-cache-fetch)
+and [navigator.userAgent](https://html.spec.whatwg.org/multipage/system-state.html#dom-navigator-useragent).
+
 ## How system views behave
 
 - **Ownership.** A system view is a child `WKWebView` that ExplorerKit creates

@@ -2,6 +2,9 @@
 
 pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewCommand, WebViewHandle};
 
+mod user_agent;
+pub use user_agent::UserAgent;
+
 #[cfg(all(feature = "linux-webkit", target_os = "linux"))]
 /// WebKitGTK child views for app-owned X11 windows.
 /// With `linux-system-webview`, the mixed host also offers composited WebKitGTK on Wayland.

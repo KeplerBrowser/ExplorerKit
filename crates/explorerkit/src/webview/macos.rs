@@ -151,6 +151,8 @@ impl MacOsWebViewOptions {
 pub struct MacOsViewHostOptions {
     surface_host: SurfaceHostOptions,
     webkit_data_store_identifier: WebKitDataStoreIdentifier,
+    #[cfg(feature = "macos-webkit")]
+    system_user_agent: super::UserAgent,
     new_webview_destination_handler: Option<Rc<NewWebViewDestinationHandler>>,
     #[cfg(feature = "macos-webkit-automation")]
     automation_selection: Option<Rc<dyn Fn(WebViewHandle)>>,
@@ -199,10 +201,20 @@ impl MacOsViewHostOptions {
         Self {
             surface_host,
             webkit_data_store_identifier,
+            #[cfg(feature = "macos-webkit")]
+            system_user_agent: Default::default(),
             new_webview_destination_handler: None,
             #[cfg(feature = "macos-webkit-automation")]
             automation_selection: None,
         }
+    }
+
+    /// Sets the user agent for this host's WebKit roots and native children.
+    /// Servo views keep their own user agent. Invalid values fail on first attachment.
+    #[cfg(feature = "macos-webkit")]
+    pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
+        self.system_user_agent = value;
+        self
     }
 
     /// Supplies an attached AppKit destination after a native request is allowed.
@@ -427,6 +439,14 @@ impl SystemNewWebView {
             // WebKit requires the child to use the configuration it supplies.
             let native =
                 appkit::SystemView::new(&container.0, destination.viewport, configuration)?;
+            // The supplied configuration carries the application name. A full
+            // override lives on the opener and must precede WebKit's child load.
+            // SAFETY: Both views belong to this main-thread delegate callback.
+            unsafe {
+                if let Some(custom) = opener.customUserAgent().filter(|ua| !ua.is_empty()) {
+                    native.webview().setCustomUserAgent(Some(&custom));
+                }
+            }
             let hook = sink.clone();
             native.set_history_hook(move || hook.navigation_requested());
             let ui = ui_delegate::Registration::attach(native.webview(), target, children);
@@ -521,6 +541,8 @@ pub struct MacOsViewHost<S> {
     services: S,
     #[cfg(feature = "macos-webkit")]
     webkit_data_store_identifier: WebKitDataStoreIdentifier,
+    #[cfg(feature = "macos-webkit")]
+    system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, MacOsView>,
     #[cfg(feature = "macos-webkit")]
     system_context: Option<SystemWebViewContext>,
@@ -567,6 +589,8 @@ impl<S> MacOsViewHost<S> {
             services,
             #[cfg(feature = "macos-webkit")]
             webkit_data_store_identifier: options.webkit_data_store_identifier,
+            #[cfg(feature = "macos-webkit")]
+            system_user_agent: options.system_user_agent,
             views: HashMap::new(),
             #[cfg(feature = "macos-webkit")]
             system_context: None,
@@ -1951,6 +1975,7 @@ where
         sink.clone(),
         &mut host.system_context,
         inactive_scheduling_policy,
+        &host.system_user_agent,
     );
 
     let native = match built {
@@ -2010,6 +2035,7 @@ fn build_system_webview(
     sink: SystemCallbackSink,
     context: &mut Option<SystemWebViewContext>,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
+    user_agent: &super::UserAgent,
 ) -> Result<appkit::SystemView, HostError> {
     #[cfg(feature = "macos-webkit-automation")]
     let eligible = automation::eligible(&sink);
@@ -2024,11 +2050,16 @@ fn build_system_webview(
             WebKitInactiveSchedulingPolicy::Suspend => WKInactiveSchedulingPolicy::Suspend,
         }),
     )?;
+    let custom = apple::configure_user_agent(&configuration, user_agent)?;
     #[cfg(feature = "macos-webkit-automation")]
     if eligible {
         automation::native::configure(&configuration, true);
     }
     let native = appkit::SystemView::new(&container.0, viewport, &configuration)?;
+    if let Some(custom) = custom {
+        // SAFETY: The new view is on the main thread, before its queued load.
+        unsafe { native.webview().setCustomUserAgent(Some(&custom)) };
+    }
     if configuration::named_stores_available()
         && configuration::selected_store(&native.webview(), data_store_identifier.0).is_none()
     {

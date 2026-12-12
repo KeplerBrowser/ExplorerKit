@@ -51,6 +51,7 @@ pub struct IosViewHost {
     main_thread: MainThreadMarker,
     parent_for_surface: Box<SurfaceParent>,
     data_store: WebKitDataStoreIdentifier,
+    system_user_agent: super::UserAgent,
     callbacks: Rc<RefCell<SystemCallbacks>>,
     context: Option<SystemWebViewContext>,
     registrar: Option<WebViewRegistrar>,
@@ -97,12 +98,20 @@ impl IosViewHost {
             main_thread,
             parent_for_surface: Box::new(parent_for_surface),
             data_store,
+            system_user_agent: Default::default(),
             callbacks: Rc::new(RefCell::new(SystemCallbacks::new(Arc::new(wake)))),
             context: None,
             registrar: None,
             views: HashMap::new(),
             next_generation: 0,
         })
+    }
+
+    /// Sets the user agent for this host's WebKit views before navigation.
+    /// Invalid values fail on first attachment.
+    pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
+        self.system_user_agent = value;
+        self
     }
 
     fn sink(&self, webview: WebViewHandle, generation: u64) -> SystemCallbackSink {
@@ -163,7 +172,12 @@ impl IosViewHost {
         viewport: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
         let configuration = apple::new_configuration(&self.context, self.data_store.0, None)?;
+        let custom = apple::configure_user_agent(&configuration, &self.system_user_agent)?;
         let native = uikit::SystemView::new(parent, viewport, &configuration, self.main_thread);
+        if let Some(custom) = custom {
+            // SAFETY: The new view is on the main thread, before its queued load.
+            unsafe { native.webview().setCustomUserAgent(Some(&custom)) };
+        }
         apple::remember_context(&mut self.context, &native.webview());
         let registrar = self.registrar.clone();
         let (view, sink) = self.view(webview)?;
