@@ -137,10 +137,20 @@ key pair are delivered once. WebKit may emit DOM `click` after the first key.
 After the resized frame arrives, send line and pixel wheel deltas through
 Runtime over a nested scroll area in the newly exposed region. Verify that
 the intended area scrolls in each direction and an adjacent area stays put.
-Wait for the editable field to gain focus and for WebKitGTK to process the
-focus change. Send one IME commit containing `你好` and verify that it appears
-once in the field. Record whether each input came from Runtime simulation
-or a physical device with a host input adapter.
+Wait for WebKitGTK to focus an editable field. Send a preedit and commit
+`你好`. Verify that the page receives composition events and the field
+contains exactly one `你好`. In a fresh field, send a preedit and cancel.
+Verify that the field is empty after the composition ends. Record whether
+each input came from Runtime simulation or a physical device with a host
+input adapter.
+
+Accept a child opened by a page action with `window.open`. Verify that its
+original related page renders in the supplied slot, that the opener
+receives the child's `postMessage`, and that `window.close()` emits one
+`Closed` event. Check that the child handle is retired and the opener
+remains live. Include a denied request and an implicit `noopener` link.
+See [opening and closing windows](https://html.spec.whatwg.org/multipage/nav-history-apis.html#opening-and-closing-windows)
+and [composition events](https://www.w3.org/TR/uievents/#events-compositionevents).
 
 Detach or destroy the WebKitGTK view, verify frame delivery stops and Servo
 stays live, and repeat the X11 native control.

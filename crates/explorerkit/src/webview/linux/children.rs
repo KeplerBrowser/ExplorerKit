@@ -18,8 +18,26 @@ impl X11NewWebViewDestination {
     }
 }
 
-pub(super) type DestinationHandler =
+/// An app-owned composited surface and initial viewport for a native Wayland WebKitGTK child.
+#[cfg(feature = "linux-system-webview")]
+pub struct WaylandNewWebViewDestination {
+    surface: HostSurface,
+    viewport: SurfaceViewport,
+}
+
+#[cfg(feature = "linux-system-webview")]
+impl WaylandNewWebViewDestination {
+    /// Supplies the surface identity and physical viewport used by the frame callback.
+    pub fn new(surface: HostSurface, viewport: SurfaceViewport) -> Self {
+        Self { surface, viewport }
+    }
+}
+
+pub(super) type X11DestinationHandler =
     dyn Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError>;
+#[cfg(feature = "linux-system-webview")]
+pub(super) type WaylandDestinationHandler =
+    dyn Fn(&NewWebViewRequest) -> Result<WaylandNewWebViewDestination, SurfaceError>;
 pub(super) type NewWebViewHandler = dyn Fn(&NewWebViewRequest) -> NewWebViewDecision;
 pub(super) type PendingChildren = RefCell<HashMap<WebViewHandle, NativeView>>;
 
@@ -27,25 +45,40 @@ pub(super) struct ChildRequests {
     source: WebViewHandle,
     registrar: Option<WebViewRegistrar>,
     pub(super) handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
-    destination: Option<Rc<DestinationHandler>>,
-    parent_for_surface: Rc<SurfaceParent>,
     pending: Weak<PendingChildren>,
-    connection: Rc<RustConnection>,
-    display: gdk::Display,
+    placement: Rc<ChildPlacement>,
     sequence: Cell<u64>,
 }
 
+enum ChildPlacement {
+    X11 {
+        destination: Option<Rc<X11DestinationHandler>>,
+        parent_for_surface: Rc<SurfaceParent>,
+        connection: Rc<RustConnection>,
+        display: gdk::Display,
+    },
+    #[cfg(feature = "linux-system-webview")]
+    Wayland(Option<Rc<WaylandDestinationHandler>>),
+}
+
 impl ChildRequests {
-    pub(super) fn new(host: &LinuxX11ViewHost, x11: &X11Placement, source: WebViewHandle) -> Self {
+    pub(super) fn new(host: &LinuxX11ViewHost, source: WebViewHandle) -> Self {
+        let placement = match &host.placement {
+            Placement::X11(x11) => ChildPlacement::X11 {
+                destination: host.x11_destination.clone(),
+                parent_for_surface: x11.parent_for_surface.clone(),
+                connection: x11.connection.clone(),
+                display: x11.display.clone(),
+            },
+            #[cfg(feature = "linux-system-webview")]
+            Placement::Wayland(_) => ChildPlacement::Wayland(host.wayland_destination.clone()),
+        };
         Self {
             source,
             registrar: host.registrar.clone(),
             handler: Rc::default(),
-            destination: host.destination_handler.clone(),
-            parent_for_surface: x11.parent_for_surface.clone(),
             pending: Rc::downgrade(&host.pending_children),
-            connection: x11.connection.clone(),
-            display: x11.display.clone(),
+            placement: Rc::new(placement),
             sequence: Cell::new(0),
         }
     }
@@ -108,39 +141,59 @@ impl ChildRequests {
             .as_ref()
             .ok_or_else(|| host_error("missing Runtime registrar"))?;
         let registration = registrar.reserve_child(self.source, request.request_id.clone())?;
-        let destination = self
-            .destination
-            .as_ref()
-            .ok_or_else(|| host_error("missing X11 child destination handler"))?(
-            request
-        )
-        .map_err(host_error)?;
-        let parent = (self.parent_for_surface)(&destination.surface)
-            .ok_or_else(|| host_error("surface has no X11 parent"))?;
         let child = registration.webview();
-        let slot = X11Slot::new(self.connection.clone(), self.display.clone())?;
         let requests = Self {
             source: child,
             registrar: self.registrar.clone(),
             handler: Rc::new(RefCell::new(Some(handler))),
-            destination: self.destination.clone(),
-            parent_for_surface: self.parent_for_surface.clone(),
             pending: self.pending.clone(),
-            connection: self.connection.clone(),
-            display: self.display.clone(),
+            placement: self.placement.clone(),
             sequence: Cell::new(0),
         };
         // WebKit loads the original request after returning the related view.
-        let page = WebView::builder().related_view(opener);
-        let mut view = NativeView::new(
-            page,
-            ViewSlot::X11(slot),
-            child,
-            self.registrar.clone(),
-            Some(requests),
-            true,
-        );
-        view.attach_x11(parent, destination.viewport)?;
+        let make_view = |slot| {
+            NativeView::new(
+                WebView::builder().related_view(opener),
+                slot,
+                child,
+                self.registrar.clone(),
+                requests,
+                true,
+            )
+        };
+        let (view, surface, viewport) = match &*self.placement {
+            ChildPlacement::X11 {
+                destination,
+                parent_for_surface,
+                connection,
+                display,
+            } => {
+                let destination = destination
+                    .as_ref()
+                    .ok_or_else(|| host_error("missing X11 child destination handler"))?(
+                    request
+                )
+                .map_err(host_error)?;
+                let parent = parent_for_surface(&destination.surface)
+                    .ok_or_else(|| host_error("surface has no X11 parent"))?;
+                let slot = X11Slot::new(connection.clone(), display.clone())?;
+                let mut view = make_view(ViewSlot::X11(slot));
+                view.attach_x11(parent, destination.viewport)?;
+                (view, destination.surface, destination.viewport)
+            }
+            #[cfg(feature = "linux-system-webview")]
+            ChildPlacement::Wayland(destination) => {
+                let destination = destination
+                    .as_ref()
+                    .ok_or_else(|| wayland::error("missing child destination handler"))?(
+                    request
+                )
+                .map_err(wayland::error)?;
+                let mut view = make_view(ViewSlot::Wayland(WaylandSlot::new()));
+                view.attach_wayland(&destination.surface, destination.viewport)?;
+                (view, destination.surface, destination.viewport)
+            }
+        };
         let native = view.page.clone();
         let created = PopupCreated {
             request_id: request.request_id.clone(),
@@ -152,7 +205,7 @@ impl ChildRequests {
             wants_popup: None,
         };
         pending.borrow_mut().insert(child, view);
-        registration.commit_with_surface(created, destination.surface, destination.viewport);
+        registration.commit_with_surface(created, surface, viewport);
         Ok(native)
     }
 }

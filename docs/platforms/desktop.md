@@ -279,14 +279,20 @@ must not reenter the Runtime. After resizing, hit-test the new geometry when
 the matching viewport has presented a frame.
 
 The app owns hit testing and focus. After attaching, send focus transitions,
-pointer motion, buttons, wheel events, logical keys, and committed text in
+pointer motion, buttons, wheel events, logical keys, and IME events in
 order with `dispatch_input_event`. Send pointer positions in view-local
 physical pixels. Send wheel deltas as lines or physical pixels. Send blur
 when focus leaves the page. Keyboard input targets the attached, focused
-view. Send committed text after WebKitGTK has focused an editable element.
-A successful dispatch acknowledges forwarding. WebKit controls the timing
-of DOM events, so the field can receive its first key after `focusin` and
-before DOM `click`.
+view. A successful dispatch acknowledges forwarding. WebKit controls the
+timing of DOM events, so the field can receive its first key after
+`focusin` and before DOM `click`.
+
+Wait for WebKitGTK to focus an editable element before forwarding text
+composition. Send `HostInputEvent::ImePreedit` with the marked text and
+its cursor offset in UTF-16 code units. Send `ImeCommit` once with the
+final text, or send `ImeCancel` to clear the preedit. The app collects IME
+input and routes it to the focused view. Keep keys consumed by the IME in
+the app's input method.
 
 For Servo's `OffscreenSurface::new`, supply a dedicated app-owned Wayland
 drawable and its display handle. The drawable can use the app's existing
@@ -294,9 +300,27 @@ Wayland connection. Keep the handles valid through detach or destroy.
 Read the Servo frame in `SurfaceDelegate::present_frame` with
 `SurfaceFrame::read_rgba` and composite it in the same canvas.
 
-WebKitGTK uses software drawing for these CPU frames. Managed children,
-physical key identity, and IME preedit and cancellation are outside this
-mode. Ordinary views keep the same browsing context rules as on X11.
+WebKitGTK uses software drawing for these CPU frames. The keyboard path
+forwards logical keys. Ordinary views keep the same browsing context
+rules as on X11.
+
+## Accept page-created WebKitGTK views on Wayland
+
+Add `LinuxViewHost::with_wayland_new_webview_destination_handler` to the
+Wayland host. For each accepted request, prepare a slot in your canvas
+and return `WaylandNewWebViewDestination::new(surface, viewport)`. The
+callback runs synchronously on the GTK thread. It must not reenter
+Runtime or run a nested event loop.
+
+Enable `Runtime::set_new_webview_handler` on each source that can create
+children. WebKitGTK loads the original request in its related view and
+applies its opener rules. Use the ordinary child handle on the
+`PopupCreated` receipt to control the page. The child's frames use the
+same frame callback as ordinary views once WebKitGTK marks it ready to
+show. Keep calling `perform_all_updates` and release the child's slot and
+retained frame on `Closed`. Release any reserved slot for a
+`PopupCreationFailed` receipt. The app owns placement, hit testing, and
+focus.
 
 ## Accept page-created WebKitGTK views on Linux X11
 

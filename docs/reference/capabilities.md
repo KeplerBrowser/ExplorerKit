@@ -99,9 +99,10 @@ input remain unsupported on the X11 WebKitGTK path.
 
 The opt-in [Wayland mixed host](../platforms/desktop.md#composite-webkitgtk-on-native-wayland)
 delivers CPU RGBA frames for ordinary WebKitGTK views. The app submits ordered
-focus, pointer motion, buttons, wheel events, logical keys, and committed
-text through Runtime. Managed children, physical key identity, IME preedit
-and cancellation, and WebKit GPU export are outside this mode.
+focus, pointer motion, buttons, wheel events, logical keys, and IME
+preedit, commit, and cancel through Runtime. Apps can accept native
+children and composite their frames in the same canvas. WebKit GPU export
+is unavailable in this mode.
 
 ### iOS system WebKit (Rust)
 
@@ -319,7 +320,9 @@ The page asks before following a link or loading a frame (Servo's
 - **Native Rust:** use `HostInputEvent` for plain keyboard and IME input on
   Servo views. Forward modifiers and physical key codes through the
   [native keyboard event API](../platforms/desktop.md#embed-a-servo-page-in-five-steps).
-  System web views receive keyboard input from the OS.
+  The composited Wayland host also accepts IME preedit, commit, and cancel
+  through `HostInputEvent`. System views on X11, macOS, Windows, and iOS
+  receive keyboard input from the OS.
 - Test pages: `smoke/form.html`, `controls/ime-form.html`.
 
 ### Clipboard
@@ -363,9 +366,10 @@ opens a `target="_blank"` link.
   lifetimes. The app supplies the child's attached slot synchronously. See
   [system child destinations](macos-system-webview.md#popups-and-new-windows).
 - **Linux WebKitGTK:** denied by default. With a per-view creation handler
-  and an app-supplied X11 destination, the original related view becomes an
+  and an app-supplied destination, the original related view becomes an
   ordinary Runtime child. Native close retires the child's handle. See
-  [X11 child destinations](../platforms/desktop.md#accept-page-created-webkitgtk-views-on-linux-x11).
+  [Wayland child destinations](../platforms/desktop.md#accept-page-created-webkitgtk-views-on-wayland)
+  and [X11 child destinations](../platforms/desktop.md#accept-page-created-webkitgtk-views-on-linux-x11).
 - **Other hosts:** Windows and React Native do not expose this native managed
   child presentation.
 

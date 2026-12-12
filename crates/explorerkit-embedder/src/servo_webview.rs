@@ -395,6 +395,9 @@ impl ServoWebView {
             HostInputEvent::Pointer(event) => self.dispatch_pointer_input(event),
             HostInputEvent::Keyboard(event) => self.dispatch_keyboard_input(event),
             HostInputEvent::ImeCommit { text } => self.commit_ime_text(&text),
+            HostInputEvent::ImePreedit { .. } | HostInputEvent::ImeCancel => {
+                Err("host IME preedit and cancellation are unsupported for Servo views".into())
+            }
             HostInputEvent::Focus { is_focused } => {
                 if is_focused {
                     self.focus()

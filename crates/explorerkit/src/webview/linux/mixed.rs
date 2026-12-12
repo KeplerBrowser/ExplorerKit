@@ -1,8 +1,8 @@
 use std::{cell::RefCell, collections::HashMap, num::NonZeroU32, rc::Rc};
 
 use super::{
-    DestinationHandler, FrameSink, LinuxX11ViewHost, SurfaceParent, ViewUpdate,
-    X11NewWebViewDestination,
+    FrameSink, LinuxX11ViewHost, SurfaceParent, ViewUpdate, WaylandDestinationHandler,
+    WaylandNewWebViewDestination, X11DestinationHandler, X11NewWebViewDestination,
 };
 use crate::{
     controls::ContextMenuAction,
@@ -49,7 +49,8 @@ pub struct LinuxViewHost<S> {
     placement: WebKitPlacement,
     engines: HashMap<WebViewHandle, LinuxWebViewKind>,
     registrar: Option<WebViewRegistrar>,
-    destination_handler: Option<Rc<DestinationHandler>>,
+    x11_destination: Option<Rc<X11DestinationHandler>>,
+    wayland_destination: Option<Rc<WaylandDestinationHandler>>,
 }
 
 enum WebKitPlacement {
@@ -82,11 +83,12 @@ impl<S> LinuxViewHost<S> {
     /// requested. Use `Runtime::perform_all_updates` to drive GTK and take frames.
     /// The callback runs on that thread after GTK updates and must not reenter Runtime.
     /// Frames are owned RGBA8 pixels in physical viewport dimensions. The app owns
-    /// placement, hit testing and keyboard focus, and sends ordered `HostInputEvent`
-    /// focus, view-local physical pointer coordinates, and logical key transitions.
-    /// Discard retained frames on detach or close. Forward wheel and committed text through
-    /// the existing Runtime input API. Managed children, physical key identity, and IME
-    /// preedit and cancellation are unsupported in this mode.
+    /// placement, hit testing and keyboard focus. Send ordered `HostInputEvent` focus,
+    /// pointer, wheel, logical key, and IME events. Use view-local physical pointer coordinates.
+    /// Discard retained frames on detach or close.
+    ///
+    /// Use [`Self::with_wayland_new_webview_destination_handler`] to supply destinations for
+    /// managed Wayland WebKitGTK children.
     ///
     /// For Servo offscreen readback, keep an app-owned Wayland EGL drawable and
     /// its display alive until its Servo view is detached or destroyed.
@@ -114,7 +116,8 @@ impl<S> LinuxViewHost<S> {
             placement,
             engines: HashMap::new(),
             registrar: None,
-            destination_handler: None,
+            x11_destination: None,
+            wayland_destination: None,
         }
     }
 
@@ -126,7 +129,25 @@ impl<S> LinuxViewHost<S> {
         mut self,
         handler: impl Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError> + 'static,
     ) -> Self {
-        self.destination_handler = Some(Rc::new(handler));
+        self.x11_destination = Some(Rc::new(handler));
+        self
+    }
+
+    /// Supplies an app-owned composited destination for each accepted Wayland WebKitGTK child.
+    ///
+    /// Use with [`Self::new_with_wayland_webkit`]. The callback runs synchronously on the GTK
+    /// thread after the source's Runtime handler returns Create. It may reserve the child's
+    /// slot but must not reenter Runtime or run a nested event loop.
+    ///
+    /// Runtime registers the original child with this surface and emits `PopupCreated`.
+    /// The frame callback receives the child handle, surface, and viewport when WebKit shows
+    /// the child. Track the slot through the existing creation, failure, and close events.
+    pub fn with_wayland_new_webview_destination_handler(
+        mut self,
+        handler: impl Fn(&NewWebViewRequest) -> Result<WaylandNewWebViewDestination, SurfaceError>
+            + 'static,
+    ) -> Self {
+        self.wayland_destination = Some(Rc::new(handler));
         self
     }
 }
@@ -195,7 +216,8 @@ where
                         }
                     };
                     webkit.registrar = self.registrar.clone();
-                    webkit.destination_handler = self.destination_handler.clone();
+                    webkit.x11_destination = self.x11_destination.clone();
+                    webkit.wayland_destination = self.wayland_destination.clone();
                     self.webkit = Some(webkit);
                 }
                 self.webkit
