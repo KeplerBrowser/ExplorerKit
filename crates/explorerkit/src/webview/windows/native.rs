@@ -1,6 +1,11 @@
 //! WebView2 COM objects live and dispatch on the app's Win32 UI thread.
 use super::{error, stores::Store, HostError};
-use std::{cell::Cell, path::Path, rc::Rc};
+use std::{
+    borrow::Cow,
+    cell::Cell,
+    path::{Component, Path, Prefix},
+    rc::Rc,
+};
 use webview2_com::{
     CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
     DownloadStartingEventHandler, Microsoft::Web::WebView2::Win32::*,
@@ -9,7 +14,7 @@ use webview2_com::{
 use windows::{
     core::{Interface, HSTRING, PCWSTR, PWSTR},
     Win32::{
-        Foundation::{E_POINTER, HWND, RECT},
+        Foundation::{E_POINTER, HWND, MAX_PATH, RECT},
         System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED},
     },
 };
@@ -27,9 +32,71 @@ impl Drop for Apartment {
     }
 }
 
+fn ordinary_component(name: &str) -> bool {
+    if name.is_empty()
+        || name.ends_with([' ', '.'])
+        || name.contains(['<', '>', ':', '"', '/', '|', '?', '*'])
+        || name.bytes().any(|b| b < 32)
+    {
+        return false;
+    }
+    // Win32 recognizes device names even with an extension or spaces before the dot.
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(' ')
+        .to_ascii_uppercase();
+    !matches!(
+        stem.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) && !matches!(
+        stem.strip_prefix("COM")
+            .or_else(|| stem.strip_prefix("LPT")),
+        Some("1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³")
+    )
+}
+
+// WebView2 opens verbatim folders but can lose persistent cookies in them.
+// Check the raw components before Win32 can normalize them to a different path.
+fn webview_folder(folder: &Path) -> Option<Cow<'_, Path>> {
+    let Component::Prefix(prefix) = folder.components().next()? else {
+        return None;
+    };
+    let (ordinary, names) = match prefix.kind() {
+        Prefix::Disk(_) => return Some(Cow::Borrowed(folder)),
+        Prefix::UNC(server, _) if server != "?" && server != "." => {
+            return Some(Cow::Borrowed(folder))
+        }
+        Prefix::VerbatimDisk(_) => {
+            let drive = folder.to_str()?.strip_prefix(r"\\?\")?;
+            (drive.to_owned(), drive.get(2..)?.strip_prefix('\\')?)
+        }
+        Prefix::VerbatimUNC(server, share) if !server.is_empty() && !share.is_empty() => {
+            let network = folder.to_str()?.strip_prefix(r"\\?\UNC\")?;
+            (format!(r"\\{network}"), network)
+        }
+        _ => return None,
+    };
+    if ordinary.encode_utf16().count() >= MAX_PATH as usize
+        || !names.split_terminator('\\').all(ordinary_component)
+    {
+        return None;
+    }
+    Some(Cow::Owned(ordinary.into()))
+}
+
 pub(super) fn environment(folder: &Path) -> Result<ICoreWebView2Environment, HostError> {
+    let ordinary = webview_folder(folder)
+        .ok_or_else(|| error("WebView2 requires a representable Win32 user-data directory"))?;
     std::fs::create_dir_all(folder).map_err(error)?;
-    let folder = HSTRING::from(folder.as_os_str());
+    if ordinary.as_os_str() != folder.as_os_str()
+        && folder.canonicalize().map_err(error)?.as_os_str()
+            != ordinary.canonicalize().map_err(error)?.as_os_str()
+    {
+        return Err(error("WebView2 user-data directories do not match"));
+    }
+    let folder = HSTRING::from(ordinary.as_os_str());
     let result = Rc::new(Cell::new(None));
     let slot = result.clone();
     let handler =
@@ -168,4 +235,55 @@ pub(super) fn install_policies(core: &ICoreWebView2) -> windows::core::Result<()
         )?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt};
+
+    #[test]
+    fn uses_ordinary_drive_and_unc_spelling() {
+        for (input, expected) in [
+            (r"C:/User Data/保存", r"C:/User Data/保存"),
+            (r"\\server\share\A", r"\\server\share\A"),
+            (r"\\?\c:\User Data\保存\", r"c:\User Data\保存\"),
+            (r"\\?\UNC\localhost\C$\A", r"\\localhost\C$\A"),
+        ] {
+            let actual = webview_folder(Path::new(input)).unwrap();
+            assert_eq!(actual.as_os_str(), expected);
+        }
+    }
+
+    #[test]
+    fn rejects_ambiguous_or_unrepresentable_folders() {
+        for input in [
+            r"\\?\C:",
+            r"\\?\C:relative",
+            r"\\?\C:/data",
+            r"\\?\C:\a/b",
+            r"\\?\C:\a\\b",
+            r"\\?\C:\.\b",
+            r"\\?\C:\a\..\b",
+            r"\\?\C:\a.\b",
+            r"\\?\C:\a ",
+            r"\\?\C:\a:stream",
+            r"\\?\C:\nul .txt",
+            r"\\?\C:\COM¹",
+            r"\\?\UNC\host",
+            r"\\?\UNC\.\C$\a",
+            r"\\?\UNC\host\share\a.",
+            r"\\?\GLOBALROOT\Device\Volume",
+            r"\\.\C:\a",
+            r"//?/C:/a",
+            "\\\\?\\C:\\a\0b",
+        ] {
+            assert!(webview_folder(Path::new(input)).is_none(), "{input}");
+        }
+        let long = format!(r"\\?\C:\{}", "𐐀".repeat(129));
+        assert!(webview_folder(Path::new(&long)).is_none());
+        let mut invalid = OsString::from(r"\\?\C:\");
+        invalid.push(OsString::from_wide(&[0xd800]));
+        assert!(webview_folder(Path::new(&invalid)).is_none());
+    }
 }
