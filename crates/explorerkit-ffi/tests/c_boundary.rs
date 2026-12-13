@@ -1,4 +1,5 @@
-// The harnesses create Servo views, so they need the servo build.
+// The harnesses create Servo views, so they need the servo build. With system-webview too, they
+// also check system views beside Servo views.
 #![cfg(all(target_os = "macos", feature = "servo"))]
 
 use std::env;
@@ -10,6 +11,19 @@ use std::process::{Command, Output};
 const PACKAGE: &str = "explorerkit-ffi";
 
 const STATIC_LIBRARY: &str = "libexplorerkit_ffi.a";
+
+/// The library is built with this test's features, and the harnesses compile in the cases
+/// those features allow.
+const FEATURES: &str = if cfg!(feature = "system-webview") {
+    "servo,system-webview"
+} else {
+    "servo"
+};
+const SYSTEM_WEBVIEW_DEFINE: &str = if cfg!(feature = "system-webview") {
+    "-DEXPLORERKIT_TEST_SYSTEM_WEBVIEW=1"
+} else {
+    "-DEXPLORERKIT_TEST_SYSTEM_WEBVIEW=0"
+};
 
 #[test]
 fn c_boundary() {
@@ -33,7 +47,7 @@ fn c_boundary() {
         .arg(PACKAGE)
         .arg("--locked")
         .arg("--features")
-        .arg("servo")
+        .arg(FEATURES)
         .arg("--lib")
         .arg("--")
         .arg("--print")
@@ -74,6 +88,7 @@ fn c_boundary() {
             .arg("-Wall")
             .arg("-Wextra")
             .arg("-Werror")
+            .arg(SYSTEM_WEBVIEW_DEFINE)
             .args(compiler_flags)
             .arg("-I")
             .arg(crate_dir.join("include"))
@@ -135,6 +150,7 @@ fn native_lifecycle(
         .arg("-Wall")
         .arg("-Wextra")
         .arg("-Werror")
+        .arg(SYSTEM_WEBVIEW_DEFINE)
         .arg("-I")
         .arg(crate_dir.join("include"))
         .arg(crate_dir.join("tests/macos_native_lifecycle.mm"))

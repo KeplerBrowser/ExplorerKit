@@ -29,7 +29,7 @@ void wake_callback(void *context, ExplorerKitFFIRuntime runtime) noexcept {
 
 static_assert(std::is_same_v<decltype(&wake_callback),
                              ExplorerKitFFIWakeCallback>);
-static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
 static_assert(std::is_same_v<ExplorerKitFFIStatus, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIEngine, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIRuntime, std::uint64_t>);
@@ -154,11 +154,48 @@ int main() {
   ExplorerKitFFIView webkit = 1;
   status = explorerkit_ffi_view_create(
       runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &webkit);
+#if EXPLORERKIT_TEST_SYSTEM_WEBVIEW
+  // This runtime's all-zero store_id is reserved by WebKit.
+  if (!expect_status("a reserved store_id refuses system web views", status,
+                     EXPLORERKIT_FFI_INVALID_ARGUMENT) ||
+      !expect_true("a failed create writes no handle", webkit == 0) ||
+      !expect_true("the reserved store_id is named",
+                   last_error().find("store_id is reserved") !=
+                       std::string::npos)) {
+    return EXIT_FAILURE;
+  }
+  {
+    constexpr std::array<std::uint8_t, 16> named{0x42, 0x42, 0x42, 0x42,
+                                                 0x42, 0x42, 0x42, 0x42,
+                                                 0x42, 0x42, 0x42, 0x42,
+                                                 0x42, 0x42, 0x42, 0x42};
+    ExplorerKitFFIRuntime other = 0;
+    ExplorerKitFFIView system = 0;
+    if (!expect_status("create a runtime with a named store",
+                       explorerkit_ffi_runtime_create(nullptr, nullptr,
+                                                      named.data(), &other),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("create a system web view",
+                       explorerkit_ffi_view_create(
+                           other, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW,
+                           &system),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("destroy the system web view",
+                       explorerkit_ffi_view_destroy(system),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("destroy the named-store runtime",
+                       explorerkit_ffi_runtime_destroy(other),
+                       EXPLORERKIT_FFI_OK)) {
+      return EXIT_FAILURE;
+    }
+  }
+#else
   if (!expect_status("system web views are unsupported here", status,
                      EXPLORERKIT_FFI_UNSUPPORTED) ||
       !expect_true("a failed create writes no handle", webkit == 0)) {
     return EXIT_FAILURE;
   }
+#endif
   status = explorerkit_ffi_view_create(runtime, 0, &webkit);
   if (!expect_status("there is no default engine", status,
                      EXPLORERKIT_FFI_INVALID_ARGUMENT)) {

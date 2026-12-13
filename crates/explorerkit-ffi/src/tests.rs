@@ -132,8 +132,11 @@ impl TestState {
 
 struct TestHost(Rc<TestState>);
 
+/// Hosts both engines, so the boundary's per-engine rules can be tested in any build.
 impl FfiHost for TestHost {
-    const ENGINE: Option<u32> = Some(ENGINE_SERVO);
+    fn hosts(_engine: u32) -> bool {
+        true
+    }
 }
 
 impl Drop for TestHost {
@@ -378,7 +381,7 @@ impl Host for TestHost {
     }
 }
 
-const STORE_ID: [u8; 16] = [0; 16];
+const STORE_ID: [u8; 16] = [0x42; 16];
 
 fn status(result: FfiResult) -> Status {
     match result {
@@ -425,9 +428,13 @@ fn runtime() -> Fixture {
 
 impl Fixture {
     fn view(&self) -> u64 {
+        self.view_of(ENGINE_SERVO)
+    }
+
+    fn view_of(&self, engine: u32) -> u64 {
         let mut view = 0;
         assert_eq!(
-            status(unsafe { create_view::<TestHost>(self.runtime, ENGINE_SERVO, &mut view) }),
+            status(unsafe { create_view::<TestHost>(self.runtime, engine, &mut view) }),
             Status::Ok
         );
         view
@@ -999,14 +1006,6 @@ fn preflight_rejections_leave_the_view_usable() {
 
     let mut out = u64::MAX;
     assert_eq!(
-        status(unsafe {
-            create_view::<TestHost>(fixture.runtime, ENGINE_SYSTEM_WEBVIEW, &mut out)
-        }),
-        Status::Unsupported
-    );
-    assert_eq!(out, 0);
-    assert!(last_error().contains("not available through ExplorerKitFFI on macOS yet"));
-    assert_eq!(
         status(unsafe { create_view::<TestHost>(fixture.runtime, 0, &mut out) }),
         Status::InvalidArgument
     );
@@ -1066,6 +1065,91 @@ fn one_runtime_owns_servo_until_it_is_destroyed() {
     assert_eq!(attach(other_view, parent(2)), Status::RuntimeError);
     assert_eq!(owner.destroy(), Status::Ok);
     assert_eq!(attach(other_view, parent(2)), Status::Ok);
+}
+
+#[test]
+fn system_views_take_native_input_and_leave_servo_unclaimed() {
+    let owner = runtime();
+    let servo = owner.view();
+    assert_eq!(attach(servo, parent(1)), Status::Ok);
+
+    let other = runtime();
+    let system = other.view_of(ENGINE_SYSTEM_WEBVIEW);
+    assert_eq!(attach(system, parent(2)), Status::Ok);
+    assert_eq!(
+        status(dispatch_view_input::<TestHost>(system, focus_input())),
+        Status::Unsupported
+    );
+    assert!(last_error().contains("system web views receive native AppKit input"));
+    assert_eq!(
+        status(dispatch_view_input::<TestHost>(system, input(u32::MAX))),
+        Status::InvalidArgument,
+        "an invalid event is checked before the engine"
+    );
+    assert_eq!(
+        status(dispatch_view_input::<TestHost>(servo, focus_input())),
+        Status::Ok
+    );
+
+    let servo_elsewhere = other.view();
+    assert_eq!(attach(servo_elsewhere, parent(3)), Status::RuntimeError);
+    assert!(last_error().contains("another ExplorerKitFFI runtime owns Servo"));
+    assert_eq!(other.destroy(), Status::Ok);
+    assert_eq!(owner.destroy(), Status::Ok);
+}
+
+#[test]
+fn a_reserved_store_id_refuses_system_views_but_not_servo_views() {
+    let mut last = [0; 16];
+    last[15] = 1;
+    for store_id in [[0; 16], last] {
+        let mut runtime = 0;
+        assert_eq!(
+            status(unsafe {
+                create_runtime(
+                    None,
+                    ptr::null_mut(),
+                    store_id.as_ptr(),
+                    &mut runtime,
+                    |_, _, _| Ok(TestHost(Rc::default())),
+                )
+            }),
+            Status::Ok
+        );
+        let mut view = u64::MAX;
+        assert_eq!(
+            status(unsafe { create_view::<TestHost>(runtime, ENGINE_SYSTEM_WEBVIEW, &mut view) }),
+            Status::InvalidArgument
+        );
+        assert_eq!(view, 0);
+        assert!(last_error().contains("store_id is reserved by WebKit"));
+        assert_eq!(
+            status(unsafe { create_view::<TestHost>(runtime, ENGINE_SERVO, &mut view) }),
+            Status::Ok
+        );
+        assert_eq!(status(destroy_runtime::<TestHost>(runtime)), Status::Ok);
+    }
+}
+
+/// The macOS host serves exactly the engines this build compiles in, and names the missing
+/// feature for the others.
+#[test]
+fn the_macos_host_serves_the_compiled_engines() {
+    for (engine, compiled, feature) in [
+        (ENGINE_SERVO, cfg!(feature = "servo"), "servo feature"),
+        (
+            ENGINE_SYSTEM_WEBVIEW,
+            cfg!(feature = "system-webview"),
+            "system-webview feature",
+        ),
+    ] {
+        assert_eq!(PlatformHost::hosts(engine), compiled, "engine {engine}");
+        assert!(
+            unsupported_engine(engine).contains(feature),
+            "engine {engine}"
+        );
+    }
+    assert!(!PlatformHost::hosts(0));
 }
 
 #[test]
@@ -1396,7 +1480,7 @@ fn runtime_destroy_waits_for_an_in_flight_wake() {
     assert_eq!(context.calls.load(Ordering::Relaxed), 1);
 }
 
-#[cfg(not(feature = "servo"))]
+#[cfg(not(any(feature = "servo", feature = "system-webview")))]
 #[test]
 fn a_build_without_an_engine_creates_runtimes_but_refuses_every_view() {
     let mut runtime = 0;
@@ -1413,7 +1497,7 @@ fn a_build_without_an_engine_creates_runtimes_but_refuses_every_view() {
         ),
         (
             ENGINE_SYSTEM_WEBVIEW,
-            "not available through ExplorerKitFFI on macOS yet",
+            "no system web view engine; build it with the system-webview feature",
         ),
     ] {
         let mut view = u64::MAX;

@@ -13,7 +13,7 @@
 #include <thread>
 #include <utility>
 
-static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
 
 @interface ExplorerKitLifecycleView : NSView
 @end
@@ -29,15 +29,38 @@ namespace {
 
 void wake_callback(void *, ExplorerKitFFIRuntime) noexcept {}
 
-constexpr std::array<std::uint8_t, 16> store_id{};
+// With EXPLORERKIT_FFI_EVENT_TRANSCRIPT set to a file path, every update's
+// events are appended to it, one batch per line after the running case's name.
+const char *current_case = "";
+
+void record_events(const std::uint8_t *bytes, std::size_t length) {
+  const char *path = std::getenv("EXPLORERKIT_FFI_EVENT_TRANSCRIPT");
+  if (path == nullptr || length <= 2) {
+    return;
+  }
+  if (FILE *file = std::fopen(path, "a")) {
+    std::fprintf(file, "%s\t%.*s\n", current_case, static_cast<int>(length),
+                 reinterpret_cast<const char *>(bytes));
+    std::fclose(file);
+  }
+}
+
+// WebKit reserves the all-zero and 00...01 identifiers, so system views need
+// another one.
+constexpr std::array<std::uint8_t, 16> store_id{0x42, 0x42, 0x42, 0x42,
+                                                0x42, 0x42, 0x42, 0x42,
+                                                0x42, 0x42, 0x42, 0x42,
+                                                0x42, 0x42, 0x42, 0x42};
 
 bool expect_status(const char *operation, ExplorerKitFFIStatus actual,
                    ExplorerKitFFIStatus expected) {
   if (actual == expected) {
     return true;
   }
-  std::fprintf(stderr, "%s: expected status %u, got %u\n", operation, expected,
-               actual);
+  char error[512] = {};
+  explorerkit_ffi_copy_last_error(error, sizeof error);
+  std::fprintf(stderr, "%s: expected status %u, got %u: %s\n", operation,
+               expected, actual, error);
   return false;
 }
 
@@ -119,6 +142,7 @@ bool await_navigations(
       return false;
     }
     events.append(reinterpret_cast<const char *>(bytes), length);
+    record_events(bytes, length);
     explorerkit_ffi_bytes_free(bytes, length);
     bool all_reported = true;
     for (const auto &[view, url] : expected) {
@@ -160,6 +184,7 @@ bool create_runtime_and_view(ExplorerKitFFIRuntime *runtime,
 }
 
 bool run_lifecycle(NSView *child) {
+  current_case = "servo-lifecycle";
   const NSPoint pointer =
       child_local_physical_point(child, NSMakePoint(30.0, 210.0), 2.0);
   if (std::abs(pointer.x - 20.0) > 0.01 ||
@@ -315,6 +340,7 @@ bool run_lifecycle(NSView *child) {
 // Two views on one runtime, as the React Native adapter uses it: each gets its
 // own events, and destroying one leaves the other working.
 bool run_two_views(NSView *first_parent, NSView *second_parent) {
+  current_case = "servo-two-views";
   ExplorerKitFFIRuntime runtime = 0;
   ExplorerKitFFIView first = 0;
   ExplorerKitFFIView second = 0;
@@ -378,6 +404,301 @@ bool run_two_views(NSView *first_parent, NSView *second_parent) {
                        EXPLORERKIT_FFI_OK);
 }
 
+#if EXPLORERKIT_TEST_SYSTEM_WEBVIEW
+
+// Events not yet matched by await_event, across every runtime: view handles are
+// unique, so a view's events never mix with another's.
+NSMutableArray<NSDictionary *> *pending_events;
+
+bool pump(ExplorerKitFFIRuntime runtime) {
+  [[NSRunLoop currentRunLoop]
+         runMode:NSDefaultRunLoopMode
+      beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+  std::uint8_t *bytes = nullptr;
+  std::size_t length = 0;
+  if (!expect_status("update",
+                     explorerkit_ffi_runtime_update(runtime, &bytes, &length),
+                     EXPLORERKIT_FFI_OK)) {
+    explorerkit_ffi_bytes_free(bytes, length);
+    return false;
+  }
+  record_events(bytes, length);
+  NSArray *events = [NSJSONSerialization
+      JSONObjectWithData:[NSData dataWithBytes:bytes length:length]
+                 options:0
+                   error:nil];
+  explorerkit_ffi_bytes_free(bytes, length);
+  if (![events isKindOfClass:NSArray.class]) {
+    std::fprintf(stderr, "update returned no JSON array\n");
+    return false;
+  }
+  [pending_events addObjectsFromArray:events];
+  return true;
+}
+
+// Updates the runtime until view reports an event that matches, and removes it.
+NSDictionary *await_event(ExplorerKitFFIRuntime runtime,
+                          ExplorerKitFFIView view, const char *what,
+                          BOOL (^match)(NSString *name, NSDictionary *payload)) {
+  NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+  while (deadline.timeIntervalSinceNow > 0) {
+    for (NSUInteger index = 0; index < pending_events.count; index++) {
+      NSDictionary *tagged = pending_events[index];
+      if ([tagged[@"view"] unsignedLongLongValue] == view &&
+          match(tagged[@"event"][@"name"], tagged[@"event"][@"payload"])) {
+        [pending_events removeObjectAtIndex:index];
+        return tagged[@"event"][@"payload"];
+      }
+    }
+    if (!pump(runtime)) {
+      return nil;
+    }
+  }
+  std::fprintf(stderr, "%s: timed out; events: %s\n", what,
+               pending_events.description.UTF8String);
+  return nil;
+}
+
+bool await_url(ExplorerKitFFIRuntime runtime, ExplorerKitFFIView view,
+               NSString *url) {
+  return await_event(runtime, view, url.UTF8String,
+                     ^BOOL(NSString *name, NSDictionary *payload) {
+                       return [name isEqualToString:@"urlChanged"] &&
+                              [payload[@"url"] isEqual:url];
+                     }) != nil;
+}
+
+bool await_title(ExplorerKitFFIRuntime runtime, ExplorerKitFFIView view,
+                 NSString *title) {
+  return await_event(runtime, view, title.UTF8String,
+                     ^BOOL(NSString *name, NSDictionary *payload) {
+                       return [name isEqualToString:@"pageTitleChanged"] &&
+                              [payload[@"title"] isEqual:title];
+                     }) != nil;
+}
+
+bool send(ExplorerKitFFIView view, const char *operation,
+          NSDictionary *command) {
+  NSMutableDictionary *envelope = [command mutableCopy];
+  envelope[@"version"] = @1;
+  NSData *json = [NSJSONSerialization dataWithJSONObject:envelope
+                                                 options:0
+                                                   error:nil];
+  return expect_status(
+      operation,
+      explorerkit_ffi_view_dispatch_command(
+          view, static_cast<const std::uint8_t *>(json.bytes), json.length),
+      EXPLORERKIT_FFI_OK);
+}
+
+bool load(ExplorerKitFFIView view, NSString *url) {
+  return send(view, url.UTF8String, @{@"command" : @"loadUrl", @"url" : url});
+}
+
+// Runs script from a timer, so the evaluation returns before a dialog blocks
+// the page.
+bool run_script(ExplorerKitFFIView view, NSString *script) {
+  return send(view, script.UTF8String, @{
+    @"command" : @"evaluateJavaScript",
+    @"evaluationId" : [NSUUID UUID].UUIDString,
+    @"script" : [NSString stringWithFormat:@"setTimeout(() => { %@ }), true",
+                                           script]
+  });
+}
+
+bool create_view(ExplorerKitFFIRuntime runtime, ExplorerKitFFIEngine engine,
+                 ExplorerKitFFIView *view) {
+  return expect_status("create view",
+                       explorerkit_ffi_view_create(runtime, engine, view),
+                       EXPLORERKIT_FFI_OK);
+}
+
+bool create_runtime(ExplorerKitFFIRuntime *runtime) {
+  return expect_status("create runtime",
+                       explorerkit_ffi_runtime_create(wake_callback, nullptr,
+                                                      store_id.data(), runtime),
+                       EXPLORERKIT_FFI_OK);
+}
+
+// One system view: page events, a navigation request and a dialog answered
+// through commands, native input, and the attach cycle.
+bool run_system_view(NSView *child) {
+  current_case = "system-view";
+  ExplorerKitFFIRuntime runtime = 0;
+  ExplorerKitFFIView view = 0;
+  NSString *first = @"data:text/html,%3Ctitle%3ESystem%3C/title%3Esystem-view";
+  NSString *next = @"data:text/html,%3Ctitle%3ENext%3C/title%3Esystem-view-next";
+  const ExplorerKitFFIViewport viewport{0, 0, 640, 480, 2.0F};
+  if (!create_runtime(&runtime) ||
+      !create_view(runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &view) ||
+      !expect_status("system attach",
+                     explorerkit_ffi_view_attach(view, (__bridge void *)child,
+                                                 viewport),
+                     EXPLORERKIT_FFI_OK) ||
+      !load(view, first) || !await_url(runtime, view, first) ||
+      !await_title(runtime, view, @"System")) {
+    std::fprintf(stderr, "the system view did not load its page\n");
+    return false;
+  }
+
+  ExplorerKitFFIInput focus{};
+  focus.kind = EXPLORERKIT_FFI_INPUT_FOCUS;
+  focus.is_focused = 1;
+  if (!expect_status("system input",
+                     explorerkit_ffi_view_dispatch_input(view, focus),
+                     EXPLORERKIT_FFI_UNSUPPORTED)) {
+    return false;
+  }
+
+  if (!run_script(view, [NSString stringWithFormat:@"location.href = '%@'",
+                                                   next])) {
+    return false;
+  }
+  NSDictionary *request = await_event(
+      runtime, view, "navigation request",
+      ^BOOL(NSString *name, NSDictionary *payload) {
+        return [name isEqualToString:@"navigationRequested"] &&
+               [payload[@"url"] isEqual:next];
+      });
+  if (request == nil ||
+      !send(view, "allow the navigation", @{
+        @"command" : @"resolveNavigationRequest",
+        @"navigationId" : request[@"navigationId"],
+        @"allow" : @YES
+      }) ||
+      !await_url(runtime, view, next) ||
+      await_event(runtime, view, "next page loaded",
+                  ^BOOL(NSString *name, NSDictionary *payload) {
+                    return [name isEqualToString:@"loadStatusChanged"] &&
+                           [payload[@"status"] isEqual:@"Complete"];
+                  }) == nil) {
+    return false;
+  }
+
+  if (!run_script(view, @"alert('ExplorerKit'); document.title = 'Answered'")) {
+    return false;
+  }
+  NSDictionary *dialog = await_event(
+      runtime, view, "alert", ^BOOL(NSString *name, NSDictionary *payload) {
+        return [name isEqualToString:@"simpleDialogRequested"] &&
+               [payload[@"kind"] isEqual:@"alert"];
+      });
+  if (dialog == nil ||
+      !send(view, "answer the alert", @{
+        @"command" : @"resolveSimpleDialog",
+        @"dialogId" : dialog[@"dialogId"],
+        @"confirmed" : @YES
+      }) ||
+      !await_title(runtime, view, @"Answered")) {
+    return false;
+  }
+
+  return expect_status("system detach", explorerkit_ffi_view_detach(view),
+                       EXPLORERKIT_FFI_OK) &&
+         expect_status("system reattach",
+                       explorerkit_ffi_view_attach(
+                           view, (__bridge void *)child, viewport),
+                       EXPLORERKIT_FFI_OK) &&
+         expect_status("system detach again",
+                       explorerkit_ffi_view_detach(view), EXPLORERKIT_FFI_OK) &&
+         expect_status("system destroy", explorerkit_ffi_view_destroy(view),
+                       EXPLORERKIT_FFI_OK) &&
+         expect_status("system view runtime destroy",
+                       explorerkit_ffi_runtime_destroy(runtime),
+                       EXPLORERKIT_FFI_OK);
+}
+
+// A Servo view and a system view in one runtime, then a second runtime with a
+// system view beside the runtime that owns Servo.
+bool run_mixed_views(NSView *first_parent, NSView *second_parent) {
+  current_case = "mixed-views";
+  ExplorerKitFFIRuntime runtime = 0;
+  ExplorerKitFFIView servo = 0;
+  ExplorerKitFFIView system = 0;
+  NSString *servo_url = @"data:text/html,mixed-servo";
+  NSString *system_url = @"data:text/html,mixed-system";
+  const ExplorerKitFFIViewport viewport{0, 0, 320, 240, 2.0F};
+  if (!create_runtime(&runtime) ||
+      !create_view(runtime, EXPLORERKIT_FFI_ENGINE_SERVO, &servo) ||
+      !create_view(runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &system) ||
+      !load(servo, servo_url) || !load(system, system_url) ||
+      !expect_status("mixed Servo attach",
+                     explorerkit_ffi_view_attach(
+                         servo, (__bridge void *)first_parent, viewport),
+                     EXPLORERKIT_FFI_OK) ||
+      !expect_status("mixed system attach",
+                     explorerkit_ffi_view_attach(
+                         system, (__bridge void *)second_parent, viewport),
+                     EXPLORERKIT_FFI_OK) ||
+      !await_url(runtime, servo, servo_url) ||
+      !await_url(runtime, system, system_url) ||
+      await_event(runtime, servo, "Servo navigation state",
+                  ^BOOL(NSString *name, NSDictionary *) {
+                    return [name isEqualToString:@"navigationStateChanged"];
+                  }) == nil) {
+    std::fprintf(stderr, "the mixed views did not both navigate\n");
+    return false;
+  }
+  for (NSDictionary *tagged in pending_events) {
+    const auto view = [tagged[@"view"] unsignedLongLongValue];
+    NSString *url = tagged[@"event"][@"payload"][@"url"];
+    if ((view == servo && [url isEqual:system_url]) ||
+        (view == system && [url isEqual:servo_url])) {
+      std::fprintf(stderr, "a view reported the other view's navigation\n");
+      return false;
+    }
+  }
+
+  current_case = "second-runtime";
+  ExplorerKitFFIRuntime second = 0;
+  ExplorerKitFFIView second_system = 0;
+  ExplorerKitFFIView second_servo = 0;
+  NSString *second_url = @"data:text/html,second-runtime-system";
+  if (!create_runtime(&second) ||
+      !create_view(second, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW,
+                   &second_system) ||
+      !create_view(second, EXPLORERKIT_FFI_ENGINE_SERVO, &second_servo) ||
+      !expect_status("second runtime Servo attach",
+                     explorerkit_ffi_view_attach(
+                         second_servo, (__bridge void *)first_parent,
+                         viewport),
+                     EXPLORERKIT_FFI_RUNTIME_ERROR) ||
+      !expect_status("second runtime system attach",
+                     explorerkit_ffi_view_attach(
+                         second_system, (__bridge void *)first_parent,
+                         viewport),
+                     EXPLORERKIT_FFI_OK) ||
+      !load(second_system, second_url) ||
+      !await_url(second, second_system, second_url) ||
+      !expect_status("second runtime destroy",
+                     explorerkit_ffi_runtime_destroy(second),
+                     EXPLORERKIT_FFI_OK)) {
+    std::fprintf(stderr, "a second runtime's system view failed beside the "
+                         "runtime that owns Servo\n");
+    return false;
+  }
+
+  current_case = "mixed-views";
+  NSString *after = @"data:text/html,mixed-system-after";
+  if (!expect_status("mixed Servo detach", explorerkit_ffi_view_detach(servo),
+                     EXPLORERKIT_FFI_OK) ||
+      !expect_status("mixed Servo destroy", explorerkit_ffi_view_destroy(servo),
+                     EXPLORERKIT_FFI_OK) ||
+      !load(system, after) || !await_url(runtime, system, after)) {
+    std::fprintf(stderr, "the system view stopped working after the Servo "
+                         "view was destroyed\n");
+    return false;
+  }
+  return expect_status("mixed system detach",
+                       explorerkit_ffi_view_detach(system),
+                       EXPLORERKIT_FFI_OK) &&
+         expect_status("mixed runtime destroy",
+                       explorerkit_ffi_runtime_destroy(runtime),
+                       EXPLORERKIT_FFI_OK);
+}
+
+#endif
+
 } // namespace
 
 int main(int argc, char **argv) {
@@ -407,8 +728,11 @@ int main(int argc, char **argv) {
       [NSApp activateIgnoringOtherApps:YES];
       [window displayIfNeeded];
 
-      const bool passed =
-          run_lifecycle(child) && run_two_views(child, sibling);
+      bool passed = run_lifecycle(child) && run_two_views(child, sibling);
+#if EXPLORERKIT_TEST_SYSTEM_WEBVIEW
+      pending_events = [NSMutableArray array];
+      passed = passed && run_system_view(child) && run_mixed_views(child, sibling);
+#endif
       [sibling removeFromSuperview];
       [child removeFromSuperview];
       [window close];

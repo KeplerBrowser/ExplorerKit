@@ -287,26 +287,33 @@ This does not prove per-navigation outcome attribution or all-network quiescence
 ### ExplorerKitFFI (macOS)
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --locked
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
+for features in servo system-webview servo,system-webview ""; do
+  cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --locked
+done
 ```
 
-The crate's Cargo features name its engines, with none by default. The first
-command is the Servo build. The second has no engine: runtimes work and every
-view is refused as UNSUPPORTED, which one test checks through the exports.
+The crate's Cargo features name its engines, with none by default, and the
+boundary drives `MacOsViewHost` for either. A build with no engine still
+creates runtimes and refuses every view as UNSUPPORTED, which one test checks
+through the exports. Another checks that each build hosts exactly the engines
+it compiles in.
 
 The unit tests drive the boundary through a fake host: handles that are never
 reused, wrong-thread and nested calls, panics that retire the runtime, every
 command, per-view failure, closed views beside working siblings, recovery
 from a RUNTIME_ERROR by destroying and recreating the runtime, engine errors
-that still deliver every view's events, and the parent `NSView` retain and
-release through libobjc.
+that still deliver every view's events, system views that refuse forwarded
+input and leave Servo unclaimed, reserved store ids that refuse system views
+but not Servo views, and the parent `NSView` retain and release
+through libobjc.
 
 The `c_boundary` test builds the static library, compiles `ExplorerKitFFI.h`
 as C++17 with static layout and contract-number checks, links it, and runs a
-C++ program in normal and `-DNDEBUG -O2` builds. It needs the `servo` feature.
-It calls the twelve exports without a window: runtime and view handles, the
-unsupported system web view engine (not hosted on macOS yet), stale and
+C++ program in normal and `-DNDEBUG -O2` builds. It needs the `servo` feature,
+and builds the library with `system-webview` too when the test has it. It calls
+the twelve exports without a window: runtime and view handles, the system web
+view engine (INVALID_ARGUMENT for the runtime's reserved all-zero store_id, or
+UNSUPPORTED without `system-webview`), stale and
 cross-kind handles, wrong-thread calls, exact command byte handling (bad
 UTF-8, bad JSON, oversized input), detached commands and input, view destroy
 beside a sibling, runtime destroy, and last-error truncation.
@@ -316,8 +323,14 @@ real AppKit view, loads a page, resizes, sends input, detaches, reattaches,
 and replaces the runtime, checking the view's retain count after each attach,
 detach and runtime destroy. Then it attaches two views to one runtime, checks
 that each reports only its own events, and destroys one while the other keeps
-working. It opens a window, so it runs only with
-`EXPLORERKIT_RUN_APPKIT_LIFECYCLE=1` in an interactive macOS session.
+working. With `system-webview` it then runs a system view alone (page events,
+a navigation request and an alert answered by command, input refused as
+UNSUPPORTED, detach and reattach), a Servo view and a system view in one
+runtime, and a second runtime whose system view works beside the runtime that
+owns Servo. It opens a window, so it runs only with
+`EXPLORERKIT_RUN_APPKIT_LIFECYCLE=1` in an interactive macOS session. With
+`EXPLORERKIT_FFI_EVENT_TRANSCRIPT=<file>` it appends every update's events to
+that file.
 
 ### ExplorerKitFFI (iOS)
 

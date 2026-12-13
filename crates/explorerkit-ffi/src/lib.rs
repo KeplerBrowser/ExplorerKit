@@ -1,8 +1,8 @@
 //! ExplorerKitFFI: the C boundary native Apple adapters use to host ExplorerKit views.
 //!
 //! A runtime holds many views by handle. Each build compiles in the engines its Cargo features
-//! name: `servo` hosts Servo views on macOS, and `system-webview` hosts system WebKit views on
-//! iOS. A view asking for an engine the build lacks gets UNSUPPORTED. The boundary is
+//! name, `servo` and `system-webview`, and the app picks one per view. A view asking for an
+//! engine the build lacks gets UNSUPPORTED. The boundary is
 //! package-private: `include/ExplorerKitFFI.h` is its contract, and it
 //! is not part of the public ExplorerKit Rust facade.
 
@@ -26,16 +26,25 @@ use explorerkit::input::{
     HostInputEvent, KeyboardInputEvent, KeyboardInputKey, KeyboardInputState, KeyboardNamedKey,
     PointerButton, PointerButtonAction, PointerInputEvent, PointerScrollMode,
 };
+#[cfg(all(target_os = "macos", feature = "servo"))]
+use explorerkit::runtime::ensure_default_rustls_crypto_provider;
 use explorerkit::runtime::{Runtime, RuntimeError, SessionHandle};
+use explorerkit::site_data::WebsiteStoreId;
 use explorerkit::surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
 use explorerkit::webview::{WebViewCommand, WebViewHandle};
 use explorerkit_embedder::{encode_host_event_bridge, ControllerCommand};
-#[cfg(all(target_os = "macos", feature = "servo"))]
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
 use {
-    explorerkit::runtime::ensure_default_rustls_crypto_provider,
     explorerkit::surface::{
-        MemoryClipboard, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceFrame, SurfaceHost,
+        MemoryClipboard, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceFrame,
         SurfaceHostOptions, SurfaceTarget,
+    },
+    explorerkit::webview::macos::{
+        AppKitViewDelegate, MacOsViewHost, MacOsViewHostOptions, MacOsWebViewKind,
+        MacOsWebViewOptions, WebKitDataStoreIdentifier,
     },
     raw_window_handle::{
         AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, RawDisplayHandle, RawWindowHandle,
@@ -340,7 +349,10 @@ fn retire<H: Host>(runtime: u64) -> bool {
 struct CallbackGate {
     #[cfg_attr(
         not(any(
-            all(target_os = "macos", feature = "servo"),
+            all(
+                target_os = "macos",
+                any(feature = "servo", feature = "system-webview")
+            ),
             all(target_os = "ios", feature = "system-webview")
         )),
         allow(dead_code, reason = "only an engine host wakes the app")
@@ -359,7 +371,10 @@ impl CallbackGate {
 
     #[cfg_attr(
         not(any(
-            all(target_os = "macos", feature = "servo"),
+            all(
+                target_os = "macos",
+                any(feature = "servo", feature = "system-webview")
+            ),
             all(target_os = "ios", feature = "system-webview")
         )),
         allow(dead_code, reason = "only an engine host wakes the app")
@@ -431,7 +446,10 @@ impl ParentViews {
 
     #[cfg_attr(
         not(any(
-            all(target_os = "macos", feature = "servo"),
+            all(
+                target_os = "macos",
+                any(feature = "servo", feature = "system-webview")
+            ),
             all(target_os = "ios", feature = "system-webview")
         )),
         allow(dead_code, reason = "only an engine host reads the parent views")
@@ -441,20 +459,24 @@ impl ParentViews {
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "servo"))]
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
 struct ParentSurfaces {
     parents: Rc<ParentViews>,
 }
 
-#[cfg(all(target_os = "macos", feature = "servo"))]
-impl SurfaceDelegate for ParentSurfaces {
-    type Frame<'a> = SurfaceFrame<'a>;
-
-    fn render_target(
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
+impl AppKitViewDelegate for ParentSurfaces {
+    fn appkit_parent(
         &mut self,
         surface: &HostSurface,
         _viewport: SurfaceViewport,
-    ) -> Result<SurfaceTarget<'_>, SurfaceError> {
+    ) -> Result<NativeSurface<'_>, SurfaceError> {
         let view = self
             .parents
             .get(surface)
@@ -465,35 +487,92 @@ impl SurfaceDelegate for ParentSurfaces {
         let window = unsafe {
             WindowHandle::borrow_raw(RawWindowHandle::AppKit(AppKitWindowHandle::new(view)))
         };
-        Ok(NativeSurface::new(display, window).into())
+        Ok(NativeSurface::new(display, window))
     }
 }
 
-#[cfg(all(target_os = "macos", feature = "servo"))]
-type PlatformHost = SurfaceHost<ParentSurfaces>;
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
+impl SurfaceDelegate for ParentSurfaces {
+    type Frame<'a> = SurfaceFrame<'a>;
 
-#[cfg(all(target_os = "macos", feature = "servo"))]
-impl FfiHost for SurfaceHost<ParentSurfaces> {
-    const ENGINE: Option<u32> = Some(ENGINE_SERVO);
+    fn render_target(
+        &mut self,
+        surface: &HostSurface,
+        viewport: SurfaceViewport,
+    ) -> Result<SurfaceTarget<'_>, SurfaceError> {
+        self.appkit_parent(surface, viewport).map(Into::into)
+    }
 }
 
-/// Drives `SurfaceHost` directly, so every view is a Servo view and Servo views emit no
-/// `navigationStateChanged`.
-#[cfg(all(target_os = "macos", feature = "servo"))]
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
+type PlatformHost = MacOsViewHost<ParentSurfaces>;
+
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
+fn macos_kind(engine: u32) -> Option<MacOsWebViewKind> {
+    match engine {
+        ENGINE_SERVO => Some(MacOsWebViewKind::Servo),
+        ENGINE_SYSTEM_WEBVIEW => Some(MacOsWebViewKind::SystemWebView),
+        _ => None,
+    }
+}
+
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
+impl FfiHost for MacOsViewHost<ParentSurfaces> {
+    /// Follows this crate's own features, not `compiled_engines()`: Cargo unifies
+    /// `explorerkit`'s features across the build, so another crate could turn on an engine
+    /// this boundary did not set up, such as Servo without its rustls provider.
+    fn hosts(engine: u32) -> bool {
+        (engine == ENGINE_SERVO && cfg!(feature = "servo"))
+            || (engine == ENGINE_SYSTEM_WEBVIEW && cfg!(feature = "system-webview"))
+    }
+
+    fn create_engine_view(
+        runtime: &mut Runtime<Self>,
+        session: SessionHandle,
+        engine: u32,
+    ) -> Result<WebViewHandle, RuntimeError> {
+        let kind = macos_kind(engine).expect("create_view checks the engine first");
+        runtime.create_webview_with_options(session, MacOsWebViewOptions::new(kind))
+    }
+}
+
+/// Drives `MacOsViewHost`, so one runtime holds Servo and system WebKit views side by side.
+/// Servo views report `navigationStateChanged` too, and system views use the runtime's
+/// named website data store.
+#[cfg(all(
+    target_os = "macos",
+    any(feature = "servo", feature = "system-webview")
+))]
 fn platform_host(
     wake: &Arc<CallbackGate>,
     parents: &Rc<ParentViews>,
-    _store_id: [u8; 16],
+    store_id: [u8; 16],
 ) -> FfiResult<PlatformHost> {
+    #[cfg(feature = "servo")]
     let _ = ensure_default_rustls_crypto_provider();
     let waker = wake.clone();
-    Ok(SurfaceHost::new(
+    Ok(MacOsViewHost::new(
         ParentSurfaces {
             parents: parents.clone(),
         },
-        SurfaceHostOptions::new(
-            Arc::new(move || waker.wake()),
-            Rc::new(MemoryClipboard::default()),
+        MacOsViewHostOptions::new(
+            SurfaceHostOptions::new(
+                Arc::new(move || waker.wake()),
+                Rc::new(MemoryClipboard::default()),
+            ),
+            WebKitDataStoreIdentifier(store_id),
         ),
     ))
 }
@@ -503,7 +582,9 @@ type PlatformHost = IosViewHost;
 
 #[cfg(all(target_os = "ios", feature = "system-webview"))]
 impl FfiHost for IosViewHost {
-    const ENGINE: Option<u32> = Some(ENGINE_SYSTEM_WEBVIEW);
+    fn hosts(engine: u32) -> bool {
+        engine == ENGINE_SYSTEM_WEBVIEW
+    }
 }
 
 /// An app `UIView` lent to the iOS host for as long as it keeps the view attached.
@@ -541,28 +622,46 @@ fn platform_host(
     .map_err(|error| Failure::new(Status::RuntimeError, error.message().to_owned()))
 }
 
-/// A host this boundary can drive, and the engine its views run on.
-trait FfiHost: Host {
-    /// The engine every view of this host uses; `None` when the build has none.
-    const ENGINE: Option<u32>;
+/// A host this boundary can drive, and the engines its views can run on.
+trait FfiHost: Host + Sized {
+    /// Whether this build hosts views of `engine`, a known engine.
+    fn hosts(engine: u32) -> bool;
+
+    /// Creates a detached view of `engine`, one this host hosts.
+    fn create_engine_view(
+        runtime: &mut Runtime<Self>,
+        session: SessionHandle,
+        _engine: u32,
+    ) -> Result<WebViewHandle, RuntimeError> {
+        runtime.create_webview(session)
+    }
 }
 
 /// A build with no engine for this platform: runtimes work, and every view is refused before
 /// it reaches the host.
 #[cfg(not(any(
-    all(target_os = "macos", feature = "servo"),
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
     all(target_os = "ios", feature = "system-webview")
 )))]
 struct NoEngineHost;
 
 #[cfg(not(any(
-    all(target_os = "macos", feature = "servo"),
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
     all(target_os = "ios", feature = "system-webview")
 )))]
 type PlatformHost = NoEngineHost;
 
 #[cfg(not(any(
-    all(target_os = "macos", feature = "servo"),
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
     all(target_os = "ios", feature = "system-webview")
 )))]
 impl Host for NoEngineHost {
@@ -590,15 +689,23 @@ impl Host for NoEngineHost {
 }
 
 #[cfg(not(any(
-    all(target_os = "macos", feature = "servo"),
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
     all(target_os = "ios", feature = "system-webview")
 )))]
 impl FfiHost for NoEngineHost {
-    const ENGINE: Option<u32> = None;
+    fn hosts(_engine: u32) -> bool {
+        false
+    }
 }
 
 #[cfg(not(any(
-    all(target_os = "macos", feature = "servo"),
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
     all(target_os = "ios", feature = "system-webview")
 )))]
 fn platform_host(
@@ -612,12 +719,9 @@ fn platform_host(
 /// Why this build refuses a known engine it does not host.
 fn unsupported_engine(engine: u32) -> &'static str {
     match engine {
-        ENGINE_SERVO if cfg!(target_os = "ios") => "Servo views are not available on iOS",
+        ENGINE_SERVO if cfg!(target_os = "ios") => "Servo does not build for iOS yet",
         ENGINE_SERVO => {
             "this ExplorerKitFFI build has no Servo engine; build it with the servo feature"
-        }
-        _ if cfg!(target_os = "macos") => {
-            "system web views are not available through ExplorerKitFFI on macOS yet"
         }
         _ => {
             "this ExplorerKitFFI build has no system web view engine; \
@@ -629,6 +733,7 @@ fn unsupported_engine(engine: u32) -> &'static str {
 #[derive(Clone, Copy)]
 struct ViewEntry {
     webview: WebViewHandle,
+    engine: u32,
     attached: bool,
     failed: bool,
 }
@@ -644,6 +749,8 @@ struct FfiRuntime<H> {
     tombstones: HashMap<WebViewHandle, u64>,
     wake: Arc<CallbackGate>,
     parents: Rc<ParentViews>,
+    /// Whether WebKit reserves the runtime's store id, so it cannot host system web views.
+    reserved_store_id: bool,
 }
 
 fn surface_for(view: u64) -> HostSurface {
@@ -651,7 +758,13 @@ fn surface_for(view: u64) -> HostSurface {
 }
 
 impl<H: Host> FfiRuntime<H> {
-    fn new(handle: u64, host: H, wake: Arc<CallbackGate>, parents: Rc<ParentViews>) -> Self {
+    fn new(
+        handle: u64,
+        host: H,
+        wake: Arc<CallbackGate>,
+        parents: Rc<ParentViews>,
+        store_id: [u8; 16],
+    ) -> Self {
         #[cfg(target_os = "ios")]
         let _ = handle;
         let mut runtime = Runtime::new(host);
@@ -665,6 +778,7 @@ impl<H: Host> FfiRuntime<H> {
             tombstones: HashMap::new(),
             wake,
             parents,
+            reserved_store_id: WebsiteStoreId::try_from(store_id).is_err(),
         }
     }
 
@@ -716,15 +830,12 @@ impl<H: Host> FfiRuntime<H> {
         }
     }
 
-    fn create_view(&mut self, view: u64) -> FfiResult {
-        let webview = self
-            .runtime
-            .create_webview(self.session)
-            .map_err(runtime_failure)?;
+    fn insert_view(&mut self, view: u64, webview: WebViewHandle, engine: u32) -> FfiResult {
         self.views.insert(
             view,
             ViewEntry {
                 webview,
+                engine,
                 attached: false,
                 failed: false,
             },
@@ -758,7 +869,9 @@ impl<H: Host> FfiRuntime<H> {
             return invalid("the view is already attached");
         }
         #[cfg(target_os = "macos")]
-        self.claim_servo()?;
+        if entry.engine == ENGINE_SERVO {
+            self.claim_servo()?;
+        }
         let surface = surface_for(view);
         self.parents
             .insert(&surface, unsafe { RetainedView::retain(parent) });
@@ -845,18 +958,19 @@ impl<H: Host> FfiRuntime<H> {
         .map_err(runtime_failure)
     }
 
-    #[cfg(target_os = "ios")]
-    fn dispatch_input(&mut self, view: u64, _input: HostInputEvent) -> FfiResult {
-        self.usable(view)?;
-        Err(Failure::new(
-            Status::Unsupported,
-            "system WebKit views receive native UIKit input",
-        ))
-    }
-
-    #[cfg(target_os = "macos")]
     fn dispatch_input(&mut self, view: u64, input: HostInputEvent) -> FfiResult {
-        let webview = self.usable(view)?.webview;
+        let entry = self.usable(view)?;
+        if entry.engine == ENGINE_SYSTEM_WEBVIEW {
+            return Err(Failure::new(
+                Status::Unsupported,
+                if cfg!(target_os = "ios") {
+                    "system web views receive native UIKit input"
+                } else {
+                    "system web views receive native AppKit input"
+                },
+            ));
+        }
+        let webview = entry.webview;
         self.runtime
             .dispatch_input_event(webview, input)
             .map_err(runtime_failure)
@@ -1122,7 +1236,7 @@ unsafe fn create_runtime<H: Host>(
     let wake = Arc::new(CallbackGate::new(handle, wake, context));
     let parents = Rc::new(ParentViews::default());
     let host = host(&wake, &parents, store_id)?;
-    let runtime = Box::new(FfiRuntime::new(handle, host, wake, parents));
+    let runtime = Box::new(FfiRuntime::new(handle, host, wake, parents, store_id));
     let address = Box::into_raw(runtime) as usize;
     with_registry(|registry| registry.runtimes.insert(handle, address));
     unsafe { out_runtime.write(handle) };
@@ -1187,14 +1301,24 @@ unsafe fn create_view<H: FfiHost>(runtime: u64, engine: u32, out_view: *mut u64)
         if engine != ENGINE_SERVO && engine != ENGINE_SYSTEM_WEBVIEW {
             return invalid("unknown engine");
         }
-        if H::ENGINE != Some(engine) {
+        if !H::hosts(engine) {
             return Err(Failure::new(
                 Status::Unsupported,
                 unsupported_engine(engine),
             ));
         }
+        // macOS only: before iOS 17 system views use the default store and work with any id.
+        if engine == ENGINE_SYSTEM_WEBVIEW && cfg!(target_os = "macos") && runtime.reserved_store_id
+        {
+            return invalid(
+                "this runtime's store_id is reserved by WebKit (all zero or 00..01); \
+                 create the runtime with another store_id to host system web views",
+            );
+        }
         let view = allocate_handle()?;
-        runtime.create_view(view)?;
+        let webview = H::create_engine_view(&mut runtime.runtime, runtime.session, engine)
+            .map_err(runtime_failure)?;
+        runtime.insert_view(view, webview, engine)?;
         Ok(view)
     })?;
     with_registry(|registry| registry.views.insert(view, runtime));

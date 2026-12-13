@@ -15,7 +15,7 @@
  * the ABI or to documented semantics, so an adapter that asserts the value it
  * was written against stops compiling instead of misbehaving.
  */
-#define EXPLORERKIT_FFI_CONTRACT 1
+#define EXPLORERKIT_FFI_CONTRACT 2
 
 #ifdef __cplusplus
 extern "C" {
@@ -24,8 +24,8 @@ extern "C" {
 /*
  * ExplorerKitFFI is package-private glue for ExplorerKit's native adapters,
  * not a public C SDK. Every build shares this header; each compiles in a set
- * of engines, and the app asks for an engine per view. Today's builds are a
- * Servo one for macOS and a system web view one for iOS.
+ * of engines, and the app asks for an engine per view; one runtime can hold
+ * views of every engine its build has.
  *
  * Handles. A runtime holds many views. Runtime and view handles come from one
  * process-wide counter: they are never reused, 0 means none, and they stay at
@@ -55,10 +55,10 @@ extern "C" {
  * stops and every handle it held becomes stale. After a non-OK status,
  * explorerkit_ffi_copy_last_error describes the failure.
  *
- * Servo. On macOS one runtime per process owns Servo: the first runtime that
- * tries to attach a Servo view, until it is destroyed. Another runtime's attach
- * returns RUNTIME_ERROR and leaves its view usable. Create sibling views in the
- * owning runtime. iOS runtimes have no such limit.
+ * Servo. One runtime per process owns Servo: the first runtime that tries to
+ * attach a Servo view, until it is destroyed. Another runtime's attach of a
+ * Servo view returns RUNTIME_ERROR and leaves its view usable. Create sibling
+ * Servo views in the owning runtime. System web views have no such limit.
  */
 
 typedef uint32_t ExplorerKitFFIStatus;
@@ -77,12 +77,12 @@ enum {
 typedef uint64_t ExplorerKitFFIRuntime;
 typedef uint64_t ExplorerKitFFIView;
 
+/* Engines. An engine not compiled into the build returns UNSUPPORTED. */
 typedef uint32_t ExplorerKitFFIEngine;
 enum {
-  /* Servo. A build without Servo returns UNSUPPORTED (today: iOS). */
+  /* Servo. Servo does not build for iOS yet. */
   EXPLORERKIT_FFI_ENGINE_SERVO = 1,
-  /* The system web view. A build without it returns UNSUPPORTED (today:
-     macOS, where this boundary does not host system views yet). */
+  /* The system web view: WebKit on macOS and iOS. */
   EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW = 2,
 };
 
@@ -185,9 +185,13 @@ typedef struct ExplorerKitFFIInput {
 
 /*
  * Creates a runtime. store_id names 16 bytes of website-data store identity.
- * Servo views ignore it. On iOS 17 and later it names the system WebKit views'
- * data store; before iOS 17 they use the default persistent store. wake may be
- * NULL. Writes 0 to *out_runtime on failure.
+ * Servo views ignore it. It names the system web views' WebKit data store on
+ * macOS and on iOS 17 and later; before iOS 17 they use the default persistent
+ * store. Any 16 bytes are accepted, but WebKit reserves the all-zero and
+ * 00...01 identifiers: on macOS a runtime created with one hosts only Servo
+ * views (see explorerkit_ffi_view_create), and on iOS 17 and later its system
+ * web views fail at attach with VIEW_FAILED. wake may be NULL. Writes 0 to
+ * *out_runtime on failure.
  */
 ExplorerKitFFIStatus explorerkit_ffi_runtime_create(
     ExplorerKitFFIWakeCallback wake, void *context, const uint8_t store_id[16],
@@ -198,11 +202,13 @@ ExplorerKitFFIStatus explorerkit_ffi_runtime_create(
  * UTF-8 JSON array, not NUL-terminated:
  *   [{"view":<view handle>,"event":{"name":...,"payload":{...}}}, ...]
  * Each event is the shared host-event bridge encoding. Favicon events are
- * left out. System WebKit views on iOS also report navigationStateChanged,
- * which Servo views do not send. On OK and on RUNTIME_ERROR, *out_bytes and *out_length hold the
- * array; free it with explorerkit_ffi_bytes_free. RUNTIME_ERROR reports a
- * failed update, but the array still carries every event drained, and events
- * not drained stay queued for a later update. On other statuses *out_bytes is
+ * left out. Every view reports navigationStateChanged: a Servo view after
+ * each historyChanged, a system web view when its back or forward state
+ * changes.
+ * On OK and on RUNTIME_ERROR, *out_bytes and *out_length hold the array;
+ * free it with explorerkit_ffi_bytes_free. RUNTIME_ERROR reports a failed
+ * update, but the array still carries every event drained, and events not
+ * drained stay queued for a later update. On other statuses *out_bytes is
  * NULL and *out_length 0.
  * A closed event retires its view: its handle is stale after this call. A
  * destroyed view's teardown receipts, such as simpleDialogDismissed, arrive in
@@ -237,7 +243,9 @@ size_t explorerkit_ffi_copy_last_error(char *buffer, size_t capacity);
 
 /*
  * Creates a detached view. There is no default engine. Writes 0 to *out_view
- * on failure.
+ * on failure. An unknown engine returns INVALID_ARGUMENT, then an engine not
+ * compiled into the build UNSUPPORTED. On macOS a system web view in a runtime
+ * whose store_id WebKit reserves returns INVALID_ARGUMENT.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_create(ExplorerKitFFIRuntime runtime,
                                                  ExplorerKitFFIEngine engine,
@@ -273,16 +281,16 @@ ExplorerKitFFIStatus explorerkit_ffi_view_dispatch_command(
     ExplorerKitFFIView view, const uint8_t *command, size_t command_length);
 
 /*
- * Dispatches one input event to a Servo view. System WebKit views on iOS take
- * native UIKit input: a valid event returns UNSUPPORTED there, and an invalid
- * one INVALID_ARGUMENT, as on macOS.
+ * Dispatches one input event to a Servo view. System web views take native
+ * AppKit or UIKit input: a valid event returns UNSUPPORTED for them, and an
+ * invalid one INVALID_ARGUMENT, as for Servo views.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_dispatch_input(
     ExplorerKitFFIView view, ExplorerKitFFIInput input);
 
 /*
- * Destroys the view, failed or not; its handle is stale on OK. On macOS,
- * destroy fails only while GPU frames are held.
+ * Destroys the view, failed or not; its handle is stale on OK. Destroying a
+ * Servo view fails only while GPU frames are held.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_destroy(ExplorerKitFFIView view);
 

@@ -39,6 +39,12 @@ jobs:
       - run: cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --all-targets --locked -- -D warnings
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --no-deps --locked
       - run: cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --release --locked
+      - name: ExplorerKitFFI with the system web view
+        run: |
+          for features in system-webview servo,system-webview; do
+            cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --all-targets --locked -- -D warnings
+            cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --locked
+          done
       - name: ExplorerKitFFI without an engine
         run: |
           cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --all-targets --locked -- -D warnings
