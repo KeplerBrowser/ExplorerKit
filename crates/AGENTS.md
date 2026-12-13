@@ -72,8 +72,10 @@ cargo fmt --manifest-path crates/Cargo.toml --all --check
 # Lints for the crate you changed
 cargo clippy --manifest-path crates/Cargo.toml -p <crate> --all-targets --locked -- -D warnings
 
-# ExplorerKitFFI names its engines: servo on macOS, system-webview on iOS
-cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --all-targets --locked -- -D warnings
+# ExplorerKitFFI names its engines: servo and system-webview on macOS, system-webview on iOS
+for features in servo system-webview servo,system-webview; do
+  cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --all-targets --locked -- -D warnings
+done
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
   cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features system-webview --target "$target" --all-targets --locked -- -D warnings
 done

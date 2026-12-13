@@ -43,7 +43,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
-| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in the engines its [engine features](#rust-engine-features) name; an engine not compiled in returns UNSUPPORTED. Today the `servo` build (macOS) runs Servo views and the `system-webview` build (iOS) runs system WebKit views through `IosViewHost`; the React Native macOS adapter uses it | React Native APIs or any stable ABI promise |
+| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in the engines its [engine features](#rust-engine-features) name; an engine not compiled in returns UNSUPPORTED. On macOS it drives `MacOsViewHost`, so one runtime can hold Servo and system WebKit views; on iOS it drives `IosViewHost`. The React Native macOS adapter uses its Servo views | React Native APIs or any stable ABI promise |
 | `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
@@ -79,9 +79,8 @@ On other targets, `system-webview` adds no host. Enable both `servo` and
 
 `explorerkit-ffi` takes the same two features, with none by default, and passes
 them to `explorerkit`. A build without an engine still creates runtimes and
-refuses every view as UNSUPPORTED. Its macOS boundary hosts only Servo for now,
-so `system-webview` there adds no view kind yet. Servo does not build for iOS,
-so `servo` there adds no engine.
+refuses every view as UNSUPPORTED. Servo does not build for iOS yet, so `servo`
+there adds no engine.
 
 These features replace the earlier per-platform names. When migrating a
 manifest, keep any separate `servo` opt-in, and add `servo` explicitly where

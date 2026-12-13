@@ -15,7 +15,7 @@
 #include <string>
 #include <thread>
 
-static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
 
 static std::atomic<int> gWakes{0};
 static std::atomic<int> gWakesOffMain{0};
