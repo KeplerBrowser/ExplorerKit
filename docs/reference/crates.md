@@ -63,8 +63,8 @@ not a semver-stable SDK yet.
 
 ## Rust engine features
 
-The `explorerkit` default feature set is empty. Enable `servo` for the Servo
-engine on supported targets. Enable `system-webview` for the system web view
+The `explorerkit` default feature set compiles in no engine. Enable `servo` for
+the Servo engine on supported targets. Enable `system-webview` for the system web view
 of your target.
 
 | Target | Host selected by `system-webview` |
@@ -77,8 +77,24 @@ of your target.
 On other targets, `system-webview` adds no host. Enable both `servo` and
 `system-webview` to build the two engines into one host on macOS and Linux.
 
-`explorerkit-ffi` takes the same two features, with none by default, and passes
-them to `explorerkit`. A build without an engine still creates runtimes and
+`private-api` is the one default feature. It compiles in calls to platform API
+that the platform does not publish. Today all of them are in the macOS system
+web view:
+
+| Gated by `private-api` | Without it |
+| --- | --- |
+| The [favicon](macos-system-webview.md#favicons) loading delegate | Views report no favicons |
+| The [popup hint](macos-system-webview.md#popups-and-new-windows) from `_wantsPopup` | `wants_popup` is `None`, as on Servo |
+| The Web Inspector's in-page tools in debug builds | Safari's Web Inspector still attaches |
+| [`webkit-automation`](macos-webkit-automation.md), which enables it | Not available |
+
+For a store-compliant build, set `default-features = false` on every
+dependency on `explorerkit` and name the engines. The API stays the same, and
+a debug build prints one line saying what is off. Cargo features add together,
+so one dependency that keeps the defaults turns `private-api` back on.
+
+`explorerkit-ffi` takes the two engine features and `private-api`, with none by
+default, and passes them to `explorerkit`. A build without an engine still creates runtimes and
 refuses every view as UNSUPPORTED. Servo does not build for iOS yet, so `servo`
 there adds no engine.
 

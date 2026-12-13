@@ -23,12 +23,16 @@ use explorerkit_embedder::{
 use explorerkit_host::{
     HostSurface, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceSize, SurfaceViewport,
 };
+#[cfg(all(feature = "system-webview", feature = "private-api"))]
+use objc2::{msg_send, sel};
 #[cfg(feature = "system-webview")]
-use objc2::{msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
+use objc2::{rc::Retained, MainThreadMarker, MainThreadOnly};
 #[cfg(feature = "system-webview")]
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
+#[cfg(all(feature = "system-webview", feature = "private-api"))]
+use objc2_foundation::NSObjectProtocol;
 #[cfg(feature = "system-webview")]
-use objc2_foundation::{NSObject, NSObjectProtocol, NSProcessInfo};
+use objc2_foundation::{NSObject, NSProcessInfo};
 use raw_window_handle::HasWindowHandle;
 #[cfg(feature = "system-webview")]
 use raw_window_handle::{HandleError, RawWindowHandle, WindowHandle};
@@ -40,7 +44,10 @@ use crate::{input::KeyboardEvent, surface::SurfaceHost};
 #[cfg(feature = "system-webview")]
 pub(in crate::webview) mod appkit;
 // macOS-only: WebKit's favicon loading delegate is a private interface.
+// Without `private-api` nothing feeds the module, and the shared WebKit core
+// still names its types.
 #[cfg(feature = "system-webview")]
+#[cfg_attr(not(feature = "private-api"), allow(dead_code, unused_imports))]
 pub(in crate::webview) mod favicon;
 #[cfg(feature = "system-webview")]
 mod snapshot;
@@ -283,7 +290,7 @@ impl Drop for SystemWebViewState {
         // delegate goes before the view, and the view before its container.
         drop(self.ui_registration.take());
         drop(self.core.navigation.take());
-        drop(self.icon_registration.take());
+        self.icon_registration = None;
         drop(self.core.observation.take());
         drop(self.core.webview.take());
         drop(self.container.take());
@@ -517,8 +524,14 @@ fn validate_destination(destination: &AppKitNewWebViewDestination) -> Result<(),
     Ok(())
 }
 
+// Without `private-api` the hint is unknown, as it is for a Servo view.
+#[cfg(all(feature = "system-webview", not(feature = "private-api")))]
+fn wants_popup(_features: &NSObject) -> Option<bool> {
+    None
+}
+
 // WebKit's private computed preference, never the optional explicit `_popup` token.
-#[cfg(feature = "system-webview")]
+#[cfg(all(feature = "system-webview", feature = "private-api"))]
 fn wants_popup(features: &NSObject) -> Option<bool> {
     if !features.respondsToSelector(sel!(_wantsPopup)) {
         return None;
@@ -2244,6 +2257,7 @@ mod tests {
     };
     use explorerkit_embedder::{JavaScriptEvaluationErrorKind, LoadStatusKind};
 
+    #[cfg(feature = "private-api")]
     objc2::define_class!(
         #[unsafe(super(NSObject))]
         #[ivars = bool]
@@ -2278,6 +2292,7 @@ mod tests {
         assert!(requested(&callbacks));
     }
 
+    #[cfg(feature = "private-api")]
     #[test]
     fn native_popup_preference_preserves_bool_and_missing_selector() {
         use objc2::AnyThread;

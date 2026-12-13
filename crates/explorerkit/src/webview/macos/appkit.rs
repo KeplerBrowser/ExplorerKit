@@ -17,7 +17,7 @@ use objc2::{
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSEvent, NSModalResponseOK, NSOpenPanel, NSResponder, NSView,
 };
-use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSString, NSURL};
+use objc2_foundation::{NSArray, NSObjectProtocol, NSRect, NSURL};
 use objc2_web_kit::{
     WKAudiovisualMediaTypes, WKOpenPanelParameters, WKWebView, WKWebViewConfiguration,
 };
@@ -200,13 +200,13 @@ fn configure(configuration: &WKWebViewConfiguration) {
         // Tab also moves focus to links (public since macOS 10.12.4).
         preferences.setTabFocusesLinks(true);
         // Web Inspector's in-page tools in debug builds only (private key).
-        #[cfg(debug_assertions)]
+        #[cfg(all(debug_assertions, feature = "private-api"))]
         {
             let yes = objc2_foundation::NSNumber::numberWithBool(true);
             let _: () = msg_send![
                 &*preferences,
                 setValue: &*yes,
-                forKey: &*NSString::from_str("developerExtrasEnabled")
+                forKey: &*objc2_foundation::NSString::from_str("developerExtrasEnabled")
             ];
         }
     }

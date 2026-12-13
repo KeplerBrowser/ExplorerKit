@@ -156,7 +156,8 @@ False does not promise a tab. The app chooses presentation. The same value
 reaches the destination provider and `PopupRequested` / `PopupCreated` receipts;
 JSON encodes it as `wantsPopup: true`, `false`, or `null`. Existing
 `window_features` geometry metadata is unchanged. Servo's current public
-delegate supplies no preference, so it remains `None`. See the
+delegate supplies no preference, so it remains `None`, as it does for a macOS
+system web view built without `private-api`. See the
 [macOS source and compatibility limits](../reference/macos-system-webview.md#popups-and-new-windows).
 
 On `Create`, ExplorerKit retains the original native child and registers an

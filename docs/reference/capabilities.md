@@ -225,7 +225,8 @@ replies/events without repairing the documented engine defects.
 - **Native Rust with Servo:** forwards Servo's decoded first frame and pixel
   format through `FaviconChanged`. Discovery and selection stay in Servo.
 - **Native Rust with macOS system WebKit:** document-load icons use a private
-  WebKit API and work only when that API is available. Post-load changes to an
+  WebKit API and work only when that API is available and the build has the
+  `private-api` feature. Post-load changes to an
   icon link are not reported; changing its `href` or inserting another icon
   link does not trigger native discovery on the tested WebKit version.
   PNG, ICO and guarded native SVG-to-PNG pixels are validated. SVG requires an

@@ -22,8 +22,10 @@ your host:
 | `webkit-automation` | System WebKit with opt-in native automation, without Servo |
 | `servo, system-webview` | Both |
 
-The default feature set is empty and provides the portable types and runtime,
-not a browser. WebKit itself comes from macOS. Cargo features add together:
+The default feature set compiles in no engine: it provides the portable types
+and runtime, not a browser. Its one feature, `private-api`, is what favicons
+and the popup hint below need; see
+[Rust engine features](crates.md#rust-engine-features) for a build without it. WebKit itself comes from macOS. Cargo features add together:
 another dependency enabling Servo brings it into the same build. Check the
 actual app's dependency graph rather than a workspace build that also selects
 Servo-backed Android or React Native hosts. For the names these features
@@ -394,8 +396,8 @@ The app owns the slot, window, layout, and selection.
 
 On SystemWebView, `wants_popup` comes from WebKit's private
 `WKWindowFeatures._wantsPopup` computed preference, guarded at runtime with
-`respondsToSelector:`. An unavailable selector yields `None`; a known false
-stays `Some(false)`. This is distinct from WebKit's explicit `_popup` token.
+`respondsToSelector:`. An unavailable selector, or a build without
+`private-api`, yields `None`; a known false stays `Some(false)`. This is distinct from WebKit's explicit `_popup` token.
 Private API can change or disappear with an OS update; the availability guard
 does not make it public API. This
 mapping covers only this macOS backend and does not choose presentation.
@@ -438,8 +440,9 @@ view whose icon you display. Touch icons are ignored; ExplorerKit adds no
 downloader, animation playback, public candidate list, or app icon cache.
 
 The adapter uses WebKit's private icon-loading delegate alongside ExplorerKit's
-navigation and UI delegates. If the private selector is unavailable, the view
-continues working and emits no favicon events. See
+navigation and UI delegates. If the private selector is unavailable, or the
+build leaves out `private-api`, the view continues working and emits no
+favicon events. See
 [capability limits](capabilities.md#favicons) before depending on this behavior.
 
 For each committed document, the first standard icon decision starts one

@@ -33,7 +33,11 @@ path = "examples/webkit-automation/main.rs"
 required-features = ["webkit-automation"]
 
 [features]
-default = []
+default = ["private-api"]
+# Calls to platform API the platform does not publish. Leave it out for a
+# store-compliant build: what it gates becomes a no-op. Today that is the
+# macOS system web view's favicons and popup hint, and `webkit-automation`.
+private-api = []
 # The platform's own web view: WebKit on macOS and iOS, WebKitGTK on Linux,
 # WebView2 on Windows. Every dependency below sits in a target-specific
 # table, so a build only gets the ones for its target.
@@ -74,6 +78,7 @@ system-webview = [
 ]
 webkit-automation = [
     "system-webview",
+    "private-api",
     "objc2-web-kit/WKUserContentController",
     "objc2-web-kit/WKScriptMessage",
     "objc2-web-kit/WKScriptMessageHandler",
