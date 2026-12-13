@@ -292,11 +292,10 @@ pub trait SurfaceDelegate {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "macos"))]
 mod tests {
     use super::*;
 
-    #[cfg(target_os = "macos")]
     #[test]
     fn exportable_offscreen_uses_the_offscreen_mode_without_a_native_parent() {
         let offscreen = OffscreenSurface::exportable();
