@@ -129,7 +129,7 @@ publishing any of them, ship the license notices of everything inside, and say
 where the source of MPL-2.0 code such as Servo can be found. The `servo` (macOS)
 and `system-webview` (iOS) `ExplorerKitFFI.xcframework` builds each write an SPDX
 software bill of materials of their own Cargo graph
-(`distribution/macos/create-sbom.mjs`).
+(`distribution/apple/create-sbom.mjs`).
 
 ExplorerKit is an independent project. It is not made, endorsed, or supported by
 the Servo project or Linux Foundation Europe, which hosts Servo. When you

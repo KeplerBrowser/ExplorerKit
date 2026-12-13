@@ -61,14 +61,14 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   const artifactBuilder = readFileSync(
     new URL(
-      '../../../../distribution/macos/build-xcframework.sh',
+      '../../../../distribution/apple/build-xcframework.sh',
       import.meta.url
     ),
     'utf8'
   );
   const binaryPodspec = readFileSync(
     new URL(
-      '../../../../distribution/macos/ExplorerKitMacOSBinary.podspec.template',
+      '../../../../distribution/apple/ExplorerKitMacOSBinary.podspec.template',
       import.meta.url
     ),
     'utf8'
@@ -82,7 +82,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
   );
   const workflow = readFileSync(
     new URL(
-      '../../../../.github/workflows/macos-xcframework.yml',
+      '../../../../.github/workflows/apple-xcframework.yml',
       import.meta.url
     ),
     'utf8'
@@ -296,7 +296,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
     'if [ "${EXPLORERKIT_FRAMEWORK_ONLY:-0}" = "1" ]'
   );
   expect(artifactBuilder).not.toMatch(/\brm\s+-/);
-  expect(artifactBuilder).toContain('xcrun clang');
+  expect(artifactBuilder).toContain('xcrun --sdk "${sdk_name}" clang');
   expect(artifactBuilder).toContain('-dynamiclib');
   expect(artifactBuilder).toContain(
     '@rpath/ExplorerKitFFI.framework/Versions/A/ExplorerKitFFI'
@@ -456,7 +456,7 @@ test('macOS artifact builder rejects whitespace before launching Cargo', () => {
   const physicalErrorOutput = join(temporaryRoot, 'physical-stderr');
   const artifactBuilder = fileURLToPath(
     new URL(
-      '../../../../distribution/macos/build-xcframework.sh',
+      '../../../../distribution/apple/build-xcframework.sh',
       import.meta.url
     )
   );
@@ -470,7 +470,7 @@ test('macOS artifact builder rejects whitespace before launching Cargo', () => {
       [
         'bash',
         '-c',
-        'bash "$1" 2> "$2"',
+        'bash "$1" servo 2> "$2"',
         'explorerkit-macos-path-preflight',
         artifactBuilder,
         errorOutput,
@@ -499,7 +499,7 @@ test('macOS artifact builder rejects whitespace before launching Cargo', () => {
       [
         'bash',
         '-c',
-        'bash "$1" 2> "$2"',
+        'bash "$1" servo 2> "$2"',
         'explorerkit-macos-physical-path-preflight',
         artifactBuilder,
         physicalErrorOutput,
@@ -537,7 +537,7 @@ test('macOS artifact builder exports a physical Cargo target path', () => {
   const artifactDirectory = join(temporaryRoot, '.explorerkit-source');
   const artifactBuilder = fileURLToPath(
     new URL(
-      '../../../../distribution/macos/build-xcframework.sh',
+      '../../../../distribution/apple/build-xcframework.sh',
       import.meta.url
     )
   );
@@ -560,7 +560,7 @@ exit 99
     );
     chmodSync(cargo, 0o755);
 
-    const result = Bun.spawnSync(['bash', artifactBuilder], {
+    const result = Bun.spawnSync(['bash', artifactBuilder, 'servo'], {
       cwd: temporaryRoot,
       env: {
         ...process.env,
@@ -595,7 +595,7 @@ test('macOS source preparation stages one owned framework per clean source ident
     'packages',
     'react-native-explorerkit'
   );
-  const builderDirectory = join(sourceRoot, 'distribution', 'macos');
+  const builderDirectory = join(sourceRoot, 'distribution', 'apple');
   const builder = join(builderDirectory, 'build-xcframework.sh');
   const builderLog = join(temporaryRoot, 'builder.log');
   const workspaceLog = join(temporaryRoot, 'workspace.log');
@@ -710,6 +710,7 @@ test('macOS source preparation stages one owned framework per clean source ident
       builder,
       `#!/bin/bash
 set -euo pipefail
+test "$1" = servo
 workspace="\${CARGO_TARGET_DIR%/cargo-target}"
 test "$(cat "\${workspace}/.explorerkit-source-owner")" = "react-native-explorerkit:macos-source:v1"
 test -s "\${workspace}/.explorerkit-source-pid"
@@ -720,7 +721,7 @@ case "\${EXPLORERKIT_ARTIFACT_DIR}" in
   *) exit 43 ;;
 esac
 mkdir -p "\${CARGO_TARGET_DIR}/proof"
-framework="\${EXPLORERKIT_ARTIFACT_DIR}/stage/ExplorerKitFFI.xcframework"
+framework="\${EXPLORERKIT_ARTIFACT_DIR}/ExplorerKitFFI.xcframework"
 mkdir -p "\${framework}"
 printf 'partial\\n' > "\${EXPLORERKIT_ARTIFACT_DIR}/partial"
 if [ -f fail-build ]; then
@@ -765,7 +766,7 @@ ln -s Info.plist "\${framework}/Current"
     const dirtyTracked = runPreparer();
     expect(dirtyTracked.success).toBe(false);
     expect(builderRuns()).toBe(1);
-    runGit('checkout', '--', 'distribution/macos/build-xcframework.sh');
+    runGit('checkout', '--', 'distribution/apple/build-xcframework.sh');
 
     const untrackedBuildInput = join(
       sourceRoot,

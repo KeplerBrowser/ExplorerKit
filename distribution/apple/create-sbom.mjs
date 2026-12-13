@@ -141,7 +141,7 @@ const document = {
   documentNamespace: `https://github.com/KeplerBrowser/ExplorerKit/sbom/${frameworkName.toLowerCase()}/${version}/${slicesSha256}`,
   creationInfo: {
     created,
-    creators: ['Tool: ExplorerKit distribution/macos/create-sbom.mjs'],
+    creators: ['Tool: ExplorerKit distribution/apple/create-sbom.mjs'],
   },
   packages: [
     {
@@ -190,7 +190,7 @@ const document = {
   annotations: slices.map((slice) => ({
     annotationDate: created,
     annotationType: 'OTHER',
-    annotator: 'Tool: ExplorerKit distribution/macos/create-sbom.mjs',
+    annotator: 'Tool: ExplorerKit distribution/apple/create-sbom.mjs',
     comment: `${slice.identifier} framework binary: SHA256 ${slice.sha256}, ${slice.size} bytes`,
   })),
 };

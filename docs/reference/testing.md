@@ -827,7 +827,8 @@ framework slices `ios-arm64` and `ios-arm64_x86_64-simulator`, minimum iOS
 15.1, with no Servo in the dependency tree. Each slice must export exactly the
 twelve header functions on every architecture, link only system frameworks and
 `/usr/lib`, report its platform and minimum OS through `vtool`, keep no local
-paths after stripping, sign ad hoc, and match its dSYM, which the XCFramework
+paths after stripping, sign (ad hoc unless `EXPLORERKIT_CODESIGN_IDENTITY` names an
+identity), and match its dSYM, which the XCFramework
 carries. The SBOM covers the iOS Cargo graph only, and the header's SHA-256 is
 in the evidence. With `EXPLORERKIT_IOS_SIMULATOR` set to a booted simulator,
 the script runs the [ExplorerKitFFI (iOS)](#explorerkitffi-ios) simulator check

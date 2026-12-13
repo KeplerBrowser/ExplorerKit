@@ -31,10 +31,10 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run --cwd packages/react-native-explorerkit typecheck
       - run: bun run --cwd packages/react-native-explorerkit prepare
-      - run: bun test packages/react-native-explorerkit/src/__tests__ distribution/macos/create-sbom.test.mjs
-      - run: bash -n distribution/macos/build-xcframework.sh
+      - run: bun test packages/react-native-explorerkit/src/__tests__ distribution/apple/create-sbom.test.mjs
+      - run: bash -n distribution/apple/build-xcframework.sh
       - run: ruby -c packages/react-native-explorerkit/ExplorerKit.podspec
-      - run: ruby -c distribution/macos/ExplorerKitMacOSBinary.podspec.template
+      - run: ruby -c distribution/apple/ExplorerKitMacOSBinary.podspec.template
       - run: cargo fmt --manifest-path crates/Cargo.toml --all --check
       - run: cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --all-targets --locked -- -D warnings
       - run: RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --no-deps --locked
@@ -49,13 +49,13 @@ jobs:
         run: |
           cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --all-targets --locked -- -D warnings
           cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
-      - run: distribution/macos/build-xcframework.sh
+      - run: distribution/apple/build-xcframework.sh servo
         env:
           EXPLORERKIT_ARTIFACT_DIR: /private/tmp/explorerkit-macos
       - uses: actions/attest@36051bcae73b7c2a8a6945a48cbf80953c6baa35 # v4
         with:
           subject-path: |
-            /private/tmp/explorerkit-macos/ExplorerKit-macos-*.zip
+            /private/tmp/explorerkit-macos/ExplorerKit-apple-servo-*.zip
             /private/tmp/explorerkit-macos/ExplorerKit.spdx.json
             /private/tmp/explorerkit-macos/ExplorerKitMacOSBinary.podspec
             /private/tmp/explorerkit-macos/SHA256SUMS
@@ -65,7 +65,7 @@ jobs:
         with:
           name: ExplorerKit-macOS
           path: |
-            /private/tmp/explorerkit-macos/ExplorerKit-macos-*.zip
+            /private/tmp/explorerkit-macos/ExplorerKit-apple-servo-*.zip
             /private/tmp/explorerkit-macos/ExplorerKit.spdx.json
             /private/tmp/explorerkit-macos/ExplorerKitMacOSBinary.podspec
             /private/tmp/explorerkit-macos/SHA256SUMS
