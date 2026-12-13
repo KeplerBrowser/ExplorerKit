@@ -35,7 +35,8 @@ required-features = ["webkit-automation"]
 [features]
 default = []
 # The platform's own web view: WebKit on Apple, WebKitGTK on Linux, WebView2
-# on Windows. Each dependency below belongs to one target's table.
+# on Windows. Every dependency below sits in a target-specific table, so a
+# build only gets the ones for its target.
 system-webview = [
     "dep:base64",
     "dep:block2",
