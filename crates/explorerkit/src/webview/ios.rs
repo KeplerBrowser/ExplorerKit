@@ -4,9 +4,10 @@
 //! Every view is a system `WKWebView`. The shared Apple core in `apple`
 //! keeps the macOS system view's callbacks, navigation policy, page dialogs,
 //! JavaScript evaluation and commands; `uikit` places the view. The views
-//! share one process pool and the app's named website data store from iOS 17.
-//! Before iOS 17 WebKit has no named stores, so the views use the default
-//! persistent store and the identifier is unused.
+//! share one process pool and the host's [`WebKitDataStore`]: WebKit's default
+//! store, or the app's named store from iOS 17. Before iOS 17 WebKit has no
+//! named stores, so the views use the default persistent store and the
+//! identifier is unused.
 //!
 //! Site data, favicons, snapshots, automation, forwarded input and
 //! page-created views are unavailable. A page's new-window request is
@@ -31,7 +32,7 @@ use super::apple::{
     ui_delegate::{self, DelegateView},
     NativeView, SystemCallbackSink, SystemCallbacks, SystemViewState,
 };
-pub use super::data_store::WebKitDataStoreIdentifier;
+pub use super::data_store::{WebKitDataStore, WebKitDataStoreIdentifier};
 use crate::{
     events::PopupRequestPolicy,
     host::{Host, HostError, WebViewRegistrar},
@@ -50,7 +51,7 @@ type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
 pub struct IosViewHost {
     main_thread: MainThreadMarker,
     parent_for_surface: Box<SurfaceParent>,
-    data_store: WebKitDataStoreIdentifier,
+    data_store: WebKitDataStore,
     system_user_agent: super::UserAgent,
     callbacks: Rc<RefCell<SystemCallbacks>>,
     context: Option<SystemWebViewContext>,
@@ -85,11 +86,12 @@ impl IosViewHost {
     ///
     /// `parent_for_surface` returns the app's `UIView` for a surface as a
     /// UIKit window handle; the host holds it while the view is attached.
-    /// `data_store` names the views' website data store from iOS 17. `wake`
+    /// `data_store` chooses the views' website data store; a
+    /// [`WebKitDataStoreIdentifier`] can be passed directly for a named store. `wake`
     /// asks the app to pump the Runtime after a native callback.
     pub fn new(
         parent_for_surface: impl Fn(&HostSurface) -> Option<Rc<dyn HasWindowHandle>> + 'static,
-        data_store: WebKitDataStoreIdentifier,
+        data_store: impl Into<WebKitDataStore>,
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Result<Self, HostError> {
         let main_thread = MainThreadMarker::new()
@@ -97,7 +99,7 @@ impl IosViewHost {
         Ok(Self {
             main_thread,
             parent_for_surface: Box::new(parent_for_surface),
-            data_store,
+            data_store: data_store.into(),
             system_user_agent: Default::default(),
             callbacks: Rc::new(RefCell::new(SystemCallbacks::new(Arc::new(wake)))),
             context: None,
@@ -171,7 +173,7 @@ impl IosViewHost {
         parent: &UIView,
         viewport: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
-        let configuration = apple::new_configuration(&self.context, self.data_store.0, None)?;
+        let configuration = apple::new_configuration(&self.context, self.data_store, None)?;
         let custom = apple::configure_user_agent(&configuration, &self.system_user_agent)?;
         let native = uikit::SystemView::new(parent, viewport, &configuration, self.main_thread);
         if let Some(custom) = custom {

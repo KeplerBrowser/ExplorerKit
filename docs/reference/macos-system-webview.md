@@ -80,7 +80,7 @@ signatures in a WebKit-only build. System views do not emit those frames or
 gain offscreen rendering. The Servo-specific `SurfaceHost` and crypto-provider
 helpers still require `servo`; code using them must keep that feature or adapt
 its explicit backend choice. `SurfaceHostOptions::with_config_directory` only
-configures Servo, while `WebKitDataStoreIdentifier` only configures WebKit.
+configures Servo, while `WebKitDataStore` only configures WebKit.
 
 An app can forward its own build flags to `explorerkit/servo` and
 `explorerkit/system-webview`. Dependency flags do not automatically become
@@ -95,7 +95,7 @@ Omit the setting or pass `UserAgent::default()` to keep WebKit's default.
 ```rust
 use explorerkit::webview::UserAgent;
 
-let options = MacOsViewHostOptions::new(surface_host_options, WebKitDataStoreIdentifier(store_id))
+let options = MacOsViewHostOptions::new(surface_host_options, WebKitDataStore::Default)
     .with_system_user_agent(UserAgent::default().append("Example/1.0"));
 ```
 
@@ -146,8 +146,12 @@ and [navigator.userAgent](https://html.spec.whatwg.org/multipage/system-state.ht
   [native WebDriver connection](macos-webkit-automation.md). The driver
   shares each view's pending page dialog with the app. The host owns
   eligibility, helper processes and presentation.
-- **Storage.** System views default to the store named by the host's
-  `WebKitDataStoreIdentifier`. A root can select its own store with
+- **Storage.** System views default to the host's `WebKitDataStore`.
+  `WebKitDataStore::Default` is WebKit's default persistent store, which every
+  WebKit view in the app shares, a plain `WKWebView` included. Site-data
+  transfer is unavailable for it because WebKit gives it no identifier.
+  `WebKitDataStore::Identified` names the app's own store. A root can select
+  its own store with
   `runtime.webview(session).options(options).website_store(id).create()`.
   Reuse the identifier to keep cookies, local storage, and IndexedDB across launches. Servo and WebKit use separate stores. Apps can use
   [explicit site-data transfer](site-data.md) for selected cookies and

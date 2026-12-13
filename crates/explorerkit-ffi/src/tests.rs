@@ -1009,14 +1009,35 @@ fn preflight_rejections_leave_the_view_usable() {
         status(unsafe { create_view::<TestHost>(fixture.runtime, 0, &mut out) }),
         Status::InvalidArgument
     );
+}
+
+#[test]
+fn a_null_store_id_selects_the_default_store_and_hosts_system_views() {
+    let mut runtime = 0;
+    let mut received = Some([0x42; 16]);
     assert_eq!(
         status(unsafe {
-            create_runtime(None, ptr::null_mut(), ptr::null(), &mut out, |_, _, _| {
-                Ok(TestHost(Rc::default()))
-            })
+            create_runtime(
+                None,
+                ptr::null_mut(),
+                ptr::null(),
+                &mut runtime,
+                |_, _, store| {
+                    received = store;
+                    Ok(TestHost(Rc::default()))
+                },
+            )
         }),
-        Status::InvalidArgument
+        Status::Ok
     );
+    assert_eq!(received, None);
+    let mut view = 0;
+    assert_eq!(
+        status(unsafe { create_view::<TestHost>(runtime, ENGINE_SYSTEM_WEBVIEW, &mut view) }),
+        Status::Ok
+    );
+    assert_ne!(view, 0);
+    assert_eq!(status(destroy_runtime::<TestHost>(runtime)), Status::Ok);
 }
 
 #[test]

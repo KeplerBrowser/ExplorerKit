@@ -13,7 +13,7 @@
 #include <thread>
 #include <utility>
 
-static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 3);
 
 @interface ExplorerKitLifecycleView : NSView
 @end
@@ -608,6 +608,34 @@ bool run_system_view(NSView *child) {
                        EXPLORERKIT_FFI_OK);
 }
 
+// A system view on WebKit's default store, selected by a NULL store_id.
+bool run_default_store_view(NSView *child) {
+  current_case = "default-store-view";
+  ExplorerKitFFIRuntime runtime = 0;
+  ExplorerKitFFIView view = 0;
+  NSString *page =
+      @"data:text/html,%3Ctitle%3EDefault%3C/title%3Edefault-store-view";
+  const ExplorerKitFFIViewport viewport{0, 0, 640, 480, 2.0F};
+  return expect_status("create a default-store runtime",
+                       explorerkit_ffi_runtime_create(wake_callback, nullptr,
+                                                      nullptr, &runtime),
+                       EXPLORERKIT_FFI_OK) &&
+         create_view(runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &view) &&
+         expect_status("default-store attach",
+                       explorerkit_ffi_view_attach(
+                           view, (__bridge void *)child, viewport),
+                       EXPLORERKIT_FFI_OK) &&
+         load(view, page) && await_url(runtime, view, page) &&
+         await_title(runtime, view, @"Default") &&
+         expect_status("default-store detach",
+                       explorerkit_ffi_view_detach(view), EXPLORERKIT_FFI_OK) &&
+         expect_status("default-store destroy",
+                       explorerkit_ffi_view_destroy(view), EXPLORERKIT_FFI_OK) &&
+         expect_status("default-store runtime destroy",
+                       explorerkit_ffi_runtime_destroy(runtime),
+                       EXPLORERKIT_FFI_OK);
+}
+
 // A Servo view and a system view in one runtime, then a second runtime with a
 // system view beside the runtime that owns Servo.
 bool run_mixed_views(NSView *first_parent, NSView *second_parent) {
@@ -731,7 +759,9 @@ int main(int argc, char **argv) {
       bool passed = run_lifecycle(child) && run_two_views(child, sibling);
 #if EXPLORERKIT_TEST_SYSTEM_WEBVIEW
       pending_events = [NSMutableArray array];
-      passed = passed && run_system_view(child) && run_mixed_views(child, sibling);
+      passed = passed && run_system_view(child) &&
+               run_default_store_view(child) &&
+               run_mixed_views(child, sibling);
 #endif
       [sibling removeFromSuperview];
       [child removeFromSuperview];

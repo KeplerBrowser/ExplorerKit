@@ -18,10 +18,10 @@
 
 #import "ExplorerKitHandleDestroy.h"
 
-// Written against contract 2. A framework built with system-webview can also
+// Written against contract 3. A framework built with system-webview can also
 // host system web views; this adapter creates only Servo views, so its
 // runtime's all-zero store id, which WebKit reserves, never reaches WebKit.
-static_assert(EXPLORERKIT_FFI_CONTRACT == 2, "ExplorerView.mm targets ExplorerKitFFI contract 2");
+static_assert(EXPLORERKIT_FFI_CONTRACT == 3, "ExplorerView.mm targets ExplorerKitFFI contract 3");
 
 using namespace facebook::react;
 

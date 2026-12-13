@@ -15,7 +15,7 @@
  * the ABI or to documented semantics, so an adapter that asserts the value it
  * was written against stops compiling instead of misbehaving.
  */
-#define EXPLORERKIT_FFI_CONTRACT 2
+#define EXPLORERKIT_FFI_CONTRACT 3
 
 #ifdef __cplusplus
 extern "C" {
@@ -184,14 +184,16 @@ typedef struct ExplorerKitFFIInput {
 } ExplorerKitFFIInput;
 
 /*
- * Creates a runtime. store_id names 16 bytes of website-data store identity.
- * Servo views ignore it. It names the system web views' WebKit data store on
- * macOS and on iOS 17 and later; before iOS 17 they use the default persistent
- * store. Any 16 bytes are accepted, but WebKit reserves the all-zero and
- * 00...01 identifiers: on macOS a runtime created with one hosts only Servo
- * views (see explorerkit_ffi_view_create), and on iOS 17 and later its system
- * web views fail at attach with VIEW_FAILED. wake may be NULL. Writes 0 to
- * *out_runtime on failure.
+ * Creates a runtime. store_id chooses the system web views' WebKit website
+ * data store; Servo views ignore it. NULL selects WebKit's default persistent
+ * store, which every WebKit view in the app shares; site-data capture is
+ * unavailable for it. Otherwise store_id names 16 bytes of store identity: the
+ * app's named store on macOS and on iOS 17 and later. Before iOS 17 those views
+ * use the default persistent store. Any 16 bytes are accepted, but WebKit
+ * reserves the all-zero and 00...01 identifiers: on macOS a runtime created
+ * with one hosts only Servo views (see explorerkit_ffi_view_create), and on
+ * iOS 17 and later its system web views fail at attach with VIEW_FAILED. wake
+ * may be NULL. Writes 0 to *out_runtime on failure.
  */
 ExplorerKitFFIStatus explorerkit_ffi_runtime_create(
     ExplorerKitFFIWakeCallback wake, void *context, const uint8_t store_id[16],
@@ -245,7 +247,7 @@ size_t explorerkit_ffi_copy_last_error(char *buffer, size_t capacity);
  * Creates a detached view. There is no default engine. Writes 0 to *out_view
  * on failure. An unknown engine returns INVALID_ARGUMENT, then an engine not
  * compiled into the build UNSUPPORTED. On macOS a system web view in a runtime
- * whose store_id WebKit reserves returns INVALID_ARGUMENT.
+ * whose non-NULL store_id WebKit reserves returns INVALID_ARGUMENT.
  */
 ExplorerKitFFIStatus explorerkit_ffi_view_create(ExplorerKitFFIRuntime runtime,
                                                  ExplorerKitFFIEngine engine,

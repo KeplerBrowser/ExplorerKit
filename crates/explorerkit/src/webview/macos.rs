@@ -72,7 +72,7 @@ use objc2_web_kit::{
     WKWindowFeatures,
 };
 
-pub use super::data_store::WebKitDataStoreIdentifier;
+pub use super::data_store::{WebKitDataStore, WebKitDataStoreIdentifier};
 
 /// macOS engine view selected when a runtime view is created.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -157,7 +157,7 @@ impl MacOsWebViewOptions {
 /// Construction options for [`MacOsViewHost`].
 pub struct MacOsViewHostOptions {
     surface_host: SurfaceHostOptions,
-    webkit_data_store_identifier: WebKitDataStoreIdentifier,
+    webkit_data_store: WebKitDataStore,
     #[cfg(feature = "system-webview")]
     system_user_agent: super::UserAgent,
     new_webview_destination_handler: Option<Rc<NewWebViewDestinationHandler>>,
@@ -200,14 +200,16 @@ impl AppKitNewWebViewDestination {
 }
 
 impl MacOsViewHostOptions {
-    /// Combines the existing Servo surface-host inputs with a WebKit-only store identity.
+    /// Combines the Servo surface-host inputs with the website-data store for
+    /// system views. Servo views ignore the store. A
+    /// [`WebKitDataStoreIdentifier`] can be passed directly for a named store.
     pub fn new(
         surface_host: SurfaceHostOptions,
-        webkit_data_store_identifier: WebKitDataStoreIdentifier,
+        webkit_data_store: impl Into<WebKitDataStore>,
     ) -> Self {
         Self {
             surface_host,
-            webkit_data_store_identifier,
+            webkit_data_store: webkit_data_store.into(),
             #[cfg(feature = "system-webview")]
             system_user_agent: Default::default(),
             new_webview_destination_handler: None,
@@ -271,7 +273,7 @@ enum MacOsView {
 /// A system view's state: the AppKit shell's own, around the shared core.
 #[cfg(feature = "system-webview")]
 struct SystemWebViewState {
-    store_identifier: WebKitDataStoreIdentifier,
+    data_store: WebKitDataStore,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
     ui_registration: Option<ui_delegate::Registration>,
     #[cfg(test)]
@@ -300,9 +302,9 @@ impl Drop for SystemWebViewState {
 
 #[cfg(feature = "system-webview")]
 impl SystemWebViewState {
-    fn new(generation: u64, store_identifier: WebKitDataStoreIdentifier) -> Self {
+    fn new(generation: u64, data_store: WebKitDataStore) -> Self {
         Self {
-            store_identifier,
+            data_store,
             inactive_scheduling_policy: None,
             ui_registration: None,
             #[cfg(test)]
@@ -335,7 +337,7 @@ impl SystemWebViewState {
 #[derive(Clone)]
 #[cfg(feature = "system-webview")]
 pub(in crate::webview) struct SystemNewWebView {
-    store_identifier: WebKitDataStoreIdentifier,
+    data_store: WebKitDataStore,
     pending: Weak<SystemChildViews>,
     destination: Option<Rc<NewWebViewDestinationHandler>>,
     handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
@@ -395,7 +397,7 @@ impl SystemNewWebView {
         if configuration::named_stores_available() {
             // SAFETY: WebKit supplies this configuration on the main thread.
             let identifier = unsafe { configuration.websiteDataStore().identifier() };
-            if identifier.as_ref().map(|id| id.as_bytes()) != Some(self.store_identifier.0) {
+            if identifier.as_ref().map(|id| id.as_bytes()) != self.data_store.native_identifier() {
                 return Err(HostError::new(
                     "WebKit supplied a different website store for the child",
                 ));
@@ -427,7 +429,7 @@ impl SystemNewWebView {
                 automation::native::configure(configuration, true);
             }
         }
-        let mut state = Box::new(SystemWebViewState::new(1, self.store_identifier));
+        let mut state = Box::new(SystemWebViewState::new(1, self.data_store));
         *state.handler.borrow_mut() = Some(handler);
         let target = DelegateView {
             source: child,
@@ -436,7 +438,7 @@ impl SystemNewWebView {
             next_request: Rc::default(),
         };
         let children = Self {
-            store_identifier: self.store_identifier,
+            data_store: self.data_store,
             pending: self.pending.clone(),
             destination: self.destination.clone(),
             handler: state.handler.clone(),
@@ -553,7 +555,7 @@ pub struct MacOsViewHost<S> {
     #[cfg(not(feature = "servo"))]
     services: S,
     #[cfg(feature = "system-webview")]
-    webkit_data_store_identifier: WebKitDataStoreIdentifier,
+    webkit_data_store: WebKitDataStore,
     #[cfg(feature = "system-webview")]
     system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, MacOsView>,
@@ -586,7 +588,7 @@ impl<S> MacOsViewHost<S> {
         };
         #[cfg(not(feature = "system-webview"))]
         let _ = (
-            options.webkit_data_store_identifier,
+            options.webkit_data_store,
             options.new_webview_destination_handler,
         );
         #[cfg(feature = "system-webview")]
@@ -601,7 +603,7 @@ impl<S> MacOsViewHost<S> {
             #[cfg(not(feature = "servo"))]
             services,
             #[cfg(feature = "system-webview")]
-            webkit_data_store_identifier: options.webkit_data_store_identifier,
+            webkit_data_store: options.webkit_data_store,
             #[cfg(feature = "system-webview")]
             system_user_agent: options.system_user_agent,
             views: HashMap::new(),
@@ -896,9 +898,9 @@ where
                     if store.is_some() && !configuration::named_stores_available() {
                         return Err(HostError::site_data(SiteDataErrorKind::Unavailable));
                     }
-                    let store_identifier = store
-                        .map(|id| WebKitDataStoreIdentifier(id.into_bytes()))
-                        .unwrap_or(self.webkit_data_store_identifier);
+                    let data_store = store
+                        .map(|id| WebKitDataStoreIdentifier(id.into_bytes()).into())
+                        .unwrap_or(self.webkit_data_store);
                     let generation = self.next_generation();
                     let sink =
                         SystemCallbackSink::register(self.callbacks.clone(), webview, generation);
@@ -907,7 +909,7 @@ where
                         .initialize_view(&sink, options.webkit_automation);
                     #[cfg(not(feature = "webkit-automation"))]
                     let _ = sink;
-                    let mut state = SystemWebViewState::new(generation, store_identifier);
+                    let mut state = SystemWebViewState::new(generation, data_store);
                     state.inactive_scheduling_policy = options.webkit_inactive_scheduling_policy;
                     self.views
                         .insert(webview, MacOsView::System(Box::new(state)));
@@ -932,7 +934,10 @@ where
             #[cfg(feature = "servo")]
             Some(MacOsView::Servo) => self.servo.site_data_scope(view),
             #[cfg(feature = "system-webview")]
-            Some(MacOsView::System(_)) if configuration::named_stores_available() => {
+            Some(MacOsView::System(state))
+                if configuration::named_stores_available()
+                    && state.data_store.native_identifier().is_some() =>
+            {
                 Ok(SiteDataScope::HostStore)
             }
             #[cfg(feature = "system-webview")]
@@ -970,7 +975,13 @@ where
                 .webview
                 .as_ref()
                 .ok_or_else(|| SiteDataError::admission(SiteDataErrorKind::NotReady))?;
-            let store = configuration::selected_store(&native.webview(), state.store_identifier.0)
+            // WebKit gives the default store no identifier to capture by.
+            let store = state
+                .data_store
+                .native_identifier()
+                .and_then(|expected| {
+                    configuration::selected_store(&native.webview(), Some(expected))
+                })
                 .ok_or_else(|| SiteDataError::admission(SiteDataErrorKind::Unavailable))?;
             let wake = self.callbacks.borrow().wake.clone();
             let (operation, capture) = site_data::Capture::new(store, selection, wake);
@@ -1896,7 +1907,7 @@ fn attach_system_view<S>(
 where
     S: AppKitViewDelegate + for<'a> SurfaceDelegate<Frame<'a> = SurfaceFrame<'a>>,
 {
-    let (generation, has_native_view, inactive_scheduling_policy, data_store_identifier) = {
+    let (generation, has_native_view, inactive_scheduling_policy, data_store) = {
         let state = system_state_mut(&mut host.views, webview)?;
         if state.core.viewport.is_some() {
             return Err(HostError::new(format!(
@@ -1908,7 +1919,7 @@ where
             state.core.generation,
             state.core.webview.is_some(),
             state.inactive_scheduling_policy,
-            state.store_identifier,
+            state.data_store,
         )
     };
     let sink = host.system_sink(webview, generation);
@@ -1919,7 +1930,7 @@ where
         next_request: Rc::default(),
     };
     let children = SystemNewWebView {
-        store_identifier: data_store_identifier,
+        data_store,
         pending: Rc::downgrade(&host.pending_children),
         destination: host.new_webview_destination_handler.clone(),
         handler: system_state_mut(&mut host.views, webview)?.handler.clone(),
@@ -1985,7 +1996,7 @@ where
     let built = build_system_webview(
         &container,
         viewport,
-        data_store_identifier,
+        data_store,
         sink.clone(),
         &mut host.system_context,
         inactive_scheduling_policy,
@@ -2045,7 +2056,7 @@ where
 fn build_system_webview(
     container: &AppKitContainer,
     viewport: SurfaceViewport,
-    data_store_identifier: WebKitDataStoreIdentifier,
+    data_store: WebKitDataStore,
     sink: SystemCallbackSink,
     context: &mut Option<SystemWebViewContext>,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
@@ -2057,7 +2068,7 @@ fn build_system_webview(
     let _ = sink;
     let configuration = apple::new_configuration(
         context,
-        data_store_identifier.0,
+        data_store,
         inactive_scheduling_policy.map(|policy| match policy {
             WebKitInactiveSchedulingPolicy::None => WKInactiveSchedulingPolicy::None,
             WebKitInactiveSchedulingPolicy::Throttle => WKInactiveSchedulingPolicy::Throttle,
@@ -2075,7 +2086,8 @@ fn build_system_webview(
         unsafe { native.webview().setCustomUserAgent(Some(&custom)) };
     }
     if configuration::named_stores_available()
-        && configuration::selected_store(&native.webview(), data_store_identifier.0).is_none()
+        && configuration::selected_store(&native.webview(), data_store.native_identifier())
+            .is_none()
     {
         return Err(HostError::new(
             "WebKit did not bind the requested website store",
@@ -2698,10 +2710,7 @@ mod tests {
         SystemCallbackSink::register(host.callbacks.clone(), child, 1);
         host.pending_children.borrow_mut().insert(
             child,
-            Box::new(SystemWebViewState::new(
-                1,
-                host.webkit_data_store_identifier,
-            )),
+            Box::new(SystemWebViewState::new(1, host.webkit_data_store)),
         );
         registration.commit_with_surface(
             PopupCreated {
