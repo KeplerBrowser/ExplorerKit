@@ -73,7 +73,7 @@ cargo fmt --manifest-path crates/Cargo.toml --all --check
 cargo clippy --manifest-path crates/Cargo.toml -p <crate> --all-targets --locked -- -D warnings
 
 # ExplorerKitFFI names its engines: servo and system-webview on macOS, system-webview on iOS
-for features in servo system-webview servo,system-webview; do
+for features in servo system-webview system-webview,private-api servo,system-webview; do
   cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --all-targets --locked -- -D warnings
 done
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do

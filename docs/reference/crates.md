@@ -88,9 +88,11 @@ web view:
 | The Web Inspector's in-page tools in debug builds | Safari's Web Inspector still attaches |
 | [`webkit-automation`](macos-webkit-automation.md), which enables it | Not available |
 
-For a store-compliant build, set `default-features = false` on every
-dependency on `explorerkit` and name the engines. The API stays the same, and
-a debug build prints one line saying what is off. Cargo features add together,
+For a build that must name no private API, such as one for a store, set
+`default-features = false` on every dependency on `explorerkit` and name the
+engines. The API stays the same. A debug build prints one line saying what is
+off when it creates its first macOS system web view; a release build is
+silent. This removes the calls; it is not store validation. Cargo features add together,
 so one dependency that keeps the defaults turns `private-api` back on.
 
 `explorerkit-ffi` takes the two engine features and `private-api`, with none by

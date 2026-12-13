@@ -15,8 +15,8 @@ default = []
 servo = ["explorerkit/servo"]
 system-webview = ["explorerkit/system-webview"]
 # Calls to platform API the platform does not publish, off unless a build asks
-# for it. Without it the macOS system web view reports no favicons and no
-# popup hint.
+# for it. Without it the macOS system web view gives no popup hint. This
+# boundary delivers no favicons either way.
 private-api = ["explorerkit/private-api"]
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
