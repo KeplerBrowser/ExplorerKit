@@ -270,11 +270,11 @@ See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk)
 ## Use Servo and WebKitGTK in one Linux runtime
 
 Enable `servo` and `system-webview` to compile both engines. The build
-target picks the system library, so a cross-platform Cargo manifest needs
-one dependency line.
+target picks the system library, so Linux and macOS share one dependency
+line.
 
 ```toml
-[dependencies]
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["servo", "system-webview"] }
 ```
 
