@@ -14,5 +14,5 @@ explorerkit-embedder = { path = "../explorerkit-embedder" }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 raw-window-handle = { workspace = true }
-explorerkit = { path = "../explorerkit", features = ["ios-webkit"] }
+explorerkit = { path = "../explorerkit", features = ["system-webview"] }
 explorerkit-embedder = { path = "../explorerkit-embedder" }

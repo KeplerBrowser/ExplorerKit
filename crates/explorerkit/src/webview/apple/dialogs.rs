@@ -106,7 +106,7 @@ fn flush(sink: &SystemCallbackSink) {
     });
 }
 // The automation session's dialog queries read the same pending entry.
-#[cfg(any(test, all(target_os = "macos", feature = "macos-webkit-automation")))]
+#[cfg(any(test, all(target_os = "macos", feature = "webkit-automation")))]
 pub(in crate::webview) fn pending(sink: &SystemCallbackSink) -> Option<SimpleDialogRequest> {
     let registry = sink.callbacks.borrow();
     let state = registry.views.get(&sink.target)?;
@@ -115,7 +115,7 @@ pub(in crate::webview) fn pending(sink: &SystemCallbackSink) -> Option<SimpleDia
         .pending_simple_dialog(&state.dialog.as_ref()?.id)
         .cloned()
 }
-#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+#[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 pub(in crate::webview) fn current_input(sink: &SystemCallbackSink) -> Option<String> {
     let registry = sink.callbacks.borrow();
     let state = registry.views.get(&sink.target)?;
@@ -124,7 +124,7 @@ pub(in crate::webview) fn current_input(sink: &SystemCallbackSink) -> Option<Str
         .simple_dialog_value(&state.dialog.as_ref()?.id)
         .map(str::to_owned)
 }
-#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+#[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 pub(in crate::webview) fn set_input(sink: &SystemCallbackSink, input: String) {
     let mut registry = sink.callbacks.borrow_mut();
     if let Some(state) = registry.views.get_mut(&sink.target) {
@@ -139,7 +139,7 @@ pub(in crate::webview) fn set_input(sink: &SystemCallbackSink, input: String) {
 pub(in crate::webview) enum Answerer {
     App,
     #[cfg_attr(
-        not(all(target_os = "macos", feature = "macos-webkit-automation")),
+        not(all(target_os = "macos", feature = "webkit-automation")),
         allow(dead_code)
     )]
     Driver,

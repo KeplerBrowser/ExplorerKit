@@ -19,13 +19,13 @@ impl X11NewWebViewDestination {
 }
 
 /// An app-owned composited surface and initial viewport for a native Wayland WebKitGTK child.
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 pub struct WaylandNewWebViewDestination {
     surface: HostSurface,
     viewport: SurfaceViewport,
 }
 
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 impl WaylandNewWebViewDestination {
     /// Supplies the surface identity and physical viewport used by the frame callback.
     pub fn new(surface: HostSurface, viewport: SurfaceViewport) -> Self {
@@ -35,7 +35,7 @@ impl WaylandNewWebViewDestination {
 
 pub(super) type X11DestinationHandler =
     dyn Fn(&NewWebViewRequest) -> Result<X11NewWebViewDestination, SurfaceError>;
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 pub(super) type WaylandDestinationHandler =
     dyn Fn(&NewWebViewRequest) -> Result<WaylandNewWebViewDestination, SurfaceError>;
 pub(super) type NewWebViewHandler = dyn Fn(&NewWebViewRequest) -> NewWebViewDecision;
@@ -58,7 +58,7 @@ enum ChildPlacement {
         connection: Rc<RustConnection>,
         display: gdk::Display,
     },
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     Wayland(Option<Rc<WaylandDestinationHandler>>),
 }
 
@@ -75,7 +75,7 @@ impl ChildRequests {
                 connection: x11.connection.clone(),
                 display: x11.display.clone(),
             },
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             Placement::Wayland(_) => ChildPlacement::Wayland(host.wayland_destination.clone()),
         };
         Self {
@@ -189,7 +189,7 @@ impl ChildRequests {
                 view.attach_x11(parent, destination.viewport)?;
                 (view, destination.surface, destination.viewport)
             }
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             ChildPlacement::Wayland(destination) => {
                 let destination = destination
                     .as_ref()

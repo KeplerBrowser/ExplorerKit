@@ -1353,7 +1353,7 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
                 options = options.with_webkit_inactive_scheduling_policy(setting);
             }
             if index == 0 {
-                options = options.with_webkit_automation(cfg!(feature = "macos-webkit-automation"));
+                options = options.with_webkit_automation(cfg!(feature = "webkit-automation"));
             }
             let view = runtime
                 .create_webview_with_options(session, options)
