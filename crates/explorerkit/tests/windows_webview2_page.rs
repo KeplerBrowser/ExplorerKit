@@ -701,8 +701,20 @@ mod page {
             DestroyWindow(sibling)?;
         }
         std::fs::remove_file(invalid)?;
+        // canonicalize returns a verbatim path. A trailing dot would select a
+        // different Win32 directory if the host simply stripped the prefix.
+        let canonical = folder.canonicalize()?;
+        let ambiguous = canonical.join("profile.");
+        let mut failed = Runtime::new(WindowsWebView2Host::new(resolve, ambiguous.clone())?);
+        let session = failed.create_session();
+        let view = failed.create_webview(session)?;
+        failed
+            .attach_surface_with_viewport(view, HostSurface::new("page"), initial)
+            .expect_err("ambiguous user-data folder must reject attach");
+        failed.shutdown()?;
+        assert!(!ambiguous.exists() && !folder.join("profile").exists());
         let mut sdk = Runtime::new(
-            WindowsWebView2Host::new(resolve, folder.clone())?
+            WindowsWebView2Host::new(resolve, canonical)?
                 .with_system_user_agent(UserAgent::custom("Example/1").append("Reader/2")),
         );
         let session = sdk.create_session();
