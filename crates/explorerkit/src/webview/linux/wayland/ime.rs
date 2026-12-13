@@ -78,6 +78,10 @@ fn context_type() -> glib::Type {
     })
 }
 
+/// # Safety
+///
+/// `class` must point to the class structure of a `WebKitInputMethodContext`
+/// subclass. GObject passes that when it initializes the registered type.
 unsafe extern "C" fn init_class(class: glib::ffi::gpointer, _data: glib::ffi::gpointer) {
     // SAFETY: GObject calls this for a subclass of WebKitInputMethodContext.
     let class = unsafe { &mut *class.cast::<ffi::WebKitInputMethodContextClass>() };
@@ -86,6 +90,10 @@ unsafe extern "C" fn init_class(class: glib::ffi::gpointer, _data: glib::ffi::gp
     class.notify_focus_out = Some(clear_preedit);
 }
 
+/// # Safety
+///
+/// `context` must be a live `InputMethodContext`, and each non-null output
+/// must be writable. The caller owns the returned GLib string.
 unsafe extern "C" fn get_preedit(
     context: *mut ffi::WebKitInputMethodContext,
     text: *mut *mut c_char,
@@ -111,6 +119,9 @@ unsafe extern "C" fn get_preedit(
     }
 }
 
+/// # Safety
+///
+/// `context` must be a live `InputMethodContext`.
 unsafe extern "C" fn clear_preedit(context: *mut ffi::WebKitInputMethodContext) {
     // SAFETY: WebKit supplies a live instance and has already handled the editor reset.
     let context: Borrowed<InputMethodContext> = unsafe { from_glib_borrow(context) };
