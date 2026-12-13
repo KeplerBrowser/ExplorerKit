@@ -231,7 +231,9 @@ dependencies installed.
 # Facade behavior with the Servo backend
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo --locked
 
-# The full workspace, when you have the time and disk space
+# The full workspace, when you have the time and disk space. explorerkit-ffi
+# builds here with no engine: its unit tests run against the fake host, and the
+# Servo C boundary test is skipped (see ExplorerKitFFI (macOS) below).
 cargo test --manifest-path crates/Cargo.toml --workspace --locked
 
 # One real-Servo test that covers shared engine ownership, reuse with zero
@@ -269,7 +271,7 @@ current state independent of queued completion events.
 ```sh
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-controller-ffi --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --lib --locked -- --test-threads=1
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-ffi --lib --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-ffi --features explorerkit-ffi/servo --lib --locked
 ```
 
 Native acceptance also uses a temporary local HTTP fixture with held headers,
@@ -285,8 +287,13 @@ This does not prove per-navigation outcome attribution or all-network quiescence
 ### ExplorerKitFFI (macOS)
 
 ```sh
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
 ```
+
+The crate's Cargo features name its engines, with none by default. The first
+command is the Servo build. The second has no engine: runtimes work and every
+view is refused as UNSUPPORTED, which one test checks through the exports.
 
 The unit tests drive the boundary through a fake host: handles that are never
 reused, wrong-thread and nested calls, panics that retire the runtime, every
@@ -296,9 +303,10 @@ that still deliver every view's events, and the parent `NSView` retain and
 release through libobjc.
 
 The `c_boundary` test builds the static library, compiles `ExplorerKitFFI.h`
-as C++17 with static layout checks, links it, and runs a C++ program in normal
-and `-DNDEBUG -O2` builds. It calls the twelve exports without a window:
-runtime and view handles, the unsupported system WebKit engine, stale and
+as C++17 with static layout and contract-number checks, links it, and runs a
+C++ program in normal and `-DNDEBUG -O2` builds. It needs the `servo` feature.
+It calls the twelve exports without a window: runtime and view handles, the
+unsupported system web view engine (not hosted on macOS yet), stale and
 cross-kind handles, wrong-thread calls, exact command byte handling (bad
 UTF-8, bad JSON, oversized input), detached commands and input, view destroy
 beside a sibling, runtime destroy, and last-error truncation.
@@ -314,12 +322,13 @@ working. It opens a window, so it runs only with
 ### ExplorerKitFFI (iOS)
 
 ```sh
-cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --target aarch64-apple-ios --all-targets --locked -- -D warnings
-cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features system-webview --target aarch64-apple-ios --all-targets --locked -- -D warnings
+cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features system-webview --target aarch64-apple-ios-sim --all-targets --locked -- -D warnings
 ```
 
-On iOS the boundary drives `IosViewHost`, so every view is a system WebKit
-view. The unit tests run on macOS only. The simulator check below runs the iOS
+With `system-webview` on iOS the boundary drives `IosViewHost`, so every view
+is a system WebKit view. Servo does not build for iOS, so `servo` there adds no
+engine. The unit tests run on macOS only. The simulator check below runs the iOS
 static library through the C header alone:
 
 ```sh

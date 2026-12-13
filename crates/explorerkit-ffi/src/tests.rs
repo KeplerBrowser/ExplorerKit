@@ -132,6 +132,10 @@ impl TestState {
 
 struct TestHost(Rc<TestState>);
 
+impl FfiHost for TestHost {
+    const ENGINE: Option<u32> = Some(ENGINE_SERVO);
+}
+
 impl Drop for TestHost {
     fn drop(&mut self) {
         LOG.with(|log| log.borrow_mut().push("host-drop".into()));
@@ -995,10 +999,13 @@ fn preflight_rejections_leave_the_view_usable() {
 
     let mut out = u64::MAX;
     assert_eq!(
-        status(unsafe { create_view::<TestHost>(fixture.runtime, ENGINE_SYSTEM_WEBVIEW, &mut out) }),
+        status(unsafe {
+            create_view::<TestHost>(fixture.runtime, ENGINE_SYSTEM_WEBVIEW, &mut out)
+        }),
         Status::Unsupported
     );
     assert_eq!(out, 0);
+    assert!(last_error().contains("not available through ExplorerKitFFI on macOS yet"));
     assert_eq!(
         status(unsafe { create_view::<TestHost>(fixture.runtime, 0, &mut out) }),
         Status::InvalidArgument
@@ -1186,6 +1193,7 @@ fn a_retained_view_holds_one_real_objc_reference() {
     assert_eq!(objc_retain_count(object), before);
 }
 
+#[cfg(feature = "servo")]
 #[test]
 fn the_exported_servo_runtime_creates_updates_and_destroys() {
     let mut runtime = 0;
@@ -1386,4 +1394,43 @@ fn runtime_destroy_waits_for_an_in_flight_wake() {
     releaser.join().unwrap();
     gate.wake();
     assert_eq!(context.calls.load(Ordering::Relaxed), 1);
+}
+
+#[cfg(not(feature = "servo"))]
+#[test]
+fn a_build_without_an_engine_creates_runtimes_but_refuses_every_view() {
+    let mut runtime = 0;
+    assert_eq!(
+        unsafe {
+            explorerkit_ffi_runtime_create(None, ptr::null_mut(), STORE_ID.as_ptr(), &mut runtime)
+        },
+        Status::Ok
+    );
+    for (engine, reason) in [
+        (
+            ENGINE_SERVO,
+            "no Servo engine; build it with the servo feature",
+        ),
+        (
+            ENGINE_SYSTEM_WEBVIEW,
+            "not available through ExplorerKitFFI on macOS yet",
+        ),
+    ] {
+        let mut view = u64::MAX;
+        assert_eq!(
+            unsafe { explorerkit_ffi_view_create(runtime, engine, &mut view) },
+            Status::Unsupported
+        );
+        assert_eq!(view, 0);
+        assert!(last_error().contains(reason), "engine {engine}");
+    }
+    let mut bytes = ptr::null_mut();
+    let mut length = 0;
+    assert_eq!(
+        unsafe { explorerkit_ffi_runtime_update(runtime, &mut bytes, &mut length) },
+        Status::Ok
+    );
+    assert_eq!(unsafe { std::slice::from_raw_parts(bytes, length) }, b"[]");
+    unsafe { explorerkit_ffi_bytes_free(bytes, length) };
+    assert_eq!(explorerkit_ffi_runtime_destroy(runtime), Status::Ok);
 }

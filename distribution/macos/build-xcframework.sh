@@ -88,6 +88,7 @@ if [ "$(wc -l < "${exports}" | tr -d ' ')" != "12" ]; then
 fi
 
 cargo metadata --manifest-path "${root}/crates/Cargo.toml" --locked \
+  --features explorerkit-ffi/servo \
   --format-version 1 --filter-platform aarch64-apple-darwin > "${metadata}"
 
 export CARGO_PROFILE_RELEASE_DEBUG=1
@@ -142,6 +143,7 @@ for target in aarch64-apple-darwin x86_64-apple-darwin; do
   cargo rustc \
     --manifest-path "${root}/crates/Cargo.toml" \
     --package explorerkit-ffi \
+    --features servo \
     --target "${target}" \
     --release \
     --locked

@@ -15,10 +15,13 @@ export TZ=UTC
 
 known_engine_sets="system-webview"
 engine_set="${1:-}"
-# Engine sets and the slices each is built for. explorerkit-ffi picks its engine
-# by Rust target today; when engines become Cargo features, each row names them.
+# Engine sets: the explorerkit-ffi Cargo features each compiles in, and the
+# slices it is built for.
 case "${engine_set}" in
-  system-webview) slices=(ios-arm64 ios-arm64_x86_64-simulator) ;;
+  system-webview)
+    features=system-webview
+    slices=(ios-arm64 ios-arm64_x86_64-simulator)
+    ;;
   *)
     echo "usage: $0 <engine set>; known engine sets: ${known_engine_sets}" >&2
     exit 1
@@ -149,7 +152,7 @@ case "${engine_set}" in
   system-webview)
     for target in "${rust_targets[@]}"; do
       tree="$(cargo tree --manifest-path "${root}/crates/Cargo.toml" --package explorerkit-ffi \
-        --locked --target "${target}" --edges normal --prefix none --format '{p}')"
+        --features "${features}" --locked --target "${target}" --edges normal --prefix none --format '{p}')"
       if grep -Eq '^(servo|mozjs|stylo|webrender|surfman)([-_][^ ]*)? v' <<<"${tree}"; then
         echo "${target}: Servo is in the explorerkit-ffi dependency tree" >&2
         exit 1
@@ -158,6 +161,7 @@ case "${engine_set}" in
     ;;
 esac
 cargo metadata --manifest-path "${root}/crates/Cargo.toml" --locked \
+  --features "explorerkit-ffi/${features//,/,explorerkit-ffi/}" \
   --format-version 1 "${metadata_platforms[@]}" > "${metadata}"
 
 export CARGO_PROFILE_RELEASE_DEBUG=1
@@ -198,6 +202,7 @@ for slice in "${slices[@]}"; do
     IPHONEOS_DEPLOYMENT_TARGET="${minimum}" cargo rustc \
       --manifest-path "${root}/crates/Cargo.toml" \
       --package explorerkit-ffi \
+      --features "${features}" \
       --target "${target}" \
       --release \
       --locked

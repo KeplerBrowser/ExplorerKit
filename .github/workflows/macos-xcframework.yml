@@ -36,9 +36,13 @@ jobs:
       - run: ruby -c packages/react-native-explorerkit/ExplorerKit.podspec
       - run: ruby -c distribution/macos/ExplorerKitMacOSBinary.podspec.template
       - run: cargo fmt --manifest-path crates/Cargo.toml --all --check
-      - run: cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --all-targets --locked -- -D warnings
-      - run: RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml -p explorerkit-ffi --no-deps --locked
-      - run: cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --release --locked
+      - run: cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --all-targets --locked -- -D warnings
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --no-deps --locked
+      - run: cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --release --locked
+      - name: ExplorerKitFFI without an engine
+        run: |
+          cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --all-targets --locked -- -D warnings
+          cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
       - run: distribution/macos/build-xcframework.sh
         env:
           EXPLORERKIT_ARTIFACT_DIR: /private/tmp/explorerkit-macos
