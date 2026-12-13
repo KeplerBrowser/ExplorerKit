@@ -205,11 +205,15 @@ for architecture in arm64 x86_64; do
   fi
 done
 
-xcrun nm -gjU "${binary}" | sort -u > "${evidence}/exports.txt"
-if ! cmp -s "${exports}" "${evidence}/exports.txt"; then
-  diff -u "${exports}" "${evidence}/exports.txt" >&2
-  exit 1
-fi
+# nm reads only the host architecture of a universal binary unless told which.
+for architecture in arm64 x86_64; do
+  xcrun nm -arch "${architecture}" -gjU "${binary}" | sort -u > "${work}/exports-${architecture}.txt"
+  if ! cmp -s "${exports}" "${work}/exports-${architecture}.txt"; then
+    diff -u "${exports}" "${work}/exports-${architecture}.txt" >&2
+    exit 1
+  fi
+done
+cp "${work}/exports-arm64.txt" "${evidence}/exports.txt"
 
 if ! xcrun otool -D "${binary}" | tail -n +2 | grep -Fxq "${install_name}"; then
   echo "Unexpected framework install name" >&2
