@@ -35,8 +35,9 @@ required-features = ["webkit-automation"]
 [features]
 default = ["private-api"]
 # Calls to platform API the platform does not publish. Leave it out for a
-# store-compliant build: what it gates becomes a no-op. Today that is the
-# macOS system web view's favicons and popup hint, and `webkit-automation`.
+# build that must name none, such as one for a store: what it gates becomes a
+# no-op. Today that is the macOS system web view's favicons and popup hint,
+# and `webkit-automation`.
 private-api = []
 # The platform's own web view: WebKit on macOS and iOS, WebKitGTK on Linux,
 # WebView2 on Windows. Every dependency below sits in a target-specific
