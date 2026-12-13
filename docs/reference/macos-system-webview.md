@@ -26,7 +26,8 @@ The default feature set is empty and provides the portable types and runtime,
 not a browser. WebKit itself comes from macOS. Cargo features add together:
 another dependency enabling Servo brings it into the same build. Check the
 actual app's dependency graph rather than a workspace build that also selects
-Servo-backed Android or React Native hosts.
+Servo-backed Android or React Native hosts. For the names these features
+replace, see [Rust engine features](crates.md#rust-engine-features).
 
 The following example requires both engines:
 

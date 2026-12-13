@@ -61,6 +61,32 @@ instead of moving Android code up.
 The `explorerkit` API is stable enough for this repository's examples, but it is
 not a semver-stable SDK yet.
 
+## Rust engine features
+
+The `explorerkit` default feature set is empty. Enable `servo` for the Servo
+engine on supported targets. Enable `system-webview` for the system web view
+of your target.
+
+| Target | Host selected by `system-webview` |
+| --- | --- |
+| macOS | [AppKit WebKit](macos-system-webview.md#set-up) |
+| iOS | [UIKit WebKit](capabilities.md#ios-system-webkit-rust) |
+| Linux | [WebKitGTK](../platforms/desktop.md#package-webkitgtk-on-linux) |
+| Windows | [WebView2](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2) |
+
+On other targets, `system-webview` adds no host. Enable both `servo` and
+`system-webview` to build the two engines into one host on macOS and Linux.
+
+These features replace the earlier per-platform names. When migrating a
+manifest, keep any separate `servo` opt-in, and add `servo` explicitly where
+you used one of the pair features.
+
+| Earlier feature | Replace with |
+| --- | --- |
+| `macos-webkit`, `ios-webkit`, `linux-webkit`, `windows-webview2` | `system-webview` |
+| `macos-system-webview`, `linux-system-webview` | `servo` and `system-webview` |
+| `macos-webkit-automation` | `webkit-automation` |
+
 ## Where Servo integration lives
 
 | File | What it does |
