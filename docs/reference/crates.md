@@ -212,8 +212,7 @@ notice.
 | `patches/` | Temporary dependency patches for the GPUI example |
 | `distribution/ios` | Builds the iOS controller XCFramework that the React Native iOS pod ships today |
 | `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set: `servo` with the macOS slice and the `ExplorerKitMacOSBinary` pod's release, `system-webview` with iOS slices. Also the SBOM tool, the private-API scan and the privacy manifest |
-| `.github/workflows/macos-xcframework.yml` | A manually started job that checks, builds, and attests the Servo macOS framework |
-| `.github/workflows/apple-xcframework.yml` | A manually started job that checks and builds the `system-webview` framework and runs it in an iOS simulator; not attested, not for release |
+| `.github/workflows/apple-xcframework.yml` | A manually started workflow with a job per engine set. `servo` checks, builds, and attests the macOS framework and its binary pod release; `system-webview` checks and builds the iOS framework and runs it in an iOS simulator, not attested and not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |
 
 See [Dependencies](dependencies.md) for why each patch exists.
