@@ -22,7 +22,7 @@ jobs:
           bun-version: 1.3.13
       - run: rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios
       - run: bun install --frozen-lockfile
-      - run: bun test distribution/apple/scan-private-api.test.mjs distribution/macos/create-sbom.test.mjs
+      - run: bun test distribution/apple/scan-private-api.test.mjs distribution/apple/create-sbom.test.mjs
       - run: bash -n distribution/apple/build-xcframework.sh crates/explorerkit-ffi/tests/run_ios_simulator_lifecycle.sh
       - run: |
           for target in aarch64-apple-ios aarch64-apple-ios-sim; do

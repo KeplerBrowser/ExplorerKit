@@ -198,7 +198,7 @@ notice.
 | Android native library | `explorerkit_host_android` (`libexplorerkit_host_android.so`) |
 | Android Gradle project | `:explorerkit-host-android` |
 | iOS binary | `ExplorerKitController.xcframework` (`libexplorerkit_controller_ffi.a`) |
-| macOS binary, `servo` engine set | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`) |
+| macOS binary, `servo` engine set | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`; archive and SBOM `ExplorerKit-apple-servo`) |
 | Apple binary, `system-webview` engine set (not shipped yet) | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` slices for iOS devices and the simulator, same header and module as the Servo one; artifact and SBOM `ExplorerKit-apple-system-webview`; replaces `ExplorerKitController.xcframework` at stage 3) |
 | CocoaPods pod (iOS) | `ExplorerKit` |
 | CocoaPods pod (macOS, repository only) | `ExplorerKitMacOS` |
@@ -211,8 +211,7 @@ notice.
 | `crates/vendor/tikv-jemalloc-sys` | Patched allocator build for modern Android NDKs |
 | `patches/` | Temporary dependency patches for the GPUI example |
 | `distribution/ios` | Builds the iOS controller XCFramework that the React Native iOS pod ships today |
-| `distribution/macos` | Builds the Servo `ExplorerKitFFI.xcframework` for macOS, and the SBOM tool both Apple builds use |
-| `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set (today `system-webview`, with iOS slices), its private-API scan and privacy manifest |
+| `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set: `servo` with the macOS slice and the `ExplorerKitMacOSBinary` pod's release, `system-webview` with iOS slices. Also the SBOM tool, the private-API scan and the privacy manifest |
 | `.github/workflows/macos-xcframework.yml` | A manually started job that checks, builds, and attests the Servo macOS framework |
 | `.github/workflows/apple-xcframework.yml` | A manually started job that checks and builds the `system-webview` framework and runs it in an iOS simulator; not attested, not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |

@@ -33,7 +33,7 @@ const buildInputPathspecs = [
   ':(top)crates/explorerkit-host/',
   ':(top)crates/explorerkit-ffi/',
   ':(top)crates/vendor/tikv-jemalloc-sys/',
-  ':(top)distribution/macos/build-xcframework.sh',
+  ':(top)distribution/apple/build-xcframework.sh',
   ':(top)packages/react-native-explorerkit/package.json',
 ];
 
@@ -176,7 +176,7 @@ function sourceIdentity(sourceRoot, packageVersion) {
   );
   const sourceBuilder = join(
     sourceRoot,
-    'distribution/macos/build-xcframework.sh'
+    'distribution/apple/build-xcframework.sh'
   );
 
   try {
@@ -359,7 +359,7 @@ function main() {
   const temporaryRoot = claimBuildWorkspace(sourceRoot);
   try {
     const artifactDirectory = join(temporaryRoot, '.explorerkit-source');
-    run(sourceBuilder, [], {
+    run(sourceBuilder, ['servo'], {
       cwd: sourceRoot,
       env: {
         ...process.env,
@@ -369,11 +369,7 @@ function main() {
       },
       stdio: 'inherit',
     });
-    const builtFramework = join(
-      artifactDirectory,
-      'stage',
-      'ExplorerKitFFI.xcframework'
-    );
+    const builtFramework = join(artifactDirectory, 'ExplorerKitFFI.xcframework');
     accessSync(join(builtFramework, 'Info.plist'), constants.R_OK);
     stageFramework(builtFramework, identity);
   } finally {

@@ -245,16 +245,14 @@ Every build is one library with one contract: the same header, module and
 functions. The app asks for an engine per view, and an engine not compiled into
 the build returns `UNSUPPORTED`. There is one XCFramework per engine set, with a
 slice for every platform where that set is built. The `servo` set (Servo; later
-also the system web view where there is one) has a macOS slice
-(`distribution/macos/`), built with `servo` only today. The `system-webview` set has iOS device and simulator
-slices (`distribution/apple/`). Later, sets only gain slices: `system-webview`
+also the system web view where there is one) has a macOS slice, built with `servo` only today. The `system-webview` set has iOS device and simulator
+slices. One script builds both (`distribution/apple/`). Later, sets only gain slices: `system-webview`
 a macOS one ([#40](https://github.com/KeplerBrowser/ExplorerKit/issues/40)) and
 `servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). Only the
 `servo` set's macOS XCFramework ships today; the `system-webview` one replaces the iOS controller
 framework (`distribution/ios/`) at stage 3. Engines are the Cargo features `servo` and
 `system-webview` of `explorerkit-ffi`; on macOS one runtime can hold views of both.
-The planned next step moves the Mac build into `distribution/apple/` as the
-`servo` set, with the system web view compiled in.
+The planned next step compiles the system web view into the `servo` set.
 
 Each crate's job and dependency rules are in
 [Crates and packages](docs/reference/crates.md).

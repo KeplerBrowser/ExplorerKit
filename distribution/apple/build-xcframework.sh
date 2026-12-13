@@ -7,27 +7,46 @@
 # build of the library this is; the app developer picks it. Each platform the set
 # is built for becomes a slice; Xcode picks it. Every build has the same header,
 # module and functions; an engine that is not compiled in returns UNSUPPORTED.
-# The servo set is still built by distribution/macos/build-xcframework.sh and
-# joins the table below next.
+#
+# Environment:
+#   EXPLORERKIT_ARTIFACT_DIR       a new output folder: under /private/tmp or artifacts/,
+#                                  or one named .explorerkit-source
+#   EXPLORERKIT_FRAMEWORK_ONLY=1   stop after the checked, signed XCFramework
+#   EXPLORERKIT_CODESIGN_IDENTITY  the signing identity; ad-hoc when unset
+#   EXPLORERKIT_BINARY_VERSION     must equal the package version
+#   EXPLORERKIT_BINARY_SOURCE_URL  the binary pod's download URL
+#   EXPLORERKIT_IOS_SIMULATOR      a booted simulator: run the iOS lifecycle check
 set -euo pipefail
 export LC_ALL=C
 export TZ=UTC
 
-known_engine_sets="system-webview"
+known_engine_sets="servo system-webview"
 engine_set="${1:-}"
-# Engine sets: the explorerkit-ffi Cargo features each compiles in, and the
-# slices it is built for.
+# Engine sets: the explorerkit-ffi Cargo features each compiles in, the slices it
+# is built for, and the CocoaPods binary pod its release archive feeds, if any.
 case "${engine_set}" in
+  servo)
+    # Servo only for now. The boundary can host the system web view on macOS too,
+    # but the macOS WebKit host compiles in two private selectors, each sent only
+    # when WebKit responds to it: _setIconLoadingDelegate:
+    # (crates/explorerkit/src/webview/macos/favicon.rs) and _wantsPopup
+    # (crates/explorerkit/src/webview/macos.rs). The row becomes servo,system-webview
+    # once a set can leave them out, so the shipped framework names neither.
+    features=servo
+    slices=(macos-arm64_x86_64)
+    binary_pod=ExplorerKitMacOSBinary
+    ;;
   system-webview)
     features=system-webview
     slices=(ios-arm64 ios-arm64_x86_64-simulator)
+    binary_pod=
     ;;
   *)
     echo "usage: $0 <engine set>; known engine sets: ${known_engine_sets}" >&2
     exit 1
     ;;
 esac
-# Product, platform family and engine set: paths, SBOM and workflow artifact.
+# Product, platform family and engine set: paths, archives, SBOM and workflow artifact.
 name="apple-${engine_set}"
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -52,7 +71,12 @@ export CARGO_TARGET_DIR="${target_dir}"
 
 package_json="${root}/packages/react-native-explorerkit/package.json"
 header="${root}/crates/explorerkit-ffi/include/ExplorerKitFFI.h"
-version="$(bun -e 'console.log(require(process.argv[1]).version)' "${package_json}")"
+package_version="$(bun -e 'console.log(require(process.argv[1]).version)' "${package_json}")"
+version="${EXPLORERKIT_BINARY_VERSION:-${package_version}}"
+if [ "${version}" != "${package_version}" ]; then
+  echo "EXPLORERKIT_BINARY_VERSION ${version} does not match package version ${package_version}" >&2
+  exit 1
+fi
 output="${EXPLORERKIT_ARTIFACT_DIR:-/private/tmp/explorerkit-${name}-${version}}"
 work="${output}/work"
 stage="${output}/stage"
@@ -63,9 +87,21 @@ exports="${work}/ExplorerKitFFI.exports"
 created="${SOURCE_DATE_EPOCH:-$(git -C "${root}" show -s --format=%ct HEAD)}"
 created_iso="$(date -u -r "${created}" '+%Y-%m-%dT%H:%M:%SZ')"
 privacy_manifest="${here}/PrivacyInfo.xcprivacy"
+signing_identity="${EXPLORERKIT_CODESIGN_IDENTITY:--}"
 
-# Platform settings per slice. A macOS slice is another arm here, with the
-# versioned macOS bundle layout.
+# Platform check: a Mach-O file, or one architecture of it, was built for the
+# slice's platform and minimum.
+check_build_version() {
+  local build_version="$1" label="$2"
+  if ! grep -Eq "platform ${vtool_platform}$" "${build_version}" ||
+    ! grep -Eq "^ *minos ${minimum//./\\.}$" "${build_version}"; then
+    echo "${label}: expected platform ${vtool_platform} and minos ${minimum}:" >&2
+    cat "${build_version}" >&2
+    exit 1
+  fi
+}
+
+# Platform settings per slice.
 slice_settings() {
   case "$1" in
     ios-arm64)
@@ -86,10 +122,27 @@ slice_settings() {
       expected_architectures="arm64 x86_64"
       xcframework_library="ios-arm64_x86_64-simulator ios simulator arm64,x86_64"
       ;;
+    macos-arm64_x86_64)
+      sdk_name=macosx
+      bundle_platform=MacOSX
+      vtool_platform=MACOS
+      minimum=14.0
+      slice_targets=(aarch64-apple-darwin x86_64-apple-darwin)
+      expected_architectures="arm64 x86_64"
+      xcframework_library="macos-arm64_x86_64 macos device arm64,x86_64"
+      ;;
     *) echo "No platform settings for slice $1" >&2; exit 1 ;;
   esac
   case "$1" in
     ios-*)
+      # The flat iOS bundle. App Store review applies: a private-API finding fails
+      # the build, and the privacy manifest declares the required-reason APIs used.
+      install_name="@rpath/ExplorerKitFFI.framework/ExplorerKitFFI"
+      bundle_contents=
+      minimum_key=MinimumOSVersion
+      deployment_target=IPHONEOS_DEPLOYMENT_TARGET
+      minimum_cflags=
+      app_store_checks=gate
       link_libraries=(
         -framework UIKit
         -framework WebKit
@@ -102,12 +155,39 @@ slice_settings() {
         -lc++
       )
       ;;
+    macos-*)
+      # The versioned macOS bundle. The private-API scan only reports, and the
+      # slice carries no privacy manifest.
+      install_name="@rpath/ExplorerKitFFI.framework/Versions/A/ExplorerKitFFI"
+      bundle_contents=Versions/A
+      minimum_key=LSMinimumSystemVersion
+      deployment_target=MACOSX_DEPLOYMENT_TARGET
+      minimum_cflags="-mmacosx-version-min=${minimum}"
+      app_store_checks=report
+      link_libraries=(
+        -framework AppKit
+        -framework QuartzCore
+        -framework Foundation
+        -framework CoreGraphics
+        -framework Security
+        -lc++
+        -lz
+        -framework CoreText
+        -framework CoreFoundation
+        -framework OpenGL
+        -framework CoreVideo
+        -framework IOSurface
+        -framework Metal
+        -lobjc
+        -liconv
+      )
+      ;;
   esac
 }
 
 case "${output}" in
-  /private/tmp/* | "${root}"/artifacts/*) ;;
-  *) echo "EXPLORERKIT_ARTIFACT_DIR must be under /private/tmp or ${root}/artifacts" >&2; exit 1 ;;
+  /private/tmp/* | "${root}"/artifacts/* | */.explorerkit-source) ;;
+  *) echo "EXPLORERKIT_ARTIFACT_DIR must be under /private/tmp or ${root}/artifacts, or end in /.explorerkit-source" >&2; exit 1 ;;
 esac
 if [ -e "${output}" ]; then
   echo "${output} already exists: delete it, or set EXPLORERKIT_ARTIFACT_DIR to a new folder" >&2
@@ -125,8 +205,6 @@ required_reason_apis=(
   'ActiveKeyboards|^activeInputModes$'
   'UserDefaults|^NSUserDefaults$'
 )
-declared_apis="$(grep -Eo 'NSPrivacyAccessedAPICategory[A-Za-z]+' "${privacy_manifest}" |
-  sed 's/^NSPrivacyAccessedAPICategory//' | sort -u)"
 
 grep -Eo 'explorerkit_ffi_[a-z_]+\(' "${header}" | sort -u |
   sed -e 's/($//' -e 's/^/_/' > "${exports}"
@@ -147,19 +225,22 @@ for target in "${rust_targets[@]}"; do
   metadata_platforms+=(--filter-platform "${target}")
 done
 
-# Engine checks, per engine set.
-case "${engine_set}" in
-  system-webview)
-    for target in "${rust_targets[@]}"; do
-      tree="$(cargo tree --manifest-path "${root}/crates/Cargo.toml" --package explorerkit-ffi \
-        --features "${features}" --locked --target "${target}" --edges normal --prefix none --format '{p}')"
-      if grep -Eq '^(servo|mozjs|stylo|webrender|surfman)([-_][^ ]*)? v' <<<"${tree}"; then
-        echo "${target}: Servo is in the explorerkit-ffi dependency tree" >&2
-        exit 1
-      fi
-    done
-    ;;
+has_servo=0
+case ",${features}," in
+  *,servo,*) has_servo=1 ;;
 esac
+
+# Engine check: a set without Servo has none of it in its dependency tree.
+if [ "${has_servo}" = 0 ]; then
+  for target in "${rust_targets[@]}"; do
+    tree="$(cargo tree --manifest-path "${root}/crates/Cargo.toml" --package explorerkit-ffi \
+      --features "${features}" --locked --target "${target}" --edges normal --prefix none --format '{p}')"
+    if grep -Eq '^(servo|mozjs|stylo|webrender|surfman)([-_][^ ]*)? v' <<<"${tree}"; then
+      echo "${target}: Servo is in the explorerkit-ffi dependency tree" >&2
+      exit 1
+    fi
+  done
+fi
 cargo metadata --manifest-path "${root}/crates/Cargo.toml" --locked \
   --features "explorerkit-ffi/${features//,/,explorerkit-ffi/}" \
   --format-version 1 "${metadata_platforms[@]}" > "${metadata}"
@@ -176,9 +257,44 @@ rust_remap_flags=(
 printf -v CARGO_ENCODED_RUSTFLAGS '%s\x1f' "${rust_remap_flags[@]}"
 CARGO_ENCODED_RUSTFLAGS="${CARGO_ENCODED_RUSTFLAGS%$'\x1f'}"
 export CARGO_ENCODED_RUSTFLAGS
-export CFLAGS="${CFLAGS:+${CFLAGS} }-ffile-prefix-map=${HOME}=/home -ffile-prefix-map=${cargo_home}=/cargo -ffile-prefix-map=${root}=/src/explorerkit -ffile-prefix-map=${target_dir}=/target"
+clang_remap_flags=(
+  "-ffile-prefix-map=${HOME}=/home"
+  "-ffile-prefix-map=${cargo_home}=/cargo"
+  "-ffile-prefix-map=${root}=/src/explorerkit"
+  "-ffile-prefix-map=${target_dir}=/target"
+)
+if [ "${has_servo}" = 1 ]; then
+  # Servo builds SpiderMonkey from source, with its own C++ and FreeType.
+  export FREETYPE2_NO_PKG_CONFIG=1
+  export MOZJS_FROM_SOURCE=1
+  # SpiderMonkey's unified sources include each file by a path relative to the
+  # object folder that compiles it, so clang spells a Cargo home outside the
+  # target directory as "./" and then "../" up to the folder both share. Its object root sits six
+  # folders below the target directory, and it compiles from up to three folders
+  # below that root.
+  shared_parent="${target_dir}"
+  until [ "${shared_parent}" = "/" ] ||
+    [[ "${cargo_home}" == "${shared_parent}/"* ]]; do
+    shared_parent="$(dirname -- "${shared_parent}")"
+  done
+  shared_prefix="${shared_parent%/}/"
+  IFS=/ read -ra target_below_shared <<< "${target_dir#"${shared_prefix}"}"
+  for depth in 0 1 2 3; do
+    up_count=$((${#target_below_shared[@]} + 6 + depth))
+    printf -v up '%*s' "${up_count}" ''
+    clang_remap_flags+=(
+      "-ffile-prefix-map=./${up// /../}${cargo_home#"${shared_prefix}"}=/cargo"
+    )
+  done
+  # mozjs_sys appends CXXFLAGS directly to "-stdlib=libc++"; keep the leading separator.
+  export CXXFLAGS=" ${clang_remap_flags[*]}"
+fi
+cflags="${CFLAGS:+${CFLAGS} }${clang_remap_flags[*]}"
+# The x86_64 macOS target is cross-compiled on an Apple silicon host.
+export CC_x86_64_apple_darwin="$(xcrun --find clang) --target=x86_64-apple-darwin"
+export CXX_x86_64_apple_darwin="$(xcrun --find clang++) --target=x86_64-apple-darwin"
+export AR_x86_64_apple_darwin="$(xcrun --find ar)"
 
-install_name="@rpath/ExplorerKitFFI.framework/ExplorerKitFFI"
 frameworks=()
 slice_binaries=()
 : > "${evidence}/private-api-scan.txt"
@@ -187,9 +303,10 @@ for slice in "${slices[@]}"; do
   slice_settings "${slice}"
   sdk="$(xcrun --sdk "${sdk_name}" --show-sdk-path)"
   framework="${stage}/${slice}/ExplorerKitFFI.framework"
-  binary="${framework}/ExplorerKitFFI"
+  contents="${framework}${bundle_contents:+/${bundle_contents}}"
+  binary="${contents}/ExplorerKitFFI"
   dsym="${stage}/${slice}/ExplorerKitFFI.framework.dSYM"
-  mkdir -p "${framework}/Headers" "${framework}/Modules"
+  mkdir -p "${contents}/Headers" "${contents}/Modules"
 
   target_binaries=()
   for target in "${slice_targets[@]}"; do
@@ -197,19 +314,50 @@ for slice in "${slices[@]}"; do
       aarch64-apple-ios) clang_target="arm64-apple-ios${minimum}" ;;
       aarch64-apple-ios-sim) clang_target="arm64-apple-ios${minimum}-simulator" ;;
       x86_64-apple-ios) clang_target="x86_64-apple-ios${minimum}-simulator" ;;
+      aarch64-apple-darwin) clang_target="arm64-apple-macos${minimum}" ;;
+      x86_64-apple-darwin) clang_target="x86_64-apple-macos${minimum}" ;;
       *) echo "No clang target for ${target}" >&2; exit 1 ;;
     esac
-    IPHONEOS_DEPLOYMENT_TARGET="${minimum}" cargo rustc \
+    env "${deployment_target}=${minimum}" CFLAGS="${minimum_cflags:+${minimum_cflags} }${cflags}" \
+      cargo rustc \
       --manifest-path "${root}/crates/Cargo.toml" \
       --package explorerkit-ffi \
       --features "${features}" \
       --target "${target}" \
       --release \
       --locked
+    archive="${target_dir}/${target}/release/libexplorerkit_ffi.a"
+
+    # Engine check: SpiderMonkey's own objects carry the slice's platform and minimum.
+    if [ "${has_servo}" = 1 ]; then
+      for object_name in jsapi jsglue; do
+        members="$(xcrun ar -t "${archive}" | grep -E "(^|-)${object_name}[.]o$" || true)"
+        member_count="$(printf '%s\n' "${members}" | sed '/^$/d' | wc -l | tr -d ' ')"
+        if [ "${member_count}" != "1" ]; then
+          echo "Expected one ${object_name}.o member in ${archive}, got ${member_count}" >&2
+          exit 1
+        fi
+        member="${members}"
+        object_dir="${work}/objects/${target}/${object_name}"
+        mkdir -p "${object_dir}"
+        (
+          cd "${object_dir}"
+          xcrun ar -x "${archive}" "${member}"
+        )
+        object_build_version="${object_dir}/${member}.build-version"
+        xcrun vtool -show-build "${object_dir}/${member}" > "${object_build_version}"
+        check_build_version "${object_build_version}" "${target} ${member}"
+        {
+          printf '%s %s\n' "${target}" "${member}"
+          cat "${object_build_version}"
+        } >> "${evidence}/mozjs-object-build-versions.txt"
+      done
+    fi
+
     xcrun --sdk "${sdk_name}" clang \
       -dynamiclib \
       -target "${clang_target}" \
-      -Wl,-force_load,"${target_dir}/${target}/release/libexplorerkit_ffi.a" \
+      -Wl,-force_load,"${archive}" \
       -Wl,-exported_symbols_list,"${exports}" \
       -Wl,-install_name,"${install_name}" \
       -Wl,-dead_strip \
@@ -245,12 +393,7 @@ for slice in "${slices[@]}"; do
       >> "${work}/dependencies-${slice}.txt"
     build_version="${work}/build-version-${slice}-${architecture}.txt"
     xcrun vtool -show-build -arch "${architecture}" "${binary}" > "${build_version}"
-    if ! grep -Eq "platform ${vtool_platform}$" "${build_version}" ||
-      ! grep -Eq "^ *minos ${minimum//./\\.}$" "${build_version}"; then
-      echo "${slice} ${architecture}: expected platform ${vtool_platform} and minos ${minimum}:" >&2
-      cat "${build_version}" >&2
-      exit 1
-    fi
+    check_build_version "${build_version}" "${slice} ${architecture}"
     cat "${build_version}" >> "${evidence}/build-versions-${slice}.txt"
   done
   cp "${exports}" "${evidence}/exports-${slice}.txt"
@@ -262,39 +405,48 @@ for slice in "${slices[@]}"; do
     esac
   done < "${evidence}/dependencies-${slice}.txt"
 
-  bun "${here}/scan-private-api.mjs" \
-    "${slice}" "${binary}" "${sdk}" "${work}/private-api-scan-${slice}.txt"
-  cat "${work}/private-api-scan-${slice}.txt" >> "${evidence}/private-api-scan.txt"
-
-  {
-    for architecture in ${architectures}; do
-      xcrun nm -arch "${architecture}" -u "${binary}"
-      strings -a -arch "${architecture}" "${binary}"
-    done
-  } | sort -u > "${work}/names-${slice}.txt"
-  used_apis="$(
-    for api in "${required_reason_apis[@]}"; do
-      if grep -Eq "${api#*|}" "${work}/names-${slice}.txt"; then
-        echo "${api%%|*}"
-      fi
-    done | sort -u
-  )"
-  printf '%s\n' "${used_apis}" > "${evidence}/required-reason-apis-${slice}.txt"
-  if [ "${used_apis}" != "${declared_apis}" ]; then
-    echo "${slice}: required-reason APIs used (${used_apis//$'\n'/ }) differ from ${privacy_manifest} (${declared_apis//$'\n'/ })" >&2
+  if ! bun "${here}/scan-private-api.mjs" \
+    "${slice}" "${binary}" "${sdk}" "${work}/private-api-scan-${slice}.txt" &&
+    [ "${app_store_checks}" = gate ]; then
     exit 1
   fi
+  cat "${work}/private-api-scan-${slice}.txt" >> "${evidence}/private-api-scan.txt"
 
-  cp "${header}" "${framework}/Headers/ExplorerKitFFI.h"
-  cp "${privacy_manifest}" "${framework}/PrivacyInfo.xcprivacy"
-  cat > "${framework}/Modules/module.modulemap" <<'EOF'
+  if [ "${app_store_checks}" = gate ]; then
+    {
+      for architecture in ${architectures}; do
+        xcrun nm -arch "${architecture}" -u "${binary}"
+        strings -a -arch "${architecture}" "${binary}"
+      done
+    } | sort -u > "${work}/names-${slice}.txt"
+    used_apis="$(
+      for api in "${required_reason_apis[@]}"; do
+        if grep -Eq "${api#*|}" "${work}/names-${slice}.txt"; then
+          echo "${api%%|*}"
+        fi
+      done | sort -u
+    )"
+    printf '%s\n' "${used_apis}" > "${evidence}/required-reason-apis-${slice}.txt"
+    declared_apis="$(grep -Eo 'NSPrivacyAccessedAPICategory[A-Za-z]+' "${privacy_manifest}" |
+      sed 's/^NSPrivacyAccessedAPICategory//' | sort -u)"
+    if [ "${used_apis}" != "${declared_apis}" ]; then
+      echo "${slice}: required-reason APIs used (${used_apis//$'\n'/ }) differ from ${privacy_manifest} (${declared_apis//$'\n'/ })" >&2
+      exit 1
+    fi
+    cp "${privacy_manifest}" "${contents}/PrivacyInfo.xcprivacy"
+  fi
+
+  cp "${header}" "${contents}/Headers/ExplorerKitFFI.h"
+  cat > "${contents}/Modules/module.modulemap" <<'EOF'
 framework module ExplorerKitFFI {
   umbrella header "ExplorerKitFFI.h"
   export *
   module * { export * }
 }
 EOF
-  cat > "${framework}/Info.plist" <<EOF
+  info_plist="${contents}${bundle_contents:+/Resources}/Info.plist"
+  mkdir -p "$(dirname "${info_plist}")"
+  cat > "${info_plist}" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "https://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -308,10 +460,16 @@ EOF
   <key>CFBundleShortVersionString</key><string>${version}</string>
   <key>CFBundleSupportedPlatforms</key><array><string>${bundle_platform}</string></array>
   <key>CFBundleVersion</key><string>${version}</string>
-  <key>MinimumOSVersion</key><string>${minimum}</string>
+  <key>${minimum_key}</key><string>${minimum}</string>
 </dict>
 </plist>
 EOF
+  if [ -n "${bundle_contents}" ]; then
+    ln -s A "${framework}/Versions/Current"
+    for entry in ExplorerKitFFI Headers Modules Resources; do
+      ln -s "Versions/Current/${entry}" "${framework}/${entry}"
+    done
+  fi
 
   xcrun dsymutil "${binary}" -o "${dsym}"
   xcrun strip -S -x "${binary}"
@@ -321,7 +479,11 @@ EOF
       exit 1
     fi
   done
-  codesign --force --sign - "${framework}"
+  if [ "${signing_identity}" = "-" ]; then
+    codesign --force --sign - "${framework}"
+  else
+    codesign --force --timestamp --options runtime --sign "${signing_identity}" "${framework}"
+  fi
   codesign --verify --strict --verbose=2 "${framework}"
 
   xcrun dwarfdump --uuid "${binary}" | awk '{print $2, $3}' | sort \
@@ -329,12 +491,40 @@ EOF
   xcrun dwarfdump --uuid "${dsym}" | awk '{print $2, $3}' | sort \
     > "${evidence}/dsym-uuids-${slice}.txt"
   cmp "${evidence}/binary-uuids-${slice}.txt" "${evidence}/dsym-uuids-${slice}.txt"
-  frameworks+=(-framework "${framework}" -debug-symbols "${dsym}")
+
+  # Platform check: the AppKit lifecycle, linked against the packaged macOS framework.
+  case "${slice}" in
+    macos-*)
+      native_lifecycle="${work}/macos-native-lifecycle"
+      xcrun clang++ -std=c++17 -fobjc-arc \
+        -I "${framework}/Headers" \
+        -F "${stage}/${slice}" \
+        "${root}/crates/explorerkit-ffi/tests/macos_native_lifecycle.mm" \
+        -framework ExplorerKitFFI \
+        -framework AppKit \
+        -o "${native_lifecycle}"
+      DYLD_FRAMEWORK_PATH="${stage}/${slice}" "${native_lifecycle}" "${work}/macos-native-lifecycle.result"
+      grep -Fxq "passed" "${work}/macos-native-lifecycle.result"
+      cp "${work}/macos-native-lifecycle.result" "${evidence}/native-lifecycle-${slice}.txt"
+      ;;
+  esac
+
+  # A binary pod downloads its whole archive at install, so its debug symbols ship
+  # in an archive of their own, outside the XCFramework.
+  if [ -n "${binary_pod}" ]; then
+    frameworks+=(-framework "${framework}")
+  else
+    frameworks+=(-framework "${framework}" -debug-symbols "${dsym}")
+  fi
   slice_binaries+=("${slice}=${binary}")
 done
 
 xcodebuild -create-xcframework "${frameworks[@]}" -output "${xcframework}"
-codesign --force --sign - "${xcframework}"
+if [ "${signing_identity}" = "-" ]; then
+  codesign --force --sign - "${xcframework}"
+else
+  codesign --force --timestamp --sign "${signing_identity}" "${xcframework}"
+fi
 codesign --verify --strict --verbose=2 "${xcframework}"
 
 plist_value() {
@@ -358,18 +548,6 @@ if [ "${libraries}" != "$(printf '%s\n' "${expected_libraries[@]}" | sort)" ]; t
 fi
 printf '%s\n' "${libraries}" > "${evidence}/xcframework-libraries.txt"
 
-mkdir -p "${output}/LICENSES"
-cp "${root}/LICENSE" "${output}/LICENSES/ExplorerKit.txt"
-bun "${root}/distribution/macos/create-sbom.mjs" \
-  "${metadata}" \
-  "${output}/ExplorerKit.spdx.json" \
-  "${version}" \
-  "${created_iso}" \
-  "${output}/LICENSES/Cargo" \
-  "${output}/THIRD-PARTY-NOTICES.md" \
-  "${name}" \
-  "${slice_binaries[@]}"
-
 # Opt-in: the iOS lifecycle check, linked against the packaged simulator slice. It
 # needs a booted simulator, named by EXPLORERKIT_IOS_SIMULATOR (a UDID or name).
 if [ -n "${EXPLORERKIT_IOS_SIMULATOR:-}" ]; then
@@ -386,6 +564,87 @@ if [ -n "${EXPLORERKIT_IOS_SIMULATOR:-}" ]; then
   fi
   grep -E '^EXPLORERKIT_IOS_FFI' "${work}/ios-simulator-lifecycle.log" \
     > "${evidence}/ios-simulator-lifecycle.txt"
+fi
+
+if [ "${EXPLORERKIT_FRAMEWORK_ONLY:-0}" = "1" ]; then
+  printf 'XCFramework: %s\n' "${xcframework}"
+  exit 0
+fi
+
+mkdir -p "${output}/LICENSES"
+cp "${root}/LICENSE" "${output}/LICENSES/ExplorerKit.txt"
+bun "${here}/create-sbom.mjs" \
+  "${metadata}" \
+  "${output}/ExplorerKit.spdx.json" \
+  "${version}" \
+  "${created_iso}" \
+  "${output}/LICENSES/Cargo" \
+  "${output}/THIRD-PARTY-NOTICES.md" \
+  "${name}" \
+  "${slice_binaries[@]}"
+
+# The binary pod's release: the XCFramework with its licences and SBOM, its debug
+# symbols, the podspec that pins the archive, and a manifest. The pod ships one
+# slice, the one just built.
+if [ -n "${binary_pod}" ]; then
+  if [ "${#slices[@]}" != 1 ]; then
+    echo "The ${binary_pod} release describes one slice; the ${engine_set} set has ${#slices[@]}" >&2
+    exit 1
+  fi
+  release_zip="ExplorerKit-${name}-${version}.zip"
+  dsym_zip="ExplorerKit-${name}-${version}-dSYM.zip"
+  source_url="${EXPLORERKIT_BINARY_SOURCE_URL:-https://github.com/KeplerBrowser/ExplorerKit/releases/download/v${version}/${release_zip}}"
+  archive_timestamp="$(date -u -r "${created}" '+%Y%m%d%H%M.%S')"
+  release_files=(ExplorerKitFFI.xcframework LICENSES ExplorerKit.spdx.json THIRD-PARTY-NOTICES.md)
+  (
+    cd "${output}"
+    find "${release_files[@]}" -exec touch -h -t "${archive_timestamp}" {} +
+    find "${release_files[@]}" -print | LC_ALL=C sort | zip -X -q -y "${release_zip}" -@
+  )
+  (
+    cd "$(dirname "${dsym}")"
+    find ExplorerKitFFI.framework.dSYM -exec touch -h -t "${archive_timestamp}" {} +
+    find ExplorerKitFFI.framework.dSYM -print | LC_ALL=C sort | zip -X -q -y "${output}/${dsym_zip}" -@
+  )
+
+  release_sha256="$(shasum -a 256 "${output}/${release_zip}" | awk '{print $1}')"
+  sed \
+    -e "s/__VERSION__/${version}/g" \
+    -e "s@__SOURCE_URL__@${source_url}@g" \
+    -e "s/__SHA256__/${release_sha256}/g" \
+    "${here}/${binary_pod}.podspec.template" \
+    > "${output}/${binary_pod}.podspec"
+  if grep -Eq '__[A-Z0-9_]+__' "${output}/${binary_pod}.podspec"; then
+    echo "Generated binary podspec contains an unresolved placeholder" >&2
+    exit 1
+  fi
+
+  cat > "${output}/manifest.json" <<EOF
+{
+  "version": "${version}",
+  "engineSet": "${engine_set}",
+  "architectures": [$(printf '"%s", ' ${architectures} | sed 's/, $//')],
+  "minimumMacOSVersion": "${minimum}",
+  "installName": "${install_name}",
+  "privateHeaderSHA256": "$(cat "${evidence}/header-sha256.txt")",
+  "binarySHA256": "$(shasum -a 256 "${binary}" | awk '{print $1}')",
+  "binarySize": $(stat -f '%z' "${binary}"),
+  "releaseSHA256": "${release_sha256}",
+  "releaseSize": $(stat -f '%z' "${output}/${release_zip}"),
+  "dSYMReleaseSHA256": "$(shasum -a 256 "${output}/${dsym_zip}" | awk '{print $1}')",
+  "dSYMReleaseSize": $(stat -f '%z' "${output}/${dsym_zip}"),
+  "signing": "$([ "${signing_identity}" = "-" ] && echo ad-hoc || echo signed)",
+  "mozjsBuild": "MOZJS_FROM_SOURCE=${MOZJS_FROM_SOURCE:-0}",
+  "nativeLifecycleArchitecture": "$(uname -m)",
+  "xcode": "$(xcodebuild -version | paste -sd ' ' -)",
+  "rustc": "$(rustc --version)",
+  "sourceRevision": "$(git -C "${root}" rev-parse HEAD)"
+}
+EOF
+  (
+    cd "${output}"
+    shasum -a 256 "${release_zip}" "${dsym_zip}" ExplorerKit.spdx.json "${binary_pod}.podspec" > SHA256SUMS
+  )
 fi
 
 (

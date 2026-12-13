@@ -141,22 +141,22 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
       [
         new URL('./create-sbom.mjs', import.meta.url).pathname,
         metadataPath,
-        join(directory, 'macos.spdx.json'),
+        join(directory, 'servo.spdx.json'),
         '0.1.0',
         '2026-01-01T00:00:00Z',
-        join(directory, 'macos-licenses'),
-        join(directory, 'macos-notices.md'),
-        'macOS',
+        join(directory, 'servo-licenses'),
+        join(directory, 'servo-notices.md'),
+        'apple-servo',
         `macos-arm64_x86_64=${binaryPath}`,
       ],
       { encoding: 'utf8' }
     );
     expect(single.status, single.stderr).toBe(0);
-    const macos = JSON.parse(readFileSync(join(directory, 'macos.spdx.json'), 'utf8'));
+    const servo = JSON.parse(readFileSync(join(directory, 'servo.spdx.json'), 'utf8'));
     const binarySha = createHash('sha256').update('binary').digest('hex');
-    expect(macos.name).toBe('ExplorerKit-macOS-0.1.0');
-    expect(macos.documentNamespace).toContain(binarySha);
-    expect(macos.packages[0].checksums).toEqual([
+    expect(servo.name).toBe('ExplorerKit-apple-servo-0.1.0');
+    expect(servo.documentNamespace).toContain(binarySha);
+    expect(servo.packages[0].checksums).toEqual([
       { algorithm: 'SHA256', checksumValue: binarySha },
     ]);
     expect(readFileSync(noticesPath, 'utf8')).not.toContain('dev-only');
