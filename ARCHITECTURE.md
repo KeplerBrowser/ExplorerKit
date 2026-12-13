@@ -49,8 +49,8 @@ when their runtime supports both engines, or use the standalone WebKitGTK
 host on X11. Linux Wayland hosts can composite WebKitGTK frames in the app.
 Windows apps can use Servo or create a standalone
 [WebView2 host](docs/platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
-Android uses Servo. On iOS, the
-portable Rust controller drives `WKWebView`. A Rust iOS app can run system
+Android uses Servo. On iOS, React Native
+drives `WKWebView` through ExplorerKitFFI's system web view. A Rust iOS app can run system
 WebKit views under `Runtime` with `IosViewHost`. See
 [iOS system WebKit](docs/reference/capabilities.md#ios-system-webkit-rust).
 
@@ -176,9 +176,9 @@ Kotlin app on Android
   → Servo
 
 React Native on iOS
-  → react-native-explorerkit (ExplorerView.mm)
-  → explorerkit-controller-ffi (portable controller, no Servo)
-  → effects applied to WKWebView
+  → react-native-explorerkit (ExplorerView.mm, ExplorerWebView.swift)
+  → explorerkit-ffi, system-webview build (ExplorerKitFFI)
+  → WKWebView
 
 React Native on macOS (prototype)
   → react-native-explorerkit (macos/ExplorerView.mm)
@@ -212,8 +212,8 @@ Native app on Android:
 
 If there is no handler, step 4 shows a native Android dialog instead, and its
 answer takes the same path from step 5. On iOS, steps 1 to 3 start from a
-WebKit callback, and in step 6 the Rust controller tells Objective-C++ which
-stored WebKit completion handler to call.
+WebKit callback, and in step 6 Rust calls the WebKit completion handler it
+stored.
 
 ## Repository map
 
@@ -224,7 +224,7 @@ crates/                          Rust crates (one Cargo workspace)
   explorerkit-host/                 Host-neutral surface types
   explorerkit-host-android/         Android host (Rust) and its Gradle module
   explorerkit-ffi/                  ExplorerKitFFI: runtime and view handles
-  explorerkit-controller-ffi/       Servo-free controller for iOS
+  explorerkit-controller-ffi/       The old iOS controller; unused, being removed
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages
 docs/                            Documentation
@@ -250,9 +250,9 @@ engine set that names it (see the `servo` row in
 `distribution/apple/build-xcframework.sh`). The `system-webview` set has iOS device and simulator
 slices. One script builds both (`distribution/apple/`). Later, sets only gain slices: `system-webview`
 a macOS one ([#40](https://github.com/KeplerBrowser/ExplorerKit/issues/40)) and
-`servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). Only the
-`servo` set's macOS XCFramework ships today; the `system-webview` one replaces the iOS controller
-framework (`distribution/ios/`) at stage 3. Engines are the Cargo features `servo` and
+`servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). The
+`servo` set's macOS XCFramework ships as a binary pod; the `system-webview` one is vendored in the
+React Native iOS pod. Engines are the Cargo features `servo` and
 `system-webview` of `explorerkit-ffi`; on macOS a build with both can hold views of both
 in one runtime.
 

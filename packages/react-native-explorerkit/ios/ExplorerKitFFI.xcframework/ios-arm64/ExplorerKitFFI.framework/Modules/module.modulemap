@@ -1,0 +1,5 @@
+framework module ExplorerKitFFI {
+  umbrella header "ExplorerKitFFI.h"
+  export *
+  module * { export * }
+}

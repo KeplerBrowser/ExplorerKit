@@ -804,8 +804,11 @@ bun run --cwd packages/react-native-explorerkit example:pods:ios
 bun run --cwd packages/react-native-explorerkit example:ios
 ```
 
-The pages should render through `WKWebView`, and commands, events, navigation
-policy, JavaScript evaluation, and dialogs should work. Picker, permission,
+The pages should render through ExplorerKitFFI's `WKWebView`, and commands,
+events, navigation policy, JavaScript evaluation, and dialogs should work. For
+the no-handler defaults, run once with `onShouldStartLoadWithRequest` and
+`onJavaScriptDialog` removed from the test app: page links navigate, an alert
+completes, `confirm` returns false and `prompt` null, with no delay. Picker, permission,
 and context-menu pages may load, but iOS does not support those prompts.
 
 End-to-end flows ([Maestro](https://maestro.mobile.dev)) run against the same
@@ -864,8 +867,9 @@ in the evidence. With `EXPLORERKIT_IOS_SIMULATOR` set to a booted simulator,
 the script runs the [ExplorerKitFFI (iOS)](#explorerkitffi-ios) simulator check
 against the packaged simulator slice; the `apple-xcframework.yml` workflow does
 this on the runner's first iPhone simulator. The workflow's artifact is not
-attested and not for release: nothing ships this framework yet, and the React
-Native iOS pod still uses `ExplorerKitController.xcframework`.
+attested and not for release. The React Native iOS pod vendors a local build of
+this framework, staged without its debug symbols by
+`packages/react-native-explorerkit/scripts/stage-ios-xcframework.sh`.
 
 The 28-step check has passed on iOS 17.5 and 27.2 simulators. iOS 15.1 to 17.4
 is untested, as no older simulator runtime is installed. The `x86_64` simulator

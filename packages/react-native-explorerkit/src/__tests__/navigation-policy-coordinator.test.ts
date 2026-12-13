@@ -43,7 +43,6 @@ test('allows navigation when the policy callback resolves true', async () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -65,7 +64,6 @@ test('denies navigation when the policy callback resolves false', async () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -86,7 +84,6 @@ test('falls back to allow when the policy callback is missing', () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -107,7 +104,6 @@ test('falls back to allow when the policy callback throws', async () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -130,7 +126,6 @@ test('falls back to allow when the policy callback rejects', async () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -151,7 +146,6 @@ test('falls back to allow when the policy callback times out', () => {
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
     5000,
-    true,
     timers.api,
     () => {}
   );
@@ -168,14 +162,13 @@ test('falls back to allow when the policy callback times out', () => {
   expect(coordinator.pendingCount()).toBe(0);
 });
 
-test('cleans up an iOS timeout without sending a competing allow decision', async () => {
+test('waits for a slow policy callback without a timer when there is no timeout', async () => {
   const decisions: Array<Readonly<{ navigationId: string; allow: boolean }>> = [];
   const timers = createTimerApi();
   let resolvePolicy: (allow: boolean) => void = () => {};
   const coordinator = new NavigationPolicyCoordinator(
     (navigationId, allow) => decisions.push(Object.freeze({ navigationId, allow })),
-    5000,
-    false,
+    null,
     timers.api,
     () => {}
   );
@@ -187,12 +180,12 @@ test('cleans up an iOS timeout without sending a competing allow decision', asyn
     })
   );
 
-  timers.fireFirst();
-  expect(decisions).toEqual([]);
-  expect(coordinator.pendingCount()).toBe(0);
   expect(timers.pending.size).toBe(0);
+  expect(decisions).toEqual([]);
+  expect(coordinator.pendingCount()).toBe(1);
 
   resolvePolicy(false);
   await flushMicrotasks();
-  expect(decisions).toEqual([]);
+  expect(decisions).toEqual([{ navigationId: 'navigation-ios', allow: false }]);
+  expect(coordinator.pendingCount()).toBe(0);
 });

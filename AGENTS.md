@@ -4,8 +4,8 @@ ExplorerKit embeds Servo in native apps, like CEF, with the platform's own web
 view as a compatibility layer where Servo isn't ready yet. Design APIs for
 Servo first. Rust owns browser and controller semantics on Servo-backed paths.
 Thin platform adapters own views, input, threads, and presentation. The React
-Native iOS adapter maps the shared Fabric `ExplorerView` through the Servo-free
-portable Rust controller to `WKWebView`, and owns its WebKit objects natively.
+Native iOS adapter maps the shared Fabric `ExplorerView` through ExplorerKitFFI's
+`system-webview` build, where Rust owns `WKWebView` and its delegates.
 
 The human docs are the source of truth. This file holds only the rules that
 apply to agents. More specific `AGENTS.md` files in subfolders add rules for

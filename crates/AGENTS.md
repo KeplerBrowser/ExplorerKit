@@ -13,7 +13,7 @@ principles every change must respect.
 | Host-neutral surface types and traits | `explorerkit-host` |
 | Android rendering, JNI, and Android platform services | `explorerkit-host-android` |
 | ExplorerKitFFI, the C boundary for runtimes holding many views by handle (one build per engine set; see [ARCHITECTURE.md](../ARCHITECTURE.md)) | `explorerkit-ffi` |
-| The iOS controller C boundary | `explorerkit-controller-ffi` |
+| The old iOS controller C boundary; unused, being removed | `explorerkit-controller-ffi` |
 
 Dependency rules:
 

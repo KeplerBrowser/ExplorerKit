@@ -14,17 +14,16 @@ import { expect, test } from 'bun:test';
 
 const darwinTest = process.platform === 'darwin' ? test : test.skip;
 
-function expectIOSPodProjectionUsesWKWebViewAndPortableController(
-  podspec: string
-) {
+function expectIOSPodProjectionUsesExplorerKitFFI(podspec: string) {
   expect(
     podspec
-      .match(/^\s*s\.(?:source_files|frameworks|vendored_frameworks)\s*=.*$/gm)
+      .match(/^\s*s\.(?:source_files|swift_version|frameworks|vendored_frameworks)\s*=.*$/gm)
       ?.map((line) => line.trim())
   ).toEqual([
-    's.source_files = "ios/ExplorerView.mm"',
-    's.frameworks   = "WebKit"',
-    's.vendored_frameworks = "ios/ExplorerKitController.xcframework"',
+    's.source_files = "ios/ExplorerView.mm", "ios/ExplorerWebView.swift"',
+    's.swift_version = "5.9"',
+    's.frameworks   = "UIKit"',
+    's.vendored_frameworks = "ios/ExplorerKitFFI.xcframework"',
   ]);
   expect(podspec).toContain(
     's.platforms    = { :ios => min_ios_version_supported }'
@@ -50,73 +49,49 @@ function expectIOSPodProjectionUsesWKWebViewAndPortableController(
   expect(podspec).not.toMatch(/\bsystem\s*\(/);
 }
 
-test('iOS Fabric commands use the generated ExplorerView handler', () => {
-  const source = readFileSync(
+test('iOS Fabric commands reach ExplorerKitFFI unchanged', () => {
+  const shell = readFileSync(
     new URL('../../ios/ExplorerView.mm', import.meta.url),
     'utf8'
   );
+  const view = readFileSync(
+    new URL('../../ios/ExplorerWebView.swift', import.meta.url),
+    'utf8'
+  );
 
-  expect(source).toContain(`- (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
+  // The Fabric shell only routes: WebKit lives behind ExplorerKitFFI.
+  expect(shell).toContain('static_assert(EXPLORERKIT_FFI_CONTRACT == 3');
+  expect(shell).toContain(`- (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
 {
   RCTExplorerViewHandleCommand(self, commandName, args);
 }`);
-  expect(source).toContain(`ExplorerViewEventEmitter::OnLoadStatusChanged event = {
-      .status = ExplorerKitStdString(status),
-  };`);
-  expect(source).toContain('NSNumber *timeoutMs = [effect[@"timeoutMs"]');
-  expect(source).toContain('if ([_rawURLProp isEqualToString:nextURL])');
-  expect(source).toContain('nextGeneration != _controllerGeneration + 1');
-  expect(source).toContain('_webView.navigationDelegate = nil;');
-  expect(source.indexOf('_webView.navigationDelegate = nil;')).toBeLessThan(
-    source.indexOf('[_webView stopLoading];')
-  );
-  expect(source).toContain(`for (NSString *dialogId in dialogHandlers) {
-    ExplorerKitJavaScriptDialogResolutionHandler handler = dialogHandlers[dialogId];
-    handler(NO, nil);
-    if (self.onJavaScriptDialogDismissed != nil) {
-      self.onJavaScriptDialogDismissed(dialogId);
-    }
-  }`);
-  expect(source).toContain(`if (object != _webView) {
-    return;
-  }`);
-  expect(source).toContain(`if (webView != _webView) {
-    completionHandler();
-    return;
-  }`);
-  expect(source).toContain(`if (webView != _webView) {
-    completionHandler(NO);
-    return;
-  }`);
-  expect(source).toContain(`if (webView != _webView) {
-    completionHandler(nil);
-    return;
-  }`);
-  expect(source).toContain(`if (webView != _webView) {
-    decisionHandler(WKNavigationActionPolicyAllow);
-    return;
-  }`);
-  expect(source).toContain(`- (void)prepareForReuse
+  expect(shell).toContain(`- (void)sendControllerCommand:(NSString *)commandJson
 {
-  if (![self dispatchControllerEnvelope:@{@"version" : @1, @"lifecycle" : @"reset"}]) {
-    [self replaceWebView];
-  }
+  [_webView sendControllerCommand:commandJson];
 }`);
-  expect(source).toContain(
-    '_pendingJavaScriptEvaluationIdsByRequestId[requestId] = evaluationId;'
+  expect(shell).not.toMatch(/\bWK[A-Z]\w+/);
+  expect(view).not.toContain('import WebKit');
+  expect(view).toContain('@objc(EKExplorerWebView)');
+  expect(view).not.toMatch(/^(?:public|open) /m);
+
+  // One runtime on WebKit's default store; commands pass through as bytes.
+  expect(view).toContain('static let shared = ExplorerKitRuntime()');
+  expect(view).toMatch(/retained\.toOpaque\(\),\s*nil,\s*&created/);
+  expect(view).toContain(
+    'explorerkit_ffi_view_dispatch_command(view, $0.baseAddress, $0.count)'
   );
-  expect(source).toContain('[self retireControllerAfterFailure:evaluationIdOnError];');
-  expect(source).toContain(`  [self createController];
-  [self failNativeCompletionsWithEvaluationId:evaluationId];`);
-  expect(source).toContain(
-    '(_controllerHandle == 0 && ![self createController])'
+
+  // No timers: an unanswered request waits; with no handler, WebKit's default at once.
+  expect(view).not.toMatch(/\b(?:Timer|asyncAfter|DispatchTime|perform\(.*afterDelay)/);
+  expect(view).toContain(
+    'answer(["command": "resolveNavigationRequest", "navigationId": navigationId, "allow": true])'
   );
-  expect(source).not.toContain('_pendingJavaScriptEvaluationRequestIds');
-  expect(source).not.toContain('ServoKitControllerFallbackSeconds');
-  expect(source).not.toContain('ExplorerKitControllerFallbackSeconds');
+  expect(view).toContain('"confirmed": payload["kind"] as? String == "alert", "promptValue": NSNull(),');
+  // A refused evaluation still settles its promise.
+  expect(view).toContain('["evaluationId": evaluationId, "ok": false, "errorType": "InternalError"]');
 });
 
-test('iOS CocoaPods projection selects WKWebView and the Servo-free controller', () => {
+test('iOS CocoaPods projection selects ExplorerKitFFI', () => {
   const podspec = readFileSync(
     new URL('../../ExplorerKit.podspec', import.meta.url),
     'utf8'
@@ -125,7 +100,7 @@ test('iOS CocoaPods projection selects WKWebView and the Servo-free controller',
     readFileSync(new URL('../../package.json', import.meta.url), 'utf8')
   ) as { scripts: Record<string, string> };
 
-  expectIOSPodProjectionUsesWKWebViewAndPortableController(podspec);
+  expectIOSPodProjectionUsesExplorerKitFFI(podspec);
   expect(podspec).toContain('s.dependency "React-Core"');
   expect(packageJson.scripts).not.toHaveProperty('preinstall');
   expect(packageJson.scripts).not.toHaveProperty('install');

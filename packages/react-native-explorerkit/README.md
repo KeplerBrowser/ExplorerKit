@@ -63,8 +63,9 @@ export function Browser() {
 returns a `Promise<string>` of tagged JSON such as
 `{"type":"string","value":"Example"}`.
 
-Navigation is allowed if `onShouldStartLoadWithRequest` is missing, fails, or
-takes longer than 5 seconds. Without `onJavaScriptDialog`, Android shows
+`onShouldStartLoadWithRequest` sees the navigations a page starts. They are
+allowed if it is missing or fails; on Android also if it takes longer than 5
+seconds, while iOS waits for it. Without `onJavaScriptDialog`, Android shows
 native dialogs, and iOS completes alerts and cancels `confirm` and `prompt`.
 
 ## What's inside
@@ -72,7 +73,7 @@ native dialogs, and iOS completes alerts and cancels `confirm` and `prompt`.
 | Platform | Ships | Engine |
 | --- | --- | --- |
 | Android | `android/libs/explorerkit-host-android-release.aar` | Servo. Rust owns the browser logic; Kotlin owns the view and Android integration. |
-| iOS | `ios/ExplorerView.mm`, `ios/ExplorerKitController.xcframework` | WebKit. The XCFramework holds only the Servo-free Rust controller; Objective-C++ owns `WKWebView`. |
+| iOS | `ios/ExplorerView.mm`, `ios/ExplorerWebView.swift`, `ios/ExplorerKitFFI.xcframework` | WebKit. The XCFramework is ExplorerKit's Rust core built for the system web view, and owns `WKWebView`; Swift drives it, and Objective-C++ is the Fabric view. |
 
 Apple requires WebKit for most iOS apps, and Servo doesn't support iOS yet, so
 iOS uses WebKit. macOS is a prototype built from source and is not part of

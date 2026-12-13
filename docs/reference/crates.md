@@ -14,7 +14,7 @@ flowchart TD
   rnandroid["react-native-explorerkit (Android)"] --> androidmodule["Android Gradle module<br/>crates/explorerkit-host-android/android"]
   kotlin["examples: android-kotlin-browser, android-native-example"] --> androidmodule
   androidmodule --> hostandroid["explorerkit-host-android"]
-  rnios["react-native-explorerkit (iOS)"] --> ffi["explorerkit-controller-ffi"]
+  rnios["react-native-explorerkit (iOS)"] --> appleffi
   explorerkit --> embedder["explorerkit-embedder"]
   explorerkit --> host["explorerkit-host"]
   hostandroid --> embedder
@@ -43,8 +43,8 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
-| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in the engines its [engine features](#rust-engine-features) name; an engine not compiled in returns UNSUPPORTED. On macOS it drives `MacOsViewHost`, so one runtime can hold Servo and system WebKit views; on iOS it drives `IosViewHost`. The React Native macOS adapter uses its Servo views | React Native APIs or any stable ABI promise |
-| `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
+| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in the engines its [engine features](#rust-engine-features) name; an engine not compiled in returns UNSUPPORTED. On macOS it drives `MacOsViewHost`, so one runtime can hold Servo and system WebKit views; on iOS it drives `IosViewHost`. The React Native macOS adapter uses its Servo views, the iOS adapter its system web views | React Native APIs or any stable ABI promise |
+| `explorerkit-controller-ffi` | The old Servo-free portable controller behind a four-function C boundary. Nothing uses it; it is being removed. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
 re-export is part of its public contract, so avoid `pub use internal::*`.
@@ -184,7 +184,7 @@ should grow here, not in the React Native package or the examples.
 | --- | --- |
 | `src/ExplorerView.tsx`, `src/ExplorerViewNativeComponent.ts` | The `<ExplorerView>` component and its Fabric Codegen spec |
 | `android/` | The Kotlin Fabric view (`ExplorerView.kt`), a subclass of the Android Gradle module's `ExplorerHostView`, plus the staged AAR in `android/libs/` |
-| `ios/` | The UIKit/WebKit adapter (`ExplorerView.mm`) and the prebuilt `ExplorerKitController.xcframework` |
+| `ios/` | The Fabric view (`ExplorerView.mm`), the Swift view above ExplorerKitFFI (`ExplorerWebView.swift`), and the prebuilt `system-webview` `ExplorerKitFFI.xcframework` |
 | `macos/` | The AppKit adapter, used only from source (not in the npm package) |
 | `scripts/` | Packaging and validation scripts |
 
@@ -215,9 +215,8 @@ notice.
 | --- | --- |
 | Android native library | `explorerkit_host_android` (`libexplorerkit_host_android.so`) |
 | Android Gradle project | `:explorerkit-host-android` |
-| iOS binary | `ExplorerKitController.xcframework` (`libexplorerkit_controller_ffi.a`) |
 | macOS binary, `servo` engine set | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`; archive and SBOM `ExplorerKit-apple-servo`) |
-| Apple binary, `system-webview` engine set (not shipped yet) | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` slices for iOS devices and the simulator, same header and module as the Servo one; artifact and SBOM `ExplorerKit-apple-system-webview`; replaces `ExplorerKitController.xcframework` at stage 3) |
+| iOS binary, `system-webview` engine set | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` slices for iOS devices and the simulator, same header and module as the Servo one; artifact and SBOM `ExplorerKit-apple-system-webview`; vendored without debug symbols in the React Native iOS pod) |
 | CocoaPods pod (iOS) | `ExplorerKit` |
 | CocoaPods pod (macOS, repository only) | `ExplorerKitMacOS` |
 | npm package | `react-native-explorerkit` |
@@ -228,7 +227,7 @@ notice.
 | --- | --- |
 | `crates/vendor/tikv-jemalloc-sys` | Patched allocator build for modern Android NDKs |
 | `patches/` | Temporary dependency patches for the GPUI example |
-| `distribution/ios` | Builds the iOS controller XCFramework that the React Native iOS pod ships today |
+| `distribution/ios` | Builds the old iOS controller XCFramework; unused, being removed |
 | `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set: `servo` with the macOS slice and the `ExplorerKitMacOSBinary` pod's release, `system-webview` with iOS slices. Also the SBOM tool, the private-API scan and the privacy manifest |
 | `.github/workflows/apple-xcframework.yml` | A manually started workflow with a job per engine set. `servo` checks, builds, and attests the macOS framework and its binary pod release; `system-webview` checks and builds the iOS framework and runs it in an iOS simulator, not attested and not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |

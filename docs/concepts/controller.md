@@ -59,7 +59,7 @@ fields:
 
 It is parsed in exactly one place: `ControllerCommand` in
 `crates/explorerkit-embedder/src/controller_command.rs`. Android, desktop, and
-the iOS controller all use that parser, so the JSON schema is never
+the old iOS controller all use that parser, so the JSON schema is never
 duplicated.
 
 ### Commands
@@ -91,7 +91,7 @@ semantics and [platform support](../reference/capabilities.md#stop-loading).
 
 ### Validation
 
-- Always send `"version": 1`. The iOS controller rejects an envelope without
+- Always send `"version": 1`. The old iOS controller rejects an envelope without
   it. The shared parser used by Android and desktop currently also accepts a
   missing version, but rejects any value other than `1`.
 - `command` must be a name Rust knows.
@@ -117,19 +117,9 @@ On Servo-backed hosts (Android, native Rust, macOS React Native):
    request ID.
 5. Rust checks the view, the request, and the answer, then applies it.
 
-On iOS, the same rules run in the portable Rust controller, but WebKit is the
-engine:
-
-1. Objective-C++ passes the WebKit callback to Rust as an observation.
-2. Rust records the pending request and emits an event.
-3. Your answer goes back through Rust, which validates it and returns an
-   effect.
-4. Objective-C++ applies the effect by calling WebKit's stored completion
-   handler.
-
-Objective-C++ keeps the native completion handlers, and runs the timers the
-Rust controller asks for, because those are platform objects. Rust stays the
-source of truth for request IDs and answers.
+On iOS and in macOS system views, WebKit is the engine and the same steps run
+in Rust: Rust owns the WebKit delegates, keeps each completion handler with its
+pending request, and calls it with your answer. Adapters set no timers.
 
 ## Fallbacks
 
@@ -144,14 +134,14 @@ Some paths still add timers or answer on their own today:
 
 | Path | Unanswered navigation | Unanswered dialog |
 | --- | --- | --- |
-| iOS (React Native) | Rust allows it after 5 seconds | Rust applies the default answer after 60 seconds |
+| iOS (React Native) | Waits until your app answers. With no handler, the Swift adapter allows it at once. | Waits until your app answers. With no handler, the adapter answers with WebKit's default at once. |
 | Android (React Native) | JavaScript allows it after 5 seconds. With no handler, the Kotlin adapter allows it at once. | No timeout. With no handler, the adapter shows a native dialog. |
 | Android (Kotlin) and native Rust | Waits until your app answers | Waits until your app answers |
 | macOS system view (native Rust) | Waits until your app answers | Waits until your app answers |
 
 > [!WARNING]
-> Known gap: the iOS timers, the JavaScript navigation timer on Android, and
-> the Kotlin adapter's own navigation answer don't follow the rule above yet.
+> Known gap: the JavaScript navigation timer on Android and the Kotlin
+> adapter's own navigation answer don't follow the rule above yet.
 > A native Rust or Kotlin app with a handler must answer every prompt, or the
 > page waits.
 
@@ -163,14 +153,12 @@ Each platform carries the same envelope its own way:
 | --- | --- |
 | Android | Fabric command → Kotlin → JNI `nativeSendControllerCommandWithController(controllerHandle, commandJson)`, or the C function `servo_host_send_controller_command_with_token_ffi(token, command_json)` |
 | React Native macOS | Fabric command → Objective-C++ → `explorerkit_ffi_view_dispatch_command(view, bytes, length)` |
-| iOS | Fabric command → Objective-C++ → `explorerkit_controller_dispatch(handle, bytes, length)` |
+| iOS | Fabric command → Objective-C++ → Swift → `explorerkit_ffi_view_dispatch_command(view, bytes, length)` |
 | Rust | `servo_host_send_controller_command_with_token(token, ControllerCommand)` or the JSON variant, or the typed `Runtime` methods |
 
 Transports only check their own concerns, such as string encoding and byte
-limits. The iOS boundary has exactly four functions: `explorerkit_controller_create`,
-`explorerkit_controller_dispatch`, `explorerkit_controller_destroy`, and
-`explorerkit_controller_result_free`. Its results carry effects and events back
-to Objective-C++. The iOS binary contains this controller only, not Servo.
+limits. iOS and macOS share the ExplorerKitFFI boundary; the iOS binary is its
+`system-webview` build, with no Servo.
 
 Older per-command Rust helpers, such as `servo_host_load_url_with_token`, now
 route through the same `ControllerCommand` path.
@@ -183,7 +171,7 @@ only hands over UI. The menu's answer still goes through the envelope.
 
 Only the React Native props, callbacks, and ref methods are app-facing API,
 and they are still experimental. The envelope, the JNI and C transports, and
-the iOS controller's C functions are internal contracts between ExplorerKit's
+ExplorerKitFFI's C functions are internal contracts between ExplorerKit's
 own adapters. They are stable enough for those adapters, but they are not a
 public SDK or ABI.
 
@@ -278,8 +266,8 @@ views, see [macOS system web view](../reference/macos-system-webview.md#evaluati
 
 ## Checklist for new control features
 
-- Is the target a Servo host or the iOS controller? Keep native engine objects
-  and completion handlers in the platform adapter either way.
+- Is the target a Servo view or a system web view? Keep native engine objects
+  and completion handlers in Rust's host either way.
 - Does Rust own the request ID and answer validation? Does a prompt nobody
   answers end with the engine's own default, with no timer or made-up answer?
 - Does a command for a disposed view fail with an explicit error?

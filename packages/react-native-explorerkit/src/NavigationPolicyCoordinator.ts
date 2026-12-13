@@ -27,8 +27,8 @@ export class NavigationPolicyCoordinator {
       navigationId: string,
       allow: boolean
     ) => void,
-    private readonly timeoutMs: number,
-    private readonly resolveNativeFallbackOnTimeout = true,
+    /** Allows a navigation the handler has not answered after this long; null waits. */
+    private readonly timeoutMs: number | null,
     private readonly timerApi: NavigationPolicyTimerApi = {
       setTimeout: (callback, timeoutMs) => setTimeout(callback, timeoutMs),
       clearTimeout: (timeout) => clearTimeout(timeout),
@@ -44,16 +44,14 @@ export class NavigationPolicyCoordinator {
     handler: NavigationPolicyHandler | undefined
   ): void {
     this.pendingNavigationRequests.add(request.navigationId);
-    this.pendingNavigationTimeouts.set(
-      request.navigationId,
-      this.timerApi.setTimeout(() => {
-        if (this.resolveNativeFallbackOnTimeout) {
+    if (this.timeoutMs != null) {
+      this.pendingNavigationTimeouts.set(
+        request.navigationId,
+        this.timerApi.setTimeout(() => {
           this.resolve(request.navigationId, true);
-        } else {
-          this.clearPending(request.navigationId);
-        }
-      }, this.timeoutMs)
-    );
+        }, this.timeoutMs)
+      );
+    }
 
     if (!handler) {
       this.resolve(request.navigationId, true);

@@ -27,7 +27,7 @@ import { createRequire } from "node:module";
 import {
   androidAarPath,
   assertExactAndroidJniEntries,
-  requiredIosControllerFiles,
+  requiredIosFrameworkFiles,
 } from "./verify-prepack-artifacts.mjs";
 
 const scriptPath = fileURLToPath(import.meta.url);
@@ -45,9 +45,14 @@ const androidFiles = [
   "android/src/main/AndroidManifest.xml",
   androidAarPath,
 ];
-const iosControllerFiles = requiredIosControllerFiles;
-const iosFiles = ["ExplorerKit.podspec", "ios/ExplorerView.mm", ...iosControllerFiles];
-const approvedAppleBinaryFiles = new Set(iosControllerFiles);
+const iosFrameworkRoot = "ios/ExplorerKitFFI.xcframework/";
+const iosFiles = [
+  "ExplorerKit.podspec",
+  "ios/ExplorerView.mm",
+  "ios/ExplorerWebView.swift",
+  `${iosFrameworkRoot}Info.plist`,
+  ...requiredIosFrameworkFiles,
+];
 const requiredPackageFiles = [
   "package.json",
   "lib/module/index.js",
@@ -84,17 +89,19 @@ const appleBinaryControls = [
   "ios/negative-control.dylib",
   "ios/Negative.framework/Negative",
   "ios/Negative.xcframework/ios-arm64/Negative.framework/Negative",
-  "ios/ExplorerKitController.xcframework/ios-arm64/unapproved.a",
-  "ios/ExplorerKitController.xcframework/ios-arm64/unapproved.dylib",
-  "ios/ExplorerKitController.xcframework/ios-arm64/Unapproved.framework/Unapproved",
+  "ios/ExplorerKitFFI.xcframework/ios-arm64/unapproved.a",
+  "ios/ExplorerKitFFI.xcframework/ios-arm64/unapproved.dylib",
+  "ios/ExplorerKitFFI.xcframework/ios-arm64/Unapproved.framework/Unapproved",
+  "ios/ExplorerKitFFI.xcframework/ios-arm64/dSYMs/ExplorerKitFFI.framework.dSYM/Contents/Resources/DWARF/ExplorerKitFFI",
 ];
 const systemPathEntries = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 const signalExitCodes = { SIGINT: 130, SIGTERM: 143 };
-const controllerSymbols = [
-  "explorerkit_controller_create",
-  "explorerkit_controller_dispatch",
-  "explorerkit_controller_result_free",
-  "explorerkit_controller_destroy",
+// The boundary functions the Swift view calls, which the app must import.
+const ffiSymbols = [
+  "explorerkit_ffi_runtime_create",
+  "explorerkit_ffi_runtime_update",
+  "explorerkit_ffi_view_create",
+  "explorerkit_ffi_view_dispatch_command",
 ];
 const iosMatrices = [
   {
@@ -204,13 +211,6 @@ async function sha256(file) {
   return hash.digest("hex");
 }
 
-async function findFiles(root, name) {
-  if (!(await exists(root))) return [];
-  return (await readdir(root, { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name === name)
-    .map((entry) => path.join(entry.parentPath, entry.name));
-}
-
 async function assertRegularFile(root, relativePath) {
   const file = path.join(root, relativePath);
   let stats;
@@ -282,6 +282,15 @@ function parsePackJson(stdout) {
   return parsed[0];
 }
 
+// Only ExplorerKitFFI.framework's own files, in the package's XCFramework,
+// without debug symbols.
+const approvedAppleBinary =
+  /^ios\/ExplorerKitFFI\.xcframework\/(?:Info\.plist|_CodeSignature\/[^/]+|ios-arm64(?:_x86_64-simulator)?\/ExplorerKitFFI\.framework\/(?:ExplorerKitFFI|Info\.plist|PrivacyInfo\.xcprivacy|_CodeSignature\/CodeResources|Headers\/[^/]+\.h|Modules\/module\.modulemap))$/;
+
+function isApprovedAppleBinary(file) {
+  return approvedAppleBinary.test(file);
+}
+
 function isUnexpectedAppleBinary(file) {
   const parts = file.toLowerCase().split("/");
   return (
@@ -306,7 +315,7 @@ function assertPackShape(packResult) {
     );
   const appleBinaries = packResult.files
     .map((file) => file.path)
-    .filter((file) => isUnexpectedAppleBinary(file) && !approvedAppleBinaryFiles.has(file));
+    .filter((file) => isUnexpectedAppleBinary(file) && !isApprovedAppleBinary(file));
 
   if (missing.length > 0) {
     throw new Error(`packed tarball is missing required files:\n${missing.join("\n")}`);
@@ -1246,11 +1255,14 @@ function asArray(value) {
 async function inspectInstalledIosPod(iosRoot, installedPackage) {
   const installedSpecPath = path.join(iosRoot, "Pods", "Local Podspecs", "ExplorerKit.podspec.json");
   const installedSpec = JSON.parse(await readFile(installedSpecPath, "utf8"));
-  assert.deepEqual(asArray(installedSpec.source_files), ["ios/ExplorerView.mm"]);
-  assert.deepEqual(asArray(installedSpec.frameworks), ["WebKit"]);
+  assert.deepEqual(asArray(installedSpec.source_files), [
+    "ios/ExplorerView.mm",
+    "ios/ExplorerWebView.swift",
+  ]);
+  assert.deepEqual(asArray(installedSpec.frameworks), ["UIKit"]);
   assert.deepEqual(
     asArray(installedSpec.vendored_frameworks),
-    ["ios/ExplorerKitController.xcframework"],
+    ["ios/ExplorerKitFFI.xcframework"],
   );
   assert.deepEqual(Object.keys(installedSpec.platforms ?? {}), ["ios"]);
   assert.equal(installedSpec.subspecs, undefined, "installed iOS pod retained subspecs");
@@ -1283,22 +1295,6 @@ async function assertMachOArchitecture(lipo, executable, architecture) {
   assert.equal(output.trim(), architecture, `${executable} contains ${output.trim()}, not ${architecture}`);
 }
 
-function assertControllerSymbolsFromArchive(linkMapText, label) {
-  for (const symbol of controllerSymbols) {
-    const match = linkMapText.match(
-      new RegExp(`^.*\\[\\s*(\\d+)\\].*_${symbol}(?:\\s|$).*$`, "m"),
-    );
-    assert(match, `${label} link map is missing ${symbol}`);
-    assert(
-      new RegExp(
-        `^\\[\\s*${match[1]}\\]\\s+.*libexplorerkit_controller_ffi\\.a(?:\\(|/|$)`,
-        "m",
-      ).test(linkMapText),
-      `${label} did not link ${symbol} from libexplorerkit_controller_ffi.a`,
-    );
-  }
-}
-
 async function validateIosMatrix({
   installedPackage,
   iosRoot,
@@ -1311,7 +1307,6 @@ async function validateIosMatrix({
   otool,
 }) {
   const buildRoot = path.join(tempRoot, `xcode-${matrix.label}`);
-  const linkMap = path.join(tempRoot, `ExplorerKitExample-${matrix.label}.linkmap`);
   try {
     await runChecked(
       xcodebuild,
@@ -1331,8 +1326,6 @@ async function validateIosMatrix({
         `ARCHS=${matrix.architecture}`,
         `ONLY_ACTIVE_ARCH=${matrix.onlyActiveArchitecture}`,
         "CODE_SIGNING_ALLOWED=NO",
-        "LD_GENERATE_MAP_FILE=YES",
-        "LD_MAP_FILE_PATH=$(TARGET_TEMP_DIR)/$(PRODUCT_NAME)-LinkMap-$(CURRENT_ARCH).txt",
         "build",
       ],
       { cwd: iosRoot, env },
@@ -1344,35 +1337,36 @@ async function validateIosMatrix({
     );
     await assertMachOArchitecture(lipo, executable, matrix.architecture);
 
-    const selectedArchives = await findFiles(
-      path.join(buildRoot, "Build/Products"),
-      "libexplorerkit_controller_ffi.a",
-    );
-    assert.equal(selectedArchives.length, 1, `${matrix.label} selected ${selectedArchives.length} archives`);
-    const expectedArchive = await assertRegularFile(
-      installedPackage,
-      `ios/ExplorerKitController.xcframework/${matrix.slice}/libexplorerkit_controller_ffi.a`,
-    );
-    const selectedHash = await sha256(selectedArchives[0]);
-    const expectedHash = await sha256(expectedArchive);
-    assert.equal(selectedHash, expectedHash, `${matrix.label} selected the wrong XCFramework slice`);
-
-    const executableSymbols = await runChecked(nm, ["-g", executable], { capture: true });
-    const builtLinkMaps = await findFiles(
+    // The app imports the boundary from the embedded dynamic framework, built
+    // for this architecture from the package's slice.
+    const embedded = await assertRegularFile(
       buildRoot,
-      `ExplorerKitExample-LinkMap-${matrix.architecture}.txt`,
+      `Build/Products/${matrix.productDirectory}/ExplorerKitExample.app/Frameworks/ExplorerKitFFI.framework/ExplorerKitFFI`,
     );
-    assert.equal(builtLinkMaps.length, 1, `${matrix.label} did not generate one app link map`);
-    await cp(builtLinkMaps[0], linkMap);
-    const linkMapText = await readFile(linkMap, "utf8");
-    for (const symbol of controllerSymbols) {
-      assert(executableSymbols.includes(`_${symbol}`), `${matrix.label} executable is missing ${symbol}`);
+    await assertMachOArchitecture(lipo, embedded, matrix.architecture);
+    const packaged = await assertRegularFile(
+      installedPackage,
+      `ios/ExplorerKitFFI.xcframework/${matrix.slice}/ExplorerKitFFI.framework/ExplorerKitFFI`,
+    );
+    const packagedArchitectures = await runChecked(lipo, ["-archs", packaged], { capture: true });
+    assert(
+      packagedArchitectures.trim().split(/\s+/).includes(matrix.architecture),
+      `${matrix.label}: ${matrix.slice} lacks ${matrix.architecture}`,
+    );
+    const linked = await runChecked(otool, ["-L", executable], { capture: true });
+    assert(
+      linked.includes("@rpath/ExplorerKitFFI.framework/ExplorerKitFFI"),
+      `${matrix.label} does not link ExplorerKitFFI.framework`,
+    );
+    assert(!/servo/i.test(linked), `${matrix.label} linked Servo`);
+    const imported = await runChecked(nm, ["-u", executable], { capture: true });
+    const exported = await runChecked(nm, ["-gU", embedded], { capture: true });
+    for (const symbol of ffiSymbols) {
+      assert(imported.includes(`_${symbol}`), `${matrix.label} executable does not import ${symbol}`);
+      assert(exported.includes(`_${symbol}`), `${matrix.label} ExplorerKitFFI does not export ${symbol}`);
     }
-    assertControllerSymbolsFromArchive(linkMapText, matrix.label);
-    const dynamicLibraries = await runChecked(otool, ["-L", executable], { capture: true });
-    assert(!/(?:servo|explorerkit)[^/\s]*\.(?:dylib|framework)/i.test(dynamicLibraries), `${matrix.label} linked dynamic Servo`);
     console.log(
-      `${matrix.label} arch=${matrix.architecture} slice=${matrix.slice} controller=${selectedHash} executable=${await sha256(executable)} linkmap=${await sha256(linkMap)}`,
+      `${matrix.label} arch=${matrix.architecture} slice=${matrix.slice} framework=${await sha256(embedded)} executable=${await sha256(executable)}`,
     );
   } finally {
     await rm(buildRoot, { recursive: true, force: true });
