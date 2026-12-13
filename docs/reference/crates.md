@@ -43,7 +43,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
-| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. It runs Servo views on macOS and system WebKit views on iOS through `IosViewHost`; the React Native macOS adapter uses it | React Native APIs, system WebKit views on macOS or Servo views on iOS (refused as unsupported), or any stable ABI promise |
+| `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in an engine set; an engine not compiled in returns UNSUPPORTED. Today the `servo` build (macOS) runs Servo views and the `system-webview` build (iOS) runs system WebKit views through `IosViewHost`; the React Native macOS adapter uses it | React Native APIs or any stable ABI promise |
 | `explorerkit-controller-ffi` | The Servo-free portable controller behind a four-function C boundary, packaged for iOS. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
@@ -167,7 +167,8 @@ notice.
 | Android native library | `explorerkit_host_android` (`libexplorerkit_host_android.so`) |
 | Android Gradle project | `:explorerkit-host-android` |
 | iOS binary | `ExplorerKitController.xcframework` (`libexplorerkit_controller_ffi.a`) |
-| macOS binary | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`) |
+| macOS binary, `servo` engine set | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` force-loaded from `libexplorerkit_ffi.a`, module `ExplorerKitFFI`) |
+| Apple binary, `system-webview` engine set (not shipped yet) | `ExplorerKitFFI.xcframework` (dynamic `ExplorerKitFFI.framework` slices for iOS devices and the simulator, same header and module as the Servo one; artifact and SBOM `ExplorerKit-apple-system-webview`; replaces `ExplorerKitController.xcframework` at stage 3) |
 | CocoaPods pod (iOS) | `ExplorerKit` |
 | CocoaPods pod (macOS, repository only) | `ExplorerKitMacOS` |
 | npm package | `react-native-explorerkit` |
@@ -178,8 +179,11 @@ notice.
 | --- | --- |
 | `crates/vendor/tikv-jemalloc-sys` | Patched allocator build for modern Android NDKs |
 | `patches/` | Temporary dependency patches for the GPUI example |
-| `distribution/` | Scripts that build the iOS controller XCFramework and the macOS framework |
-| `.github/workflows/macos-xcframework.yml` | A manually started job that checks, builds, and attests the macOS framework |
+| `distribution/ios` | Builds the iOS controller XCFramework that the React Native iOS pod ships today |
+| `distribution/macos` | Builds the Servo `ExplorerKitFFI.xcframework` for macOS, and the SBOM tool both Apple builds use |
+| `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set (today `system-webview`, with iOS slices), its private-API scan and privacy manifest |
+| `.github/workflows/macos-xcframework.yml` | A manually started job that checks, builds, and attests the Servo macOS framework |
+| `.github/workflows/apple-xcframework.yml` | A manually started job that checks and builds the `system-webview` framework and runs it in an iOS simulator; not attested, not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |
 
 See [Dependencies](dependencies.md) for why each patch exists.
