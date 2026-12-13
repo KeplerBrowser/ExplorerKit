@@ -12,16 +12,30 @@ import { basename, dirname, join, resolve } from 'node:path';
 
 const [
   metadataPath,
-  binaryPath,
   outputPath,
   version,
   created,
   licensesPath,
   noticesPath,
+  frameworkName,
+  ...sliceArguments
 ] = process.argv.slice(2);
-if (!noticesPath) {
+// Each slice is <library identifier>=<framework binary>, such as ios-arm64=/path/ExplorerKitFFI.
+const slices = sliceArguments.map((argument) => {
+  const separator = argument.indexOf('=');
+  if (separator < 1) {
+    throw new Error(`expected <library identifier>=<binary>, got ${argument}`);
+  }
+  const binaryPath = argument.slice(separator + 1);
+  return {
+    identifier: argument.slice(0, separator),
+    sha256: createHash('sha256').update(readFileSync(binaryPath)).digest('hex'),
+    size: statSync(binaryPath).size,
+  };
+});
+if (!frameworkName || frameworkName.includes('=') || slices.length === 0) {
   throw new Error(
-    'usage: create-sbom.mjs <metadata> <binary> <output> <version> <created> <licenses> <notices>'
+    'usage: create-sbom.mjs <metadata> <output> <version> <created> <licenses> <notices> <framework name> <identifier>=<binary>...'
   );
 }
 
@@ -61,9 +75,13 @@ const packages = [...reachable]
   .sort((left, right) => left.id.localeCompare(right.id));
 const id = (cargoPackage) =>
   `SPDXRef-${cargoPackage.id}`.replace(/[^A-Za-z0-9.-]/g, '-');
-const binarySha256 = createHash('sha256')
-  .update(readFileSync(binaryPath))
-  .digest('hex');
+// One slice keeps the binary's own checksum, as a single-binary SBOM always had.
+const slicesSha256 =
+  slices.length === 1
+    ? slices[0].sha256
+    : createHash('sha256')
+        .update(slices.map((slice) => `${slice.identifier} ${slice.sha256}\n`).join(''))
+        .digest('hex');
 const runtimeId = 'SPDXRef-ExplorerKitRuntime';
 
 mkdirSync(licensesPath, { recursive: true });
@@ -106,7 +124,7 @@ writeFileSync(
   [
     '# Third-Party Notices',
     '',
-    'This file records the version-locked Cargo runtime graph linked into the ExplorerKit macOS framework. Corresponding license and notice files found in each package are under `LICENSES/Cargo`.',
+    `This file records the version-locked Cargo runtime graph linked into the ExplorerKit ${frameworkName} framework. Corresponding license and notice files found in each package are under \`LICENSES/Cargo\`.`,
     '',
     '| Package | Version | Declared license | Source | License files |',
     '| --- | --- | --- | --- | ---: |',
@@ -119,8 +137,8 @@ const document = {
   spdxVersion: 'SPDX-2.3',
   dataLicense: 'CC0-1.0',
   SPDXID: 'SPDXRef-DOCUMENT',
-  name: `ExplorerKit-macOS-${version}`,
-  documentNamespace: `https://github.com/KeplerBrowser/ExplorerKit/sbom/macos/${version}/${binarySha256}`,
+  name: `ExplorerKit-${frameworkName}-${version}`,
+  documentNamespace: `https://github.com/KeplerBrowser/ExplorerKit/sbom/${frameworkName.toLowerCase()}/${version}/${slicesSha256}`,
   creationInfo: {
     created,
     creators: ['Tool: ExplorerKit distribution/macos/create-sbom.mjs'],
@@ -134,7 +152,9 @@ const document = {
       filesAnalyzed: false,
       licenseConcluded: 'NOASSERTION',
       licenseDeclared: 'MIT',
-      checksums: [{ algorithm: 'SHA256', checksumValue: binarySha256 }],
+      ...(slices.length === 1 && {
+        checksums: [{ algorithm: 'SHA256', checksumValue: slices[0].sha256 }],
+      }),
       packageFileName: 'ExplorerKitFFI.xcframework',
       primaryPackagePurpose: 'LIBRARY',
     },
@@ -167,14 +187,12 @@ const document = {
       relatedSpdxElement: id(pkg),
     })),
   ],
-  annotations: [
-    {
-      annotationDate: created,
-      annotationType: 'OTHER',
-      annotator: 'Tool: ExplorerKit distribution/macos/create-sbom.mjs',
-      comment: `Universal framework binary size: ${statSync(binaryPath).size} bytes`,
-    },
-  ],
+  annotations: slices.map((slice) => ({
+    annotationDate: created,
+    annotationType: 'OTHER',
+    annotator: 'Tool: ExplorerKit distribution/macos/create-sbom.mjs',
+    comment: `${slice.identifier} framework binary: SHA256 ${slice.sha256}, ${slice.size} bytes`,
+  })),
 };
 
 writeFileSync(outputPath, `${JSON.stringify(document, null, 2)}\n`);

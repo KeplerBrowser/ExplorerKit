@@ -344,12 +344,13 @@ mkdir -p "${release_root}/LICENSES"
 cp "${root}/LICENSE" "${release_root}/LICENSES/ExplorerKit.txt"
 bun "${root}/distribution/macos/create-sbom.mjs" \
   "${metadata}" \
-  "${binary}" \
   "${release_root}/ExplorerKit.spdx.json" \
   "${version}" \
   "${created_iso}" \
   "${release_root}/LICENSES/Cargo" \
-  "${release_root}/THIRD-PARTY-NOTICES.md"
+  "${release_root}/THIRD-PARTY-NOTICES.md" \
+  macOS \
+  "macos-arm64_x86_64=${binary}"
 
 if [ -e "${release_zip}" ] || [ -e "${dsym_zip}" ]; then
   echo "Refusing to overwrite existing release archives" >&2

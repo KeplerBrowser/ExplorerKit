@@ -10,6 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 test('SBOM includes only the reachable Cargo runtime graph', () => {
   const directory = mkdtempSync(join(tmpdir(), 'explorerkit-sbom-'));
@@ -110,12 +111,14 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
       [
         new URL('./create-sbom.mjs', import.meta.url).pathname,
         metadataPath,
-        binaryPath,
         sbomPath,
         '0.1.0',
         '2026-01-01T00:00:00Z',
         licensesPath,
         noticesPath,
+        'apple-system-webview',
+        `ios-arm64=${binaryPath}`,
+        `ios-arm64_x86_64-simulator=${binaryPath}`,
       ],
       { encoding: 'utf8' }
     );
@@ -126,6 +129,35 @@ test('SBOM includes only the reachable Cargo runtime graph', () => {
       'ExplorerKit',
       'explorerkit-ffi',
       'runtime',
+    ]);
+    expect(sbom.name).toBe('ExplorerKit-apple-system-webview-0.1.0');
+    expect(sbom.annotations.map((annotation) => annotation.comment.split(' ')[0])).toEqual([
+      'ios-arm64',
+      'ios-arm64_x86_64-simulator',
+    ]);
+
+    const single = spawnSync(
+      'bun',
+      [
+        new URL('./create-sbom.mjs', import.meta.url).pathname,
+        metadataPath,
+        join(directory, 'macos.spdx.json'),
+        '0.1.0',
+        '2026-01-01T00:00:00Z',
+        join(directory, 'macos-licenses'),
+        join(directory, 'macos-notices.md'),
+        'macOS',
+        `macos-arm64_x86_64=${binaryPath}`,
+      ],
+      { encoding: 'utf8' }
+    );
+    expect(single.status, single.stderr).toBe(0);
+    const macos = JSON.parse(readFileSync(join(directory, 'macos.spdx.json'), 'utf8'));
+    const binarySha = createHash('sha256').update('binary').digest('hex');
+    expect(macos.name).toBe('ExplorerKit-macOS-0.1.0');
+    expect(macos.documentNamespace).toContain(binarySha);
+    expect(macos.packages[0].checksums).toEqual([
+      { algorithm: 'SHA256', checksumValue: binarySha },
     ]);
     expect(readFileSync(noticesPath, 'utf8')).not.toContain('dev-only');
     expect(readFileSync(noticesPath, 'utf8')).not.toContain('build-only');
