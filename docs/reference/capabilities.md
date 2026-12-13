@@ -162,7 +162,7 @@ as denied and never opened. File inputs and camera and microphone requests use
 WebKit's own UI.
 
 ExplorerKitFFI exposes the same views to C, Objective-C, and Swift on iOS
-through `EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT`.
+through `EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW`.
 
 ### Site-data transfer
 

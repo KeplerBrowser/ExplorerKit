@@ -15,6 +15,8 @@
 #include <string>
 #include <thread>
 
+static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
+
 static std::atomic<int> gWakes{0};
 static std::atomic<int> gWakesOffMain{0};
 static int gFailures = 0;
@@ -252,7 +254,7 @@ static void Scenario(UIView *root) {
         explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SERVO, &refused) == EXPLORERKIT_FFI_UNSUPPORTED && refused == 0,
         LastError());
   Check(@"unknown engine", explorerkit_ffi_view_create(gRuntime, 0, &refused) == EXPLORERKIT_FFI_INVALID_ARGUMENT, LastError());
-  if (!ExpectStatus(@"create view", explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT, &view), EXPLORERKIT_FFI_OK)) {
+  if (!ExpectStatus(@"create view", explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &view), EXPLORERKIT_FFI_OK)) {
     return;
   }
 
@@ -344,7 +346,7 @@ static void Scenario(UIView *root) {
 
   // A sibling view: each view's events carry its own handle.
   ExplorerKitFFIView sibling = 0;
-  ExpectStatus(@"create sibling", explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT, &sibling), EXPLORERKIT_FFI_OK);
+  ExpectStatus(@"create sibling", explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &sibling), EXPLORERKIT_FFI_OK);
   ExpectStatus(@"attach sibling", explorerkit_ffi_view_attach(sibling, parent, narrow), EXPLORERKIT_FFI_OK);
   [gEvents removeAllObjects];
   if (!Load(sibling, @"/teardown.html")) {

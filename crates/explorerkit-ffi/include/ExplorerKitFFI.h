@@ -10,6 +10,13 @@
 #if defined(__APPLE__) && \
     (TARGET_OS_OSX || (TARGET_OS_IOS && !TARGET_OS_MACCATALYST))
 
+/*
+ * The version of the contract this header describes. Bump it on any change to
+ * the ABI or to documented semantics, so an adapter that asserts the value it
+ * was written against stops compiling instead of misbehaving.
+ */
+#define EXPLORERKIT_FFI_CONTRACT 1
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -74,9 +81,9 @@ typedef uint32_t ExplorerKitFFIEngine;
 enum {
   /* Servo. A build without Servo returns UNSUPPORTED (today: iOS). */
   EXPLORERKIT_FFI_ENGINE_SERVO = 1,
-  /* The system web view. A build without it returns UNSUPPORTED
-     (today: macOS). */
-  EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT = 2,
+  /* The system web view. A build without it returns UNSUPPORTED (today:
+     macOS, where this boundary does not host system views yet). */
+  EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW = 2,
 };
 
 /* Maximum size of a complete ControllerCommand v1 JSON envelope: 1 MiB. */
