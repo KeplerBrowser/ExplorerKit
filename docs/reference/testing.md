@@ -344,8 +344,9 @@ It protects the guarantee that ExplorerKitFFI on iOS keeps the same handles,
 statuses, threading and event JSON as on macOS while driving system WebKit
 views. The FFI boundary owns it. Rerun it on the oldest and newest supported
 iOS simulators after changing the FFI crate, the iOS host, or the shared
-Apple WebKit core. It needs a booted simulator, so plain `cargo test` and CI
-do not run it.
+Apple WebKit core. It needs a booted simulator, so plain `cargo test` does not
+run it. The hand-started Apple XCFramework workflow does, against the packaged
+simulator slice ([iOS](#explorerkitffixcframework-system-webview-set)).
 
 ## Test pages
 
@@ -791,6 +792,52 @@ bun run --cwd packages/react-native-explorerkit test:e2e:ios
 
 The public example in `examples/react-native-app` is a plain browser. Use it
 for a quick look, not for these checks.
+
+### ExplorerKitFFI.xcframework (system-webview set)
+
+```sh
+rustup target add aarch64-apple-ios aarch64-apple-ios-sim x86_64-apple-ios  # once
+distribution/apple/build-xcframework.sh system-webview
+```
+
+The script builds the `system-webview` `ExplorerKitFFI.xcframework`: dynamic
+framework slices `ios-arm64` and `ios-arm64_x86_64-simulator`, minimum iOS
+15.1, with no Servo in the dependency tree. Each slice must export exactly the
+twelve header functions on every architecture, link only system frameworks and
+`/usr/lib`, report its platform and minimum OS through `vtool`, keep no local
+paths after stripping, sign ad hoc, and match its dSYM, which the XCFramework
+carries. The SBOM covers the iOS Cargo graph only, and the header's SHA-256 is
+in the evidence. With `EXPLORERKIT_IOS_SIMULATOR` set to a booted simulator,
+the script runs the [ExplorerKitFFI (iOS)](#explorerkitffi-ios) simulator check
+against the packaged simulator slice; the `apple-xcframework.yml` workflow does
+this on the runner's first iPhone simulator. The workflow's artifact is not
+attested and not for release: nothing ships this framework yet, and the React
+Native iOS pod still uses `ExplorerKitController.xcframework`.
+
+The 27-step check has passed on iOS 17.5 and 27.2 simulators. iOS 15.1 to 17.4
+is untested, as no older simulator runtime is installed. The `x86_64` simulator
+architecture is link-verified only: it is built and checked, but the check runs
+the `arm64` simulator architecture.
+
+Each framework carries `distribution/apple/PrivacyInfo.xcprivacy`. The script
+fails when a slice calls a required-reason API the manifest does not declare,
+or declares one it does not call, and writes the categories it found to the
+evidence. Today that is the file timestamp category: `fstat`, called by the Rust
+standard library's backtrace symbolizer.
+
+Each slice also passes `distribution/apple/scan-private-api.mjs`. It fails on:
+an Objective-C selector or class name starting with `_` (objc2 keeps selector
+names as C strings, so it reads `__cstring` too); a string naming `UIWebView`
+or a private framework path; a linked private class; a dependency outside
+system frameworks and `/usr/lib`; an undefined symbol the SDK's public stub for
+that library does not export; and a call to `dlopen` or `dlsym`. It is not App
+Store validation: it finds these shapes, not every name Apple treats as
+private. `scan-private-api.test.mjs` checks the rules and plants a private
+selector, a `UIWebView` string and a `dlsym` call, each of which must fail. The
+scan and the privacy check protect App Store review of apps that embed the
+framework; the distribution scripts own them. Rerun the script after changing
+the FFI crate, the iOS host, the shared Apple WebKit core, or their
+dependencies.
 
 ## React Native on macOS (prototype)
 

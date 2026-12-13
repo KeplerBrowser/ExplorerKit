@@ -16,8 +16,9 @@ extern "C" {
 
 /*
  * ExplorerKitFFI is package-private glue for ExplorerKit's native adapters,
- * not a public C SDK. It hosts Servo views on macOS and system WebKit views on
- * iOS.
+ * not a public C SDK. Every build shares this header; each compiles in a set
+ * of engines, and the app asks for an engine per view. Today's builds are a
+ * Servo one for macOS and a system web view one for iOS.
  *
  * Handles. A runtime holds many views. Runtime and view handles come from one
  * process-wide counter: they are never reused, 0 means none, and they stay at
@@ -71,9 +72,10 @@ typedef uint64_t ExplorerKitFFIView;
 
 typedef uint32_t ExplorerKitFFIEngine;
 enum {
-  /* macOS only; UNSUPPORTED on iOS. */
+  /* Servo. A build without Servo returns UNSUPPORTED (today: iOS). */
   EXPLORERKIT_FFI_ENGINE_SERVO = 1,
-  /* iOS only; UNSUPPORTED on macOS. */
+  /* The system web view. A build without it returns UNSUPPORTED
+     (today: macOS). */
   EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT = 2,
 };
 

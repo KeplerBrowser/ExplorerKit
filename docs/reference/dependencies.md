@@ -123,11 +123,13 @@ files or source notices:
 | `patches/zed-font-kit-0.14.1-zed` | MIT or Apache-2.0 |
 | `patches/minidriver` | Changed WebDriver files retain their upstream notices. The helper also links WTF and bmalloc; its binary distribution needs the applicable notices for all compiled code. |
 
-The Android AAR, the iOS XCFramework, and the macOS framework contain
-compiled third-party code, including Servo. Before publishing any of them,
-ship the license notices of everything inside, and say where the source of
-MPL-2.0 code such as Servo can be found. The macOS build already writes an
-SPDX software bill of materials (`distribution/macos/create-sbom.mjs`).
+The Android AAR, the iOS XCFrameworks, and the macOS framework contain
+compiled third-party code; the Android and macOS ones include Servo. Before
+publishing any of them, ship the license notices of everything inside, and say
+where the source of MPL-2.0 code such as Servo can be found. The `servo` (macOS)
+and `system-webview` (iOS) `ExplorerKitFFI.xcframework` builds each write an SPDX
+software bill of materials of their own Cargo graph
+(`distribution/macos/create-sbom.mjs`).
 
 ExplorerKit is an independent project. It is not made, endorsed, or supported by
 the Servo project or Linux Foundation Europe, which hosts Servo. When you

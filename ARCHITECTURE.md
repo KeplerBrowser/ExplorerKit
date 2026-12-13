@@ -228,10 +228,32 @@ crates/                          Rust crates (one Cargo workspace)
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages
 docs/                            Documentation
-distribution/                    Scripts that build the iOS and macOS binaries
+distribution/                    Scripts that build the Apple binaries
 patches/, crates/vendor/         Temporary dependency patches
 upstream/servo/                  Pinned Servo source, for reference only
 ```
+
+Apple binaries of `explorerkit-ffi` follow two axes that never mix:
+
+- **Platform** is the Rust target. It becomes a slice of an
+  `ExplorerKitFFI.xcframework`, and Xcode picks the slice.
+- **Engines** decide which build of the same library it is, and the app
+  developer picks the build. A store rule is the app's reason to pick one;
+  ExplorerKit does not assume it.
+
+Every build is one library with one contract: the same header, module and
+functions. The app asks for an engine per view, and an engine not compiled into
+the build returns `UNSUPPORTED`. There is one XCFramework per engine set, with a
+slice for every platform where that set is built. The `servo` set (Servo; later
+also the system web view where there is one) has a macOS slice
+(`distribution/macos/`) that hosts Servo only today. The `system-webview` set has iOS device and simulator
+slices (`distribution/apple/`). Later, sets only gain slices: `system-webview`
+a macOS one ([#40](https://github.com/KeplerBrowser/ExplorerKit/issues/40)) and
+`servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). Only the
+`servo` set's macOS XCFramework ships today; the `system-webview` one replaces the iOS controller
+framework (`distribution/ios/`) at stage 3. The planned next step moves the Mac
+build into `distribution/apple/` as the `servo` set, and makes engines Cargo
+features of `explorerkit-ffi`.
 
 Each crate's job and dependency rules are in
 [Crates and packages](docs/reference/crates.md).

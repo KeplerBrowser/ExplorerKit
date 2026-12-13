@@ -256,4 +256,6 @@ The macOS adapter (`macos/ExplorerView.mm`) is not in the npm package. Local
 macOS apps use the repository-only `macos/ExplorerKitMacOS.podspec`, either
 with a prebuilt `ExplorerKitFFI.xcframework` and
 `EXPLORERKIT_BUILD_FROM_SOURCE=1`, or with a local `ExplorerKitMacOSBinary`
-pod. This keeps Servo out of the iOS pod.
+pod. This keeps Servo out of the iOS pod. A separate
+`system-webview` `ExplorerKitFFI.xcframework` with iOS slices is built by
+`distribution/apple/build-xcframework.sh`; the iOS pod does not use it yet.
