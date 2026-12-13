@@ -182,10 +182,17 @@ To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
+## Package WebKitGTK on Linux
+
+On Linux, `system-webview` uses WebKitGTK. Declare WebKitGTK as a runtime
+dependency in your app's Linux package so the package manager can install it
+when needed. This applies to X11 and native Wayland.
+
 ## Embed a WebKitGTK page on Linux X11
 
 Enable the `system-webview` feature on `explorerkit` and choose
-`explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime.
+`explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
 On Debian, install `pkg-config`, `libgtk-3-dev`, `libx11-dev`, and
 `libwebkit2gtk-4.1-dev` (2.38 or newer) to build. Install
 `libwebkit2gtk-4.1-0` and its GTK 3 and X11 dependencies on the runtime
@@ -271,7 +278,8 @@ See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk)
 
 Enable `servo` and `system-webview` to compile both engines. The build
 target picks the system library, so Linux and macOS share one dependency
-line.
+line. See [Rust engine features](../reference/crates.md#rust-engine-features)
+for target support and the names these features replace.
 
 ```toml
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
@@ -302,8 +310,8 @@ physical viewport bounds described above.
 
 The mixed host initializes GTK on the first WebKitGTK request. If GTK
 cannot initialize or has selected a different display backend, the request
-returns a host error and Servo remains usable. Install the WebKitGTK
-runtime libraries when using the mixed feature.
+returns a host error and Servo remains usable. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
 
 `SurfaceHostOptions::with_config_directory` configures Servo's process
 profile. The mixed host uses the same WebKitGTK storage as the standalone
@@ -312,8 +320,9 @@ cookies or local storage.
 
 ## Composite WebKitGTK on native Wayland
 
-Enable `servo` and `system-webview` and use the mixed host on the app's GTK UI
-thread. GTK must select Wayland. This mode runs without XWayland.
+Enable `servo` and `system-webview` and use the mixed host on the app's GTK
+UI thread. GTK must select Wayland. This mode runs without XWayland. See
+[Linux packaging](#package-webkitgtk-on-linux) for the runtime dependency.
 
 ```rust
 let host = LinuxViewHost::new_with_wayland_webkit(
