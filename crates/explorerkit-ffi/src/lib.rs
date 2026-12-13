@@ -52,7 +52,7 @@ const MAX_COMMAND_BYTES: usize = 1024 * 1024;
 /// Handles stay exact in JSON numbers and JavaScript.
 const MAX_HANDLE: u64 = (1 << 53) - 1;
 const ENGINE_SERVO: u32 = 1;
-const ENGINE_SYSTEM_WEBKIT: u32 = 2;
+const ENGINE_SYSTEM_WEBVIEW: u32 = 2;
 const INPUT_POINTER_MOVE: u32 = 0;
 const INPUT_POINTER_BUTTON: u32 = 1;
 const INPUT_POINTER_WHEEL: u32 = 2;
@@ -477,7 +477,7 @@ fn platform_host(
 #[cfg(target_os = "ios")]
 type PlatformHost = IosViewHost;
 #[cfg(target_os = "ios")]
-const PLATFORM_ENGINE: u32 = ENGINE_SYSTEM_WEBKIT;
+const PLATFORM_ENGINE: u32 = ENGINE_SYSTEM_WEBVIEW;
 #[cfg(target_os = "ios")]
 const OTHER_ENGINE_UNSUPPORTED: &str = "Servo views are not available on iOS";
 
@@ -1075,7 +1075,7 @@ unsafe fn create_view<H: Host>(runtime: u64, engine: u32, out_view: *mut u64) ->
     }
     let view = run_accepted(runtime, |runtime: &mut FfiRuntime<H>| {
         if engine != PLATFORM_ENGINE {
-            if engine == ENGINE_SERVO || engine == ENGINE_SYSTEM_WEBKIT {
+            if engine == ENGINE_SERVO || engine == ENGINE_SYSTEM_WEBVIEW {
                 return Err(Failure::new(Status::Unsupported, OTHER_ENGINE_UNSUPPORTED));
             }
             return invalid("unknown engine");

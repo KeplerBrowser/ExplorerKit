@@ -13,6 +13,8 @@
 #include <thread>
 #include <utility>
 
+static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
+
 @interface ExplorerKitLifecycleView : NSView
 @end
 

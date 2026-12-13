@@ -537,7 +537,7 @@ fn a_handle_of_the_other_kind_is_stale() {
     assert_eq!(as_runtime.update().0, Status::StaleHandle);
     assert_eq!(as_runtime.destroy(), Status::StaleHandle);
     let mut nested = 0;
-    for engine in [ENGINE_SERVO, ENGINE_SYSTEM_WEBKIT, 0] {
+    for engine in [ENGINE_SERVO, ENGINE_SYSTEM_WEBVIEW, 0] {
         assert_eq!(
             status(unsafe { create_view::<TestHost>(view, engine, &mut nested) }),
             Status::StaleHandle,
@@ -995,7 +995,7 @@ fn preflight_rejections_leave_the_view_usable() {
 
     let mut out = u64::MAX;
     assert_eq!(
-        status(unsafe { create_view::<TestHost>(fixture.runtime, ENGINE_SYSTEM_WEBKIT, &mut out) }),
+        status(unsafe { create_view::<TestHost>(fixture.runtime, ENGINE_SYSTEM_WEBVIEW, &mut out) }),
         Status::Unsupported
     );
     assert_eq!(out, 0);

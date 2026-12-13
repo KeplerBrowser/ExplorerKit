@@ -29,6 +29,7 @@ void wake_callback(void *context, ExplorerKitFFIRuntime runtime) noexcept {
 
 static_assert(std::is_same_v<decltype(&wake_callback),
                              ExplorerKitFFIWakeCallback>);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 1);
 static_assert(std::is_same_v<ExplorerKitFFIStatus, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIEngine, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIRuntime, std::uint64_t>);
@@ -42,7 +43,7 @@ static_assert(EXPLORERKIT_FFI_OK == 0 &&
               EXPLORERKIT_FFI_VIEW_FAILED == 6 &&
               EXPLORERKIT_FFI_RUNTIME_ERROR == 7 && EXPLORERKIT_FFI_PANIC == 8);
 static_assert(EXPLORERKIT_FFI_ENGINE_SERVO == 1 &&
-              EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT == 2);
+              EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW == 2);
 
 static_assert(std::is_standard_layout_v<ExplorerKitFFIViewport>);
 static_assert(sizeof(ExplorerKitFFIViewport) == 20);
@@ -152,8 +153,8 @@ int main() {
 
   ExplorerKitFFIView webkit = 1;
   status = explorerkit_ffi_view_create(
-      runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBKIT, &webkit);
-  if (!expect_status("system WebKit views are unsupported here", status,
+      runtime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &webkit);
+  if (!expect_status("system web views are unsupported here", status,
                      EXPLORERKIT_FFI_UNSUPPORTED) ||
       !expect_true("a failed create writes no handle", webkit == 0)) {
     return EXIT_FAILURE;
