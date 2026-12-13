@@ -34,6 +34,7 @@ pub(in crate::webview) use selection::{decline, Pending, Selection};
 type DataCompletion = Block<dyn Fn(*mut NSData)>;
 type LoadDecision = Block<dyn Fn(*mut DataCompletion)>;
 
+#[cfg(feature = "private-api")]
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -78,6 +79,7 @@ const SNAPSHOT: &str = r#"JSON.stringify([...document.querySelectorAll('link')].
  media:!e.media || matchMedia(e.media).matches, sizes:[...e.sizes]
 })))"#;
 
+#[cfg(feature = "private-api")]
 fn native_key(parameters: &AnyObject) -> Option<Key> {
     if !unsafe { msg_send![parameters, respondsToSelector: sel!(attributes)] } {
         return None;
@@ -213,11 +215,29 @@ fn decode_native(bytes: Vec<u8>) -> Option<(FaviconImage, Vec<u8>)> {
 }
 
 pub(super) struct IconRegistration {
+    #[cfg(feature = "private-api")]
     view: Retained<WKWebView>,
+    #[cfg(feature = "private-api")]
     _delegate: Retained<IconDelegate>,
 }
 
 impl IconRegistration {
+    /// WebKit publishes no icon loading delegate, so a build without
+    /// `private-api` attaches none and its views report no favicons.
+    #[cfg(not(feature = "private-api"))]
+    pub(super) fn attach(_view: Retained<WKWebView>, _sink: SystemCallbackSink) -> Option<Self> {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        if cfg!(debug_assertions) {
+            WARNED.call_once(|| {
+                eprintln!(
+                    "ExplorerKit: built without the `private-api` feature; system web views report no favicons and no popup hint"
+                )
+            });
+        }
+        None
+    }
+
+    #[cfg(feature = "private-api")]
     pub(super) fn attach(view: Retained<WKWebView>, sink: SystemCallbackSink) -> Option<Self> {
         // SAFETY: the private property is weak. Keep a separate strong delegate,
         // beside the navigation and UI delegates, for this native lifetime.
@@ -237,6 +257,7 @@ impl IconRegistration {
     }
 }
 
+#[cfg(feature = "private-api")]
 impl Drop for IconRegistration {
     fn drop(&mut self) {
         // SAFETY: attachment checked this selector, and the retained view is live.
@@ -247,6 +268,7 @@ impl Drop for IconRegistration {
     }
 }
 
+#[cfg(feature = "private-api")]
 fn icon_loading_available(view: &NSObject) -> bool {
     view.respondsToSelector(sel!(_setIconLoadingDelegate:))
 }
@@ -1083,6 +1105,7 @@ mod tests {
         assert_eq!(decode_bytes(&valid[..valid.len() / 2]), None);
     }
 
+    #[cfg(feature = "private-api")]
     #[test]
     fn missing_private_selector_keeps_icon_loading_unavailable() {
         assert!(!icon_loading_available(&NSObject::new()));

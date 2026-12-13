@@ -14,8 +14,12 @@ default = []
 # servo feature adds no engine.
 servo = ["explorerkit/servo"]
 system-webview = ["explorerkit/system-webview"]
+# Calls to platform API the platform does not publish, off unless a build asks
+# for it. Without it the macOS system web view reports no favicons and no
+# popup hint.
+private-api = ["explorerkit/private-api"]
 
 [target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 raw-window-handle = { workspace = true }
-explorerkit = { path = "../explorerkit" }
+explorerkit = { path = "../explorerkit", default-features = false }
 explorerkit-embedder = { path = "../explorerkit-embedder" }

@@ -287,7 +287,7 @@ This does not prove per-navigation outcome attribution or all-network quiescence
 ### ExplorerKitFFI (macOS)
 
 ```sh
-for features in servo system-webview servo,system-webview ""; do
+for features in servo system-webview system-webview,private-api servo,system-webview ""; do
   cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --locked
 done
 ```
@@ -438,7 +438,7 @@ types, check each [build configuration](macos-system-webview.md#set-up)
 separately. An all-features run cannot prove either single-engine build:
 
 ```sh
-for features in servo system-webview servo,system-webview; do
+for features in servo system-webview system-webview,private-api servo,system-webview,private-api; do
   cargo test --manifest-path crates/Cargo.toml -p explorerkit --locked \
     --no-default-features --features "$features" --lib -- --test-threads=1
 done

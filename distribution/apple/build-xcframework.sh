@@ -26,12 +26,10 @@ engine_set="${1:-}"
 # is built for, and the CocoaPods binary pod its release archive feeds, if any.
 case "${engine_set}" in
   servo)
-    # Servo only for now. The boundary can host the system web view on macOS too,
-    # but the macOS WebKit host compiles in two private selectors, each sent only
-    # when WebKit responds to it: _setIconLoadingDelegate:
-    # (crates/explorerkit/src/webview/macos/favicon.rs) and _wantsPopup
-    # (crates/explorerkit/src/webview/macos.rs). The row becomes servo,system-webview
-    # once a set can leave them out, so the shipped framework names neither.
+    # Servo only for now. The boundary can host the system web view on macOS too.
+    # The macOS WebKit host's private selectors, _setIconLoadingDelegate: and
+    # _wantsPopup, compile in only with explorerkit-ffi's private-api feature, so
+    # servo,system-webview would name neither. Adding it is not decided yet.
     features=servo
     slices=(macos-arm64_x86_64)
     binary_pod=ExplorerKitMacOSBinary
