@@ -5,26 +5,29 @@ pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewComman
 mod user_agent;
 pub use user_agent::UserAgent;
 
-#[cfg(all(feature = "linux-webkit", target_os = "linux"))]
+#[cfg(all(feature = "system-webview", target_os = "linux"))]
 /// WebKitGTK child views for app-owned X11 windows.
-/// With `linux-system-webview`, the mixed host also offers composited WebKitGTK on Wayland.
+/// With `servo` and `system-webview`, the mixed host also offers composited WebKitGTK on Wayland.
 pub mod linux;
 
-#[cfg(all(feature = "windows-webview2", target_os = "windows"))]
+#[cfg(all(feature = "system-webview", target_os = "windows"))]
 /// WebView2 child views for app-owned Win32 windows.
 pub mod windows;
 
 // The system WebKit view core shared by the macOS and iOS hosts.
-#[cfg(any(
-    all(feature = "macos-webkit", target_os = "macos"),
-    all(feature = "ios-webkit", target_os = "ios")
+#[cfg(all(
+    feature = "system-webview",
+    any(target_os = "macos", target_os = "ios")
 ))]
 mod apple;
 
 // Apple hosts re-export the identifier; a Servo-only macOS host takes one too.
 #[cfg(any(
-    all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"),
-    all(feature = "ios-webkit", target_os = "ios")
+    all(
+        any(feature = "servo", feature = "system-webview"),
+        target_os = "macos"
+    ),
+    all(feature = "system-webview", target_os = "ios")
 ))]
 mod data_store {
     /// Stable WKWebView website-data store identity supplied by the host.
@@ -35,10 +38,13 @@ mod data_store {
     pub struct WebKitDataStoreIdentifier(pub [u8; 16]);
 }
 
-#[cfg(all(any(feature = "servo", feature = "macos-webkit"), target_os = "macos"))]
+#[cfg(all(
+    any(feature = "servo", feature = "system-webview"),
+    target_os = "macos"
+))]
 /// macOS host adapter for create-time Servo or system-WebView selection.
 pub mod macos;
 
-#[cfg(all(feature = "ios-webkit", target_os = "ios"))]
+#[cfg(all(feature = "system-webview", target_os = "ios"))]
 /// System WebKit views for app-owned UIKit views.
 pub mod ios;

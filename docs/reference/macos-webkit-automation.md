@@ -10,12 +10,12 @@ For supported operations, tested runtimes and known native defects, see
 
 ## Enable the adapter
 
-Enable `macos-webkit-automation` on the `explorerkit` dependency. It includes
-`macos-webkit`; it does not include Servo. Adding `servo` includes both engines,
+Enable `webkit-automation` on the `explorerkit` dependency. It includes
+`system-webview`; it does not include Servo. Adding `servo` includes both engines,
 but this automation connection still controls only eligible system views.
 
 ```toml
-explorerkit = { path = "path/to/explorerkit", features = ["macos-webkit-automation"] }
+explorerkit = { path = "path/to/explorerkit", features = ["webkit-automation"] }
 ```
 
 Get the control handle before moving the host into the Runtime:

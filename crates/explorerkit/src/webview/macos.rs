@@ -1,19 +1,19 @@
 //! macOS host adapter for create-time Servo or system-WebView selection.
 
-#[cfg(all(test, feature = "macos-webkit"))]
+#[cfg(all(test, feature = "system-webview"))]
 use std::cell::Cell;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use std::rc::Weak;
 
 use explorerkit_embedder::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
     SiteDataSnapshot, SiteDataWriteSummary, WebsiteStoreId,
 };
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use explorerkit_embedder::PopupCreated;
 use explorerkit_embedder::{
     ConfigurableHost, ContextMenuAction, Host, HostError, HostEvent, HostInputEvent,
@@ -23,43 +23,43 @@ use explorerkit_embedder::{
 use explorerkit_host::{
     HostSurface, NativeSurface, SurfaceDelegate, SurfaceError, SurfaceSize, SurfaceViewport,
 };
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use objc2::{msg_send, rc::Retained, sel, MainThreadMarker, MainThreadOnly};
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use objc2_app_kit::{NSAutoresizingMaskOptions, NSView};
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use objc2_foundation::{NSObject, NSObjectProtocol, NSProcessInfo};
 use raw_window_handle::HasWindowHandle;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use raw_window_handle::{HandleError, RawWindowHandle, WindowHandle};
 
 use crate::surface::{SurfaceFrame, SurfaceHostOptions};
 #[cfg(feature = "servo")]
 use crate::{input::KeyboardEvent, surface::SurfaceHost};
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 pub(in crate::webview) mod appkit;
 // macOS-only: WebKit's favicon loading delegate is a private interface.
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 pub(in crate::webview) mod favicon;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 mod snapshot;
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 pub use explorerkit_embedder::webkit_snapshot::{WebKitSnapshot, WebKitSnapshotRequest};
 
 // macOS-only: WebDriver automation drives private WebKit interfaces.
-#[cfg(feature = "macos-webkit-automation")]
+#[cfg(feature = "webkit-automation")]
 pub mod automation;
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use super::apple::ui_delegate::{self, DelegateView};
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use super::apple::{
     self, configuration, configuration::SystemWebViewContext, dialogs, navigation, observation,
     site_data, NativeView, SystemCallbackSink, SystemCallbacks,
 };
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 use objc2_web_kit::{
     WKInactiveSchedulingPolicy, WKNavigationAction, WKWebView, WKWebViewConfiguration,
     WKWindowFeatures,
@@ -89,7 +89,7 @@ pub fn compiled_engines() -> &'static [MacOsWebViewKind] {
     &[
         #[cfg(feature = "servo")]
         MacOsWebViewKind::Servo,
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         MacOsWebViewKind::SystemWebView,
     ]
 }
@@ -114,7 +114,7 @@ pub struct MacOsWebViewOptions {
     /// Selects the concrete engine view for this handle.
     pub kind: MacOsWebViewKind,
     /// Opts this system view into the macOS native automation and prompt paths.
-    /// Requires `macos-webkit-automation`; unsupported for Servo views.
+    /// Requires `webkit-automation`; unsupported for Servo views.
     pub webkit_automation: bool,
     /// Selects the native inactive policy. An unset option uses WebKit's default.
     pub webkit_inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
@@ -151,18 +151,18 @@ impl MacOsWebViewOptions {
 pub struct MacOsViewHostOptions {
     surface_host: SurfaceHostOptions,
     webkit_data_store_identifier: WebKitDataStoreIdentifier,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     system_user_agent: super::UserAgent,
     new_webview_destination_handler: Option<Rc<NewWebViewDestinationHandler>>,
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     automation_selection: Option<Rc<dyn Fn(WebViewHandle)>>,
 }
 
 type NewWebViewDestinationHandler =
     dyn Fn(&NewWebViewRequest) -> Result<AppKitNewWebViewDestination, SurfaceError>;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 type NewWebViewHandler = dyn Fn(&NewWebViewRequest) -> NewWebViewDecision;
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 type SystemChildViews = RefCell<HashMap<WebViewHandle, Box<SystemWebViewState>>>;
 
 /// An already mounted app-owned destination for an original native child.
@@ -170,7 +170,7 @@ type SystemChildViews = RefCell<HashMap<WebViewHandle, Box<SystemWebViewState>>>
 /// The retained parent must own its AppKit view and keep its containing window
 /// valid until successful detach or destruction. ExplorerKit owns only the
 /// native webview and its inner container, not the app window or layout policy.
-#[cfg_attr(not(feature = "macos-webkit"), allow(dead_code))]
+#[cfg_attr(not(feature = "system-webview"), allow(dead_code))]
 pub struct AppKitNewWebViewDestination {
     surface: HostSurface,
     viewport: SurfaceViewport,
@@ -201,17 +201,17 @@ impl MacOsViewHostOptions {
         Self {
             surface_host,
             webkit_data_store_identifier,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             system_user_agent: Default::default(),
             new_webview_destination_handler: None,
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(feature = "webkit-automation")]
             automation_selection: None,
         }
     }
 
     /// Sets the user agent for this host's WebKit roots and native children.
     /// Servo views keep their own user agent. Invalid values fail on first attachment.
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
         self.system_user_agent = value;
         self
@@ -257,12 +257,12 @@ pub trait AppKitViewDelegate: SurfaceDelegate {
 enum MacOsView {
     #[cfg(feature = "servo")]
     Servo,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     System(Box<SystemWebViewState>),
 }
 
 /// A system view's state: the AppKit shell's own, around the shared core.
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 struct SystemWebViewState {
     store_identifier: WebKitDataStoreIdentifier,
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
@@ -276,7 +276,7 @@ struct SystemWebViewState {
     handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl Drop for SystemWebViewState {
     fn drop(&mut self) {
         // Tear down as one struct did before the core moved out: every native
@@ -291,7 +291,7 @@ impl Drop for SystemWebViewState {
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl SystemWebViewState {
     fn new(generation: u64, store_identifier: WebKitDataStoreIdentifier) -> Self {
         Self {
@@ -326,7 +326,7 @@ impl SystemWebViewState {
 
 /// Where a page-created view goes: the app's handlers and the staging map.
 #[derive(Clone)]
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 pub(in crate::webview) struct SystemNewWebView {
     store_identifier: WebKitDataStoreIdentifier,
     pending: Weak<SystemChildViews>,
@@ -334,7 +334,7 @@ pub(in crate::webview) struct SystemNewWebView {
     handler: Rc<RefCell<Option<Rc<NewWebViewHandler>>>>,
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl SystemNewWebView {
     pub(in crate::webview) fn request(
         &self,
@@ -403,7 +403,7 @@ impl SystemNewWebView {
         validate_destination(&destination)?;
         let child = registration.webview();
         let sink = SystemCallbackSink::register(view.sink.callbacks.clone(), child, 1);
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         let automation = view
             .sink
             .callbacks
@@ -411,7 +411,7 @@ impl SystemNewWebView {
             .views
             .get(&view.sink.target)
             .map(|state| (state.automation.owner.clone(), state.automation.eligible));
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         if let Some((owner, enabled)) = &automation {
             if let Some(owner) = owner.upgrade() {
                 owner.initialize_view(&sink, *enabled);
@@ -461,7 +461,7 @@ impl SystemNewWebView {
             }
         };
         let native_view = native.webview();
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         if let Some((owner, _)) = automation {
             if let Some(owner) = owner.upgrade() {
                 owner.attached(&sink, child, &native_view);
@@ -494,7 +494,7 @@ impl SystemNewWebView {
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn validate_destination(destination: &AppKitNewWebViewDestination) -> Result<(), HostError> {
     MainThreadMarker::new()
         .ok_or_else(|| HostError::new("native child must be created on the AppKit main thread"))?;
@@ -518,7 +518,7 @@ fn validate_destination(destination: &AppKitNewWebViewDestination) -> Result<(),
 }
 
 // WebKit's private computed preference, never the optional explicit `_popup` token.
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn wants_popup(features: &NSObject) -> Option<bool> {
     if !features.respondsToSelector(sel!(_wantsPopup)) {
         return None;
@@ -539,31 +539,31 @@ pub struct MacOsViewHost<S> {
     servo: SurfaceHost<S>,
     #[cfg(not(feature = "servo"))]
     services: S,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     webkit_data_store_identifier: WebKitDataStoreIdentifier,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, MacOsView>,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     system_context: Option<SystemWebViewContext>,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     callbacks: Rc<RefCell<SystemCallbacks>>,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     registrar: Option<WebViewRegistrar>,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     next_generation: u64,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     pending_children: Rc<SystemChildViews>,
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     new_webview_destination_handler: Option<Rc<NewWebViewDestinationHandler>>,
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     automation: Rc<automation::State>,
 }
 
 impl<S> MacOsViewHost<S> {
     /// Creates the macOS host with existing Servo surface services and a default WebKit store.
     pub fn new(services: S, options: MacOsViewHostOptions) -> Self {
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         let wake = options.surface_host.event_loop_waker().clone();
         #[cfg(feature = "servo")]
         let servo = {
@@ -571,38 +571,38 @@ impl<S> MacOsViewHost<S> {
             servo.set_navigation_state_events();
             servo
         };
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         let _ = (
             options.webkit_data_store_identifier,
             options.new_webview_destination_handler,
         );
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(wake)));
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         let automation = automation::State::new(callbacks.clone(), options.automation_selection);
         Self {
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(feature = "webkit-automation")]
             automation,
             #[cfg(feature = "servo")]
             servo,
             #[cfg(not(feature = "servo"))]
             services,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             webkit_data_store_identifier: options.webkit_data_store_identifier,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             system_user_agent: options.system_user_agent,
             views: HashMap::new(),
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             system_context: None,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             callbacks,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             registrar: None,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             next_generation: 0,
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             pending_children: Rc::default(),
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             new_webview_destination_handler: options.new_webview_destination_handler,
         }
     }
@@ -635,13 +635,13 @@ impl<S> MacOsViewHost<S> {
         clippy::type_complexity,
         reason = "Preserve the host batch-update result shape."
     )]
-    #[cfg(all(feature = "servo", feature = "macos-webkit"))]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn finish_servo_pump(
         &self,
         _webviews: &[WebViewHandle],
         result: Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError>,
     ) -> Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError> {
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         if result.is_err() {
             if let Some(registrar) = &self.registrar {
                 for &webview in _webviews {
@@ -656,7 +656,7 @@ impl<S> MacOsViewHost<S> {
         result
     }
 
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     fn next_generation(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1);
         self.next_generation
@@ -665,7 +665,7 @@ impl<S> MacOsViewHost<S> {
     fn sync_views(&mut self) {
         // Callbacks stage complete owners without borrowing this host. End the
         // staging guard before transfer or destruction can call native code.
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let children = std::mem::take(&mut *self.pending_children.borrow_mut());
             for (handle, state) in children {
@@ -693,7 +693,7 @@ impl<S> MacOsViewHost<S> {
                 .filter_map(|handle| self.views.remove(&handle))
                 .collect();
             drop(retired);
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(feature = "webkit-automation")]
             if self.automation.retirement_pending.get() {
                 // Destruction above can itself stage callbacks. Do not release
                 // the barrier while any retired owner or UI callback survives.
@@ -736,13 +736,13 @@ impl<S> MacOsViewHost<S> {
         match self.views.get(&webview) {
             #[cfg(feature = "servo")]
             Some(MacOsView::Servo) => Ok(true),
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             Some(MacOsView::System(_)) => Ok(false),
             None => Err(unknown_webview(webview)),
         }
     }
 
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     fn system_sink(&self, webview: WebViewHandle, generation: u64) -> SystemCallbackSink {
         SystemCallbackSink {
             target: (webview.raw(), generation),
@@ -750,13 +750,13 @@ impl<S> MacOsViewHost<S> {
         }
     }
 
-    #[cfg(feature = "macos-webkit")]
+    #[cfg(feature = "system-webview")]
     fn reset_system_generation(&mut self, webview: WebViewHandle) {
         let old_generation = match self.views.get(&webview) {
             Some(MacOsView::System(state)) => state.core.generation,
             _ => return,
         };
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         let saved_automation = self
             .callbacks
             .borrow_mut()
@@ -766,7 +766,7 @@ impl<S> MacOsViewHost<S> {
         self.system_sink(webview, old_generation).invalidate();
         let generation = self.next_generation();
         SystemCallbackSink::register(self.callbacks.clone(), webview, generation);
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         if let Some(mut saved) = saved_automation {
             saved.native = None;
             saved.attached = false;
@@ -788,9 +788,9 @@ impl<S> MacOsViewHost<S> {
 
 impl<S> Drop for MacOsViewHost<S> {
     fn drop(&mut self) {
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         self.automation.disconnect(None);
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let pending = std::mem::take(&mut *self.pending_children.borrow_mut());
             for (&webview, state) in &pending {
@@ -835,7 +835,8 @@ where
         store: Option<WebsiteStoreId>,
     ) -> Result<(), HostError> {
         if store.is_some()
-            && (options.kind != MacOsWebViewKind::SystemWebView || !cfg!(feature = "macos-webkit"))
+            && (options.kind != MacOsWebViewKind::SystemWebView
+                || !cfg!(feature = "system-webview"))
         {
             return Err(HostError::site_data(SiteDataErrorKind::Unavailable));
         }
@@ -852,19 +853,19 @@ where
                     "WebKit automation is unavailable for Servo views",
                 ));
             }
-            #[cfg(not(feature = "macos-webkit-automation"))]
-            return Err(HostError::new("macos-webkit-automation is not compiled"));
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(not(feature = "webkit-automation"))]
+            return Err(HostError::new("webkit-automation is not compiled"));
+            #[cfg(feature = "webkit-automation")]
             automation::native::check_available()?;
         }
         match options.kind {
             MacOsWebViewKind::Servo => self.create_webview(session, webview),
             MacOsWebViewKind::SystemWebView => {
-                #[cfg(not(feature = "macos-webkit"))]
+                #[cfg(not(feature = "system-webview"))]
                 {
                     Err(system_not_compiled())
                 }
-                #[cfg(feature = "macos-webkit")]
+                #[cfg(feature = "system-webview")]
                 {
                     if options.webkit_inactive_scheduling_policy.is_some()
                         && NSProcessInfo::processInfo()
@@ -888,10 +889,10 @@ where
                     let generation = self.next_generation();
                     let sink =
                         SystemCallbackSink::register(self.callbacks.clone(), webview, generation);
-                    #[cfg(feature = "macos-webkit-automation")]
+                    #[cfg(feature = "webkit-automation")]
                     self.automation
                         .initialize_view(&sink, options.webkit_automation);
-                    #[cfg(not(feature = "macos-webkit-automation"))]
+                    #[cfg(not(feature = "webkit-automation"))]
                     let _ = sink;
                     let mut state = SystemWebViewState::new(generation, store_identifier);
                     state.inactive_scheduling_policy = options.webkit_inactive_scheduling_policy;
@@ -905,7 +906,7 @@ where
 }
 
 #[cfg_attr(
-    not(all(feature = "servo", feature = "macos-webkit")),
+    not(all(feature = "servo", feature = "system-webview")),
     allow(unused_variables)
 )]
 impl<S> Host for MacOsViewHost<S>
@@ -917,11 +918,11 @@ where
         match self.views.get(&view) {
             #[cfg(feature = "servo")]
             Some(MacOsView::Servo) => self.servo.site_data_scope(view),
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             Some(MacOsView::System(_)) if configuration::named_stores_available() => {
                 Ok(SiteDataScope::HostStore)
             }
-            #[cfg(feature = "macos-webkit")]
+            #[cfg(feature = "system-webview")]
             Some(MacOsView::System(_)) => {
                 Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
             }
@@ -934,7 +935,7 @@ where
         source: WebViewHandle,
         selection: SiteDataSelection,
     ) -> Result<SiteDataOperation<SiteDataSnapshot>, SiteDataError> {
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             self.sync_views();
             if !configuration::named_stores_available() {
@@ -963,7 +964,7 @@ where
             state.core.capture = capture;
             Ok(operation)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             let _ = (source, selection);
             Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
@@ -980,7 +981,7 @@ where
             self.sync_views();
             match self.views.get(&destination) {
                 Some(MacOsView::Servo) => self.servo.initialize_site_data(destination, snapshot),
-                #[cfg(feature = "macos-webkit")]
+                #[cfg(feature = "system-webview")]
                 Some(MacOsView::System(_)) => {
                     Err(SiteDataError::admission(SiteDataErrorKind::WrongEngine))
                 }
@@ -995,7 +996,7 @@ where
     }
 
     fn set_webview_registrar(&mut self, registrar: WebViewRegistrar) {
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             self.registrar = Some(registrar.clone());
         }
@@ -1013,7 +1014,7 @@ where
         if _is_servo {
             return self.servo.set_new_webview_handler(webview, handler);
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             if handler.is_none() {
                 let previous = system_state_mut(&mut self.views, webview)?
@@ -1034,17 +1035,17 @@ where
             drop(previous);
             Ok(())
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
     }
 
     fn shutdown(&mut self) -> Result<(), HostError> {
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         self.automation.disconnect(None);
         self.sync_views();
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             for (&webview, view) in &self.views {
                 #[allow(irrefutable_let_patterns)]
@@ -1092,7 +1093,7 @@ where
     }
 
     fn destroy_webview(&mut self, webview: WebViewHandle) -> Result<(), HostError> {
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         if self
             .registrar
             .as_ref()
@@ -1114,7 +1115,7 @@ where
             }
             return destroyed;
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let generation = match self.views.get(&webview) {
                 Some(MacOsView::System(state)) => state.core.generation,
@@ -1125,7 +1126,7 @@ where
             self.views.remove(&webview);
             Ok(())
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1135,7 +1136,7 @@ where
         &mut self,
         webviews: &[WebViewHandle],
     ) -> Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError> {
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             self.sync_views();
             self.servo.perform_all_updates(webviews).map(|results| {
@@ -1145,7 +1146,7 @@ where
                     .collect()
             })
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             self.sync_views();
             #[cfg(feature = "servo")]
@@ -1161,7 +1162,7 @@ where
                     matches!(view, MacOsView::System(_)).then_some(handle)
                 })
                 .collect();
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(feature = "webkit-automation")]
             while self.automation.pump_one() {
                 self.sync_views();
             }
@@ -1232,11 +1233,11 @@ where
                     .attach_surface_with_viewport(webview, surface, viewport),
             );
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             attach_system_view(self, webview, surface, viewport)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1252,12 +1253,12 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.resize_surface(webview, size));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let viewport = system_viewport(&self.views, webview)?.with_size(size);
             update_system_viewport(&mut self.views, webview, viewport)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1275,12 +1276,12 @@ where
                 self.servo.set_surface_scale_factor(webview, scale_factor),
             );
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let viewport = system_viewport(&self.views, webview)?.with_scale_factor(scale_factor);
             update_system_viewport(&mut self.views, webview, viewport)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1301,11 +1302,11 @@ where
                 previous_viewport,
             ));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             update_system_viewport(&mut self.views, webview, viewport)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1317,7 +1318,7 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.detach_surface(webview));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let state = system_state_mut(&mut self.views, webview)?;
             let native = state.core.webview.as_ref().ok_or_else(|| {
@@ -1327,7 +1328,7 @@ where
                 ))
             })?;
             native.set_visible(false);
-            #[cfg(feature = "macos-webkit-automation")]
+            #[cfg(feature = "webkit-automation")]
             {
                 let target = (webview.raw(), state.core.generation);
                 self.callbacks
@@ -1357,7 +1358,7 @@ where
             drop(parent);
             Ok(Vec::new())
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1373,7 +1374,7 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.set_popup_policy(webview, popup_policy));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             if popup_policy == PopupRequestPolicy::DefaultDeny {
                 self.set_new_webview_handler(webview, None)?;
@@ -1382,7 +1383,7 @@ where
                 Err(system_unsupported(webview, "managed child popup policy"))
             }
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1407,11 +1408,11 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child surfaces"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1434,11 +1435,11 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child surfaces"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1463,11 +1464,11 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child surfaces"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1488,11 +1489,11 @@ where
                 )
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child surfaces"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1513,11 +1514,11 @@ where
                 )
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child surfaces"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1533,25 +1534,25 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.dispatch_webview_command(webview, command));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             dispatch_system_command(&mut self.views, &self.callbacks, webview, command)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
     }
 
     fn system_webview_is_loading(&mut self, webview: WebViewHandle) -> Result<bool, HostError> {
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             self.view_is_servo(webview)?;
             Err(HostError::new(
                 "system-WebView loading state is unsupported by Servo",
             ))
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             // Reconcile only this target; full update/shutdown paths collect unrelated
             // owners. A newly registered native child is queryable before any pump.
@@ -1601,13 +1602,13 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let generation = system_state_mut(&mut self.views, webview)?.core.generation;
             navigation::resolve(&self.system_sink(webview, generation), navigation_id, allow)?;
             collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1632,7 +1633,7 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let generation = system_state_mut(&mut self.views, webview)?.core.generation;
             dialogs::resolve(
@@ -1644,7 +1645,7 @@ where
             )?;
             collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1667,11 +1668,11 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "Servo context-menu resolution"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1689,11 +1690,11 @@ where
                 with_navigation_state(self.servo.dismiss_context_menu(webview, context_menu_id))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "Servo context-menu dismissal"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1716,7 +1717,7 @@ where
                 ))
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             let state = system_state_mut(&mut self.views, webview)?;
             let sink = SystemCallbackSink {
@@ -1730,7 +1731,7 @@ where
             }
             state.core.evaluate(&sink, evaluation_id, script)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1746,14 +1747,14 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.dispatch_input_event(webview, event));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(HostError::new(format!(
             "system webview {} receives native AppKit input; forwarded HostInputEvent is unsupported",
             webview.raw()
         )))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1779,7 +1780,7 @@ where
     }
 
     fn perform_updates(&mut self, webview: WebViewHandle) -> Result<Vec<HostEvent>, HostError> {
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         {
             self.sync_views();
             while self.automation.pump_one() {
@@ -1791,11 +1792,11 @@ where
         if _is_servo {
             return with_navigation_state(self.servo.perform_updates(webview));
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             collect_system_updates(&mut self.views, &self.callbacks, webview)
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1811,11 +1812,11 @@ where
         if _is_servo {
             return self.servo.observe_webview_events(webview, events);
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Ok(())
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1835,11 +1836,11 @@ where
                     .observe_managed_child_webview_events(webview, child_webview_id, events)
             };
         }
-        #[cfg(feature = "macos-webkit")]
+        #[cfg(feature = "system-webview")]
         {
             Err(system_unsupported(webview, "managed child events"))
         }
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         {
             Err(system_not_compiled())
         }
@@ -1872,7 +1873,7 @@ fn with_navigation_state(
     Ok(result)
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn attach_system_view<S>(
     host: &mut MacOsViewHost<S>,
     webview: WebViewHandle,
@@ -1949,7 +1950,7 @@ where
             }
         }
         state.core.viewport = Some(viewport);
-        #[cfg(feature = "macos-webkit-automation")]
+        #[cfg(feature = "webkit-automation")]
         {
             host.callbacks
                 .borrow_mut()
@@ -1990,7 +1991,7 @@ where
     let hook = sink.clone();
     native.set_history_hook(move || hook.navigation_requested());
     let ui = ui_delegate::Registration::attach(native.webview(), target, children);
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     host.automation.attached(&sink, webview, &native.webview());
     let navigation = navigation::Registration::attach(native.webview(), sink.clone());
     let state = system_state_mut(&mut host.views, webview)?;
@@ -2027,7 +2028,7 @@ where
     Ok(events)
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn build_system_webview(
     container: &AppKitContainer,
     viewport: SurfaceViewport,
@@ -2037,9 +2038,9 @@ fn build_system_webview(
     inactive_scheduling_policy: Option<WebKitInactiveSchedulingPolicy>,
     user_agent: &super::UserAgent,
 ) -> Result<appkit::SystemView, HostError> {
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     let eligible = automation::eligible(&sink);
-    #[cfg(not(feature = "macos-webkit-automation"))]
+    #[cfg(not(feature = "webkit-automation"))]
     let _ = sink;
     let configuration = apple::new_configuration(
         context,
@@ -2051,7 +2052,7 @@ fn build_system_webview(
         }),
     )?;
     let custom = apple::configure_user_agent(&configuration, user_agent)?;
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     if eligible {
         automation::native::configure(&configuration, true);
     }
@@ -2071,7 +2072,7 @@ fn build_system_webview(
     Ok(native)
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn dispatch_system_command(
     views: &mut HashMap<WebViewHandle, MacOsView>,
     callbacks: &Rc<RefCell<SystemCallbacks>>,
@@ -2086,7 +2087,7 @@ fn dispatch_system_command(
     state.core.dispatch(&sink, command)
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn collect_system_updates(
     views: &mut HashMap<WebViewHandle, MacOsView>,
     callbacks: &Rc<RefCell<SystemCallbacks>>,
@@ -2100,7 +2101,7 @@ fn collect_system_updates(
     Ok(state.core.collect_updates(&sink))
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn update_system_viewport(
     views: &mut HashMap<WebViewHandle, MacOsView>,
     webview: WebViewHandle,
@@ -2118,7 +2119,7 @@ fn update_system_viewport(
     Ok(Vec::new())
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn system_viewport(
     views: &HashMap<WebViewHandle, MacOsView>,
     webview: WebViewHandle,
@@ -2139,7 +2140,7 @@ fn system_viewport(
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn system_state_mut(
     views: &mut HashMap<WebViewHandle, MacOsView>,
     webview: WebViewHandle,
@@ -2163,7 +2164,7 @@ fn duplicate_webview(webview: WebViewHandle) -> HostError {
     HostError::new(format!("webview {} is already registered", webview.raw()))
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn system_unsupported(webview: WebViewHandle, capability: &str) -> HostError {
     HostError::new(format!(
         "system webview {} does not support {capability}",
@@ -2171,20 +2172,20 @@ fn system_unsupported(webview: WebViewHandle, capability: &str) -> HostError {
     ))
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 struct BorrowedAppKitParent<'a>(WindowHandle<'a>);
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl HasWindowHandle for BorrowedAppKitParent<'_> {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
         Ok(self.0)
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 struct AppKitContainer(Retained<NSView>);
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl AppKitContainer {
     fn new(parent: &impl HasWindowHandle) -> Result<Self, HostError> {
         let parent = appkit_parent_view(parent)?;
@@ -2212,14 +2213,14 @@ impl AppKitContainer {
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 impl Drop for AppKitContainer {
     fn drop(&mut self) {
         self.detach();
     }
 }
 
-#[cfg(feature = "macos-webkit")]
+#[cfg(feature = "system-webview")]
 fn appkit_parent_view(parent: &impl HasWindowHandle) -> Result<&NSView, HostError> {
     let handle = parent
         .window_handle()
@@ -2234,7 +2235,7 @@ fn appkit_parent_view(parent: &impl HasWindowHandle) -> Result<&NSView, HostErro
     Ok(unsafe { handle.ns_view.cast::<NSView>().as_ref() })
 }
 
-#[cfg(all(test, feature = "macos-webkit"))]
+#[cfg(all(test, feature = "system-webview"))]
 mod tests {
     use super::*;
     use crate::webview::apple::{
@@ -2995,7 +2996,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     #[test]
     fn automation_retirement_barrier_waits_for_owners_and_callback_exit() {
         use std::sync::{
@@ -3130,7 +3131,7 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "macos-webkit-automation")]
+    #[cfg(feature = "webkit-automation")]
     #[test]
     fn final_shutdown_disconnects_before_owner_retirement_including_sync_views() {
         struct Lease {
@@ -4263,10 +4264,10 @@ fn servo_not_compiled() -> HostError {
     HostError::new("Servo backend is not compiled; enable explorerkit feature 'servo'")
 }
 
-#[cfg(not(feature = "macos-webkit"))]
+#[cfg(not(feature = "system-webview"))]
 fn system_not_compiled() -> HostError {
     HostError::new(
-        "SystemWebView backend is not compiled; enable explorerkit feature 'macos-webkit'",
+        "SystemWebView backend is not compiled; enable explorerkit feature 'system-webview'",
     )
 }
 
@@ -4336,11 +4337,11 @@ mod build_selection_tests {
 
     #[test]
     fn reports_compiled_integrations_without_native_initialization() {
-        #[cfg(all(feature = "servo", feature = "macos-webkit"))]
+        #[cfg(all(feature = "servo", feature = "system-webview"))]
         let expected = [MacOsWebViewKind::Servo, MacOsWebViewKind::SystemWebView];
-        #[cfg(all(feature = "servo", not(feature = "macos-webkit")))]
+        #[cfg(all(feature = "servo", not(feature = "system-webview")))]
         let expected = [MacOsWebViewKind::Servo];
-        #[cfg(all(feature = "macos-webkit", not(feature = "servo")))]
+        #[cfg(all(feature = "system-webview", not(feature = "servo")))]
         let expected = [MacOsWebViewKind::SystemWebView];
         assert_eq!(compiled_engines(), &expected);
         let mut host = host();
@@ -4382,7 +4383,7 @@ mod build_selection_tests {
         assert!(runtime.drain_events().is_empty());
     }
 
-    #[cfg(not(all(feature = "servo", feature = "macos-webkit")))]
+    #[cfg(not(all(feature = "servo", feature = "system-webview")))]
     #[test]
     fn absent_kind_rejects_creation_without_disturbing_a_sibling() {
         let mut runtime = Runtime::new(host());
@@ -4395,10 +4396,10 @@ mod build_selection_tests {
             MacOsWebViewKind::Servo,
             "Servo backend is not compiled; enable explorerkit feature 'servo'",
         );
-        #[cfg(not(feature = "macos-webkit"))]
+        #[cfg(not(feature = "system-webview"))]
         let (absent, message) = (
             MacOsWebViewKind::SystemWebView,
-            "SystemWebView backend is not compiled; enable explorerkit feature 'macos-webkit'",
+            "SystemWebView backend is not compiled; enable explorerkit feature 'system-webview'",
         );
         let error = runtime
             .create_webview_with_options(session, MacOsWebViewOptions::new(absent))

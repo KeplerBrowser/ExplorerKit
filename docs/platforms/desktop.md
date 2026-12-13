@@ -122,7 +122,7 @@ The rules behind each step are in [Surfaces](../concepts/surfaces.md) and
 
 ## Open an ordinary Windows page with WebView2
 
-Enable `windows-webview2` in your Windows dependency on `explorerkit`.
+Enable `system-webview` in your Windows dependency on `explorerkit`.
 Before creating a WebView2 view, call `is_webview2_runtime_installed()` to
 check for a machine-wide or current-user Evergreen registration. The query
 only reads the Windows registry. It returns `Ok(false)` when Evergreen is
@@ -184,7 +184,7 @@ See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
 ## Embed a WebKitGTK page on Linux X11
 
-Enable the `linux-webkit` feature on `explorerkit` and choose
+Enable the `system-webview` feature on `explorerkit` and choose
 `explorerkit::webview::linux::LinuxX11ViewHost` when creating the runtime.
 On Debian, install `pkg-config`, `libgtk-3-dev`, `libx11-dev`, and
 `libwebkit2gtk-4.1-dev` (2.38 or newer) to build. Install
@@ -269,16 +269,13 @@ See [Linux WebKitGTK capabilities](../reference/capabilities.md#linux-webkitgtk)
 
 ## Use Servo and WebKitGTK in one Linux runtime
 
-Enable `linux-system-webview` to compile both `servo` and `linux-webkit`.
-For a cross-platform Cargo manifest, select each platform's WebKit feature
-in its target-specific dependency table.
+Enable `servo` and `system-webview` to compile both engines. The build
+target picks the system library, so a cross-platform Cargo manifest needs
+one dependency line.
 
 ```toml
-[target.'cfg(target_os = "linux")'.dependencies]
-explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["linux-system-webview"] }
-
-[target.'cfg(target_os = "macos")'.dependencies]
-explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["macos-system-webview"] }
+[dependencies]
+explorerkit = { path = "../ExplorerKit/crates/explorerkit", features = ["servo", "system-webview"] }
 ```
 
 The mixed host takes a Servo surface delegate and the same X11 parent
@@ -315,7 +312,7 @@ cookies or local storage.
 
 ## Composite WebKitGTK on native Wayland
 
-Enable `linux-system-webview` and use the mixed host on the app's GTK UI
+Enable `servo` and `system-webview` and use the mixed host on the app's GTK UI
 thread. GTK must select Wayland. This mode runs without XWayland.
 
 ```rust

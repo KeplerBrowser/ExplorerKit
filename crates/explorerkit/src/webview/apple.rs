@@ -41,7 +41,7 @@ pub(in crate::webview) mod observation;
 pub(in crate::webview) mod site_data;
 pub(in crate::webview) mod ui_delegate;
 
-#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+#[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 use super::macos::automation;
 #[cfg(target_os = "macos")]
 use super::macos::favicon;
@@ -68,7 +68,7 @@ pub(in crate::webview) type CallbackTarget = (u64, u64);
 pub(in crate::webview) struct SystemCallbacks {
     pub(in crate::webview) views: HashMap<CallbackTarget, SystemCallbackState>,
     pub(in crate::webview) wake: Waker,
-    #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+    #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
     pub(in crate::webview) lifetime_sequence: u64,
     #[cfg(test)]
     pub(in crate::webview) liveness_checks: Cell<usize>,
@@ -79,7 +79,7 @@ impl SystemCallbacks {
         Self {
             views: HashMap::new(),
             wake,
-            #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+            #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
             lifetime_sequence: 0,
             #[cfg(test)]
             liveness_checks: Cell::new(0),
@@ -89,9 +89,9 @@ impl SystemCallbacks {
 
 #[derive(Default)]
 pub(in crate::webview) struct SystemCallbackState {
-    #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+    #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
     pub(in crate::webview) automation: automation::ViewState,
-    #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+    #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
     pub(in crate::webview) script_messages:
         std::rc::Weak<automation::script_messages::Registration>,
     pub(in crate::webview) observed_url: Option<String>,
@@ -162,7 +162,7 @@ impl SystemCallbackSink {
         let target = (webview.raw(), generation);
         {
             let mut registry = callbacks.borrow_mut();
-            #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+            #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
             {
                 registry.lifetime_sequence += 1;
                 let born = registry.lifetime_sequence;
@@ -170,7 +170,7 @@ impl SystemCallbackSink {
                 state.born = born;
                 state.handle = Some(webview);
             }
-            #[cfg(not(all(target_os = "macos", feature = "macos-webkit-automation")))]
+            #[cfg(not(all(target_os = "macos", feature = "webkit-automation")))]
             registry.views.entry(target).or_default();
         }
         Self { target, callbacks }
@@ -216,7 +216,7 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn document_committed(&self) {
-        #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+        #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message document changed");
         #[cfg(target_os = "macos")]
         let mut pending = Vec::new();
@@ -286,7 +286,7 @@ impl SystemCallbackSink {
 
     pub(in crate::webview) fn process_terminated(&self) {
         navigation::retire(self, true);
-        #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+        #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message process terminated");
         dialogs::retire(self);
         #[cfg(target_os = "macos")]
@@ -460,7 +460,7 @@ impl SystemCallbackSink {
 
     pub(in crate::webview) fn invalidate(&self) {
         navigation::retire(self, false);
-        #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+        #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message view retired");
         dialogs::retire(self);
         let previous = self.callbacks.borrow_mut().views.remove(&self.target);

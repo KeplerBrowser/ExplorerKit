@@ -13,7 +13,7 @@ use explorerkit_embedder::{
 use objc2::{
     define_class, msg_send, rc::Retained, runtime::ProtocolObject, DefinedClass, MainThreadOnly,
 };
-#[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+#[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 use objc2_foundation::NSRect;
 #[cfg(target_os = "macos")]
 use objc2_foundation::{NSArray, NSURL};
@@ -117,7 +117,7 @@ define_class!(
     unsafe impl NSObjectProtocol for SystemUiDelegate {}
 
     impl SystemUiDelegate {
-        #[cfg(all(target_os = "macos", feature = "macos-webkit-automation"))]
+        #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         #[unsafe(method(_webView:getWindowFrameWithCompletionHandler:))]
         fn window_frame(&self, view: &WKWebView, completion: &DynBlock<dyn Fn(NSRect)>) {
             let _callback = self.enter();

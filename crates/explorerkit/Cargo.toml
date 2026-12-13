@@ -7,19 +7,19 @@ publish = false
 [[test]]
 name = "macos-system-configuration"
 path = "tests/macos_system_configuration.rs"
-required-features = ["macos-webkit"]
+required-features = ["system-webview"]
 harness = false
 
 [[test]]
 name = "macos-webkit-automation"
 path = "tests/macos_webkit_automation.rs"
-required-features = ["macos-webkit-automation"]
+required-features = ["webkit-automation"]
 harness = false
 
 [[test]]
 name = "macos-site-data"
 path = "tests/macos_site_data.rs"
-required-features = ["macos-webkit"]
+required-features = ["system-webview"]
 harness = false
 
 [[example]]
@@ -30,40 +30,20 @@ required-features = ["servo"]
 [[example]]
 name = "webkit-automation"
 path = "examples/webkit-automation/main.rs"
-required-features = ["macos-webkit-automation"]
+required-features = ["webkit-automation"]
 
 [features]
-windows-webview2 = ["dep:webview2-com", "dep:windows"]
 default = []
-ios-webkit = [
+# The platform's own web view: WebKit on Apple, WebKitGTK on Linux, WebView2
+# on Windows. Each dependency below belongs to one target's table.
+system-webview = [
+    "dep:base64",
     "dep:block2",
-    "dep:objc2",
-    "dep:objc2-core-foundation",
-    "dep:objc2-foundation",
-    "dep:objc2-ui-kit",
-    "dep:objc2-web-kit",
-    "dep:raw-window-handle",
-    "dep:serde_json",
-]
-linux-system-webview = ["servo", "linux-webkit"]
-linux-webkit = [
+    "dep:cocoa",
+    "dep:core-foundation",
+    "dep:core-video",
     "dep:gdkx11",
     "dep:gtk",
-    "dep:javascriptcore",
-    "dep:serde_json",
-    "dep:webkit2gtk",
-    "dep:x11rb",
-]
-macos-webkit-automation = [
-    "macos-webkit",
-    "objc2-web-kit/WKUserContentController",
-    "objc2-web-kit/WKScriptMessage",
-    "objc2-web-kit/WKScriptMessageHandler",
-]
-macos-system-webview = ["servo", "macos-webkit"]
-macos-webkit = [
-    "dep:objc2-core-foundation",
-    "dep:objc2-core-graphics",
     "dep:image",
     "image/bmp",
     "image/gif",
@@ -72,22 +52,31 @@ macos-webkit = [
     "image/png",
     "image/rayon",
     "image/webp",
-    "dep:cocoa",
-    "dep:core-foundation",
-    "dep:core-video",
-    "dep:raw-window-handle",
-    "raw-window-handle/std",
-    "dep:block2",
-    "dep:base64",
+    "dep:javascriptcore",
     "dep:mime",
     "dep:objc2",
     "dep:objc2-app-kit",
+    "dep:objc2-core-foundation",
+    "dep:objc2-core-graphics",
     "dep:objc2-foundation",
+    "dep:objc2-ui-kit",
     "dep:objc2-web-kit",
+    "dep:raw-window-handle",
+    "raw-window-handle/std",
     "dep:rusqlite",
     "dep:serde_json",
     "dep:sha2",
     "dep:url",
+    "dep:webkit2gtk",
+    "dep:webview2-com",
+    "dep:windows",
+    "dep:x11rb",
+]
+webkit-automation = [
+    "system-webview",
+    "objc2-web-kit/WKUserContentController",
+    "objc2-web-kit/WKScriptMessage",
+    "objc2-web-kit/WKScriptMessageHandler",
 ]
 servo = [
     "dep:cocoa",
@@ -133,7 +122,7 @@ windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation",
 name = "windows-webview2-page"
 path = "tests/windows_webview2_page.rs"
 harness = false
-required-features = ["windows-webview2"]
+required-features = ["system-webview"]
 
 # The shared Apple WebKit core (src/webview/apple) uses these.
 [target.'cfg(target_vendor = "apple")'.dependencies]

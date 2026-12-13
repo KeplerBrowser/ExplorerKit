@@ -41,10 +41,10 @@ impl UserAgent {
 
     #[cfg(any(
         test,
-        all(target_os = "macos", feature = "macos-webkit"),
-        all(target_os = "ios", feature = "ios-webkit"),
-        all(target_os = "linux", feature = "linux-webkit"),
-        all(target_os = "windows", feature = "windows-webview2")
+        all(target_os = "macos", feature = "system-webview"),
+        all(target_os = "ios", feature = "system-webview"),
+        all(target_os = "linux", feature = "system-webview"),
+        all(target_os = "windows", feature = "system-webview")
     ))]
     pub(super) fn resolve(&self, native: &str) -> Result<String, crate::host::HostError> {
         let base = self.custom.as_deref().unwrap_or(native);

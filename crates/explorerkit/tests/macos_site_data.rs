@@ -181,7 +181,7 @@ mod native {
 
         fn create_source(&mut self) -> WebViewHandle {
             let options = MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView)
-                .with_webkit_automation(cfg!(feature = "macos-webkit-automation"));
+                .with_webkit_automation(cfg!(feature = "webkit-automation"));
             self.runtime
                 .create_webview_with_options(self.session, options)
                 .unwrap()

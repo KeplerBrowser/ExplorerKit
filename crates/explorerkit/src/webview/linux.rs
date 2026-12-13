@@ -32,14 +32,14 @@ use crate::{
 mod children;
 mod javascript;
 mod stores;
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 mod wayland;
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 use wayland::{FrameSink, WaylandSlot};
 
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 use children::WaylandDestinationHandler;
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 pub use children::WaylandNewWebViewDestination;
 pub use children::X11NewWebViewDestination;
 use children::{ChildRequests, NewWebViewHandler, PendingChildren, X11DestinationHandler};
@@ -51,9 +51,9 @@ type ViewUpdate = (WebViewHandle, Result<Vec<HostEvent>, HostError>);
 const BACK_BUTTON: u32 = 8;
 const FORWARD_BUTTON: u32 = 9;
 
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 mod mixed;
-#[cfg(feature = "linux-system-webview")]
+#[cfg(all(feature = "servo", feature = "system-webview"))]
 pub use mixed::{LinuxViewHost, LinuxWebViewKind, LinuxWebViewOptions};
 
 /// A WebKitGTK runtime host for app-owned X11 windows.
@@ -65,13 +65,13 @@ pub struct LinuxX11ViewHost {
     pending_children: Rc<PendingChildren>,
     registrar: Option<WebViewRegistrar>,
     x11_destination: Option<Rc<X11DestinationHandler>>,
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     wayland_destination: Option<Rc<WaylandDestinationHandler>>,
 }
 
 enum Placement {
     X11(X11Placement),
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     Wayland(Rc<RefCell<FrameSink>>),
 }
 
@@ -116,7 +116,7 @@ impl LinuxX11ViewHost {
         })))
     }
 
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn from_wayland(present: Rc<RefCell<FrameSink>>) -> Result<Self, HostError> {
         gtk_display(gdk::Backend::Wayland)?;
         Ok(Self::with_placement(Placement::Wayland(present)))
@@ -131,7 +131,7 @@ impl LinuxX11ViewHost {
             pending_children: Rc::default(),
             registrar: None,
             x11_destination: None,
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             wayland_destination: None,
         }
     }
@@ -158,7 +158,7 @@ impl LinuxX11ViewHost {
         self
     }
 
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn contains_view(&self, webview: WebViewHandle) -> bool {
         self.views.contains_key(&webview) || self.pending_children.borrow().contains_key(&webview)
     }
@@ -188,7 +188,7 @@ impl LinuxX11ViewHost {
                         if view.closed.get() {
                             Vec::new()
                         } else {
-                            #[cfg(feature = "linux-system-webview")]
+                            #[cfg(all(feature = "servo", feature = "system-webview"))]
                             if let (true, Placement::Wayland(sink), ViewSlot::Wayland(slot)) =
                                 (view.ready.get(), &self.placement, &view.slot)
                             {
@@ -246,7 +246,7 @@ impl Host for LinuxX11ViewHost {
             Placement::X11(x11) => {
                 ViewSlot::X11(X11Slot::new(x11.connection.clone(), x11.display.clone())?)
             }
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             Placement::Wayland(_) => ViewSlot::Wayland(WaylandSlot::new()),
         };
         let settings = if self.system_user_agent == Default::default() {
@@ -302,7 +302,7 @@ impl Host for LinuxX11ViewHost {
                     .ok_or_else(|| host_error("surface has no X11 parent"))?;
                 self.view(webview)?.attach_x11(parent, viewport)?;
             }
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             Placement::Wayland(_) => self.view(webview)?.attach_wayland(surface, viewport)?,
         }
         Ok(Vec::new())
@@ -322,7 +322,7 @@ impl Host for LinuxX11ViewHost {
         Ok(Vec::new())
     }
 
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn set_surface_scale_factor(
         &mut self,
         webview: WebViewHandle,
@@ -361,7 +361,7 @@ impl Host for LinuxX11ViewHost {
                 slot.reparent(root, 0, 0)?;
                 view.viewport.set(None);
             }
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             Placement::Wayland(_) => {
                 let view = self.view(webview)?;
                 view.slot.wayland_mut().detach(&view.page);
@@ -397,7 +397,7 @@ impl Host for LinuxX11ViewHost {
                 Placement::X11(_) if self.x11_destination.is_none() => {
                     return Err(host_error("no X11 child destination handler is installed"));
                 }
-                #[cfg(feature = "linux-system-webview")]
+                #[cfg(all(feature = "servo", feature = "system-webview"))]
                 Placement::Wayland(_) if self.wayland_destination.is_none() => {
                     return Err(wayland::error("no child destination handler is installed"));
                 }
@@ -450,7 +450,7 @@ impl Host for LinuxX11ViewHost {
         webview: WebViewHandle,
         event: &HostInputEvent,
     ) -> Result<Vec<HostEvent>, HostError> {
-        #[cfg(feature = "linux-system-webview")]
+        #[cfg(all(feature = "servo", feature = "system-webview"))]
         if matches!(self.placement, Placement::Wayland(_)) {
             let view = self.view(webview)?;
             view.slot.wayland_mut().dispatch(&view.page, event)?;
@@ -531,7 +531,7 @@ impl NativeView {
                 .request(url.into(), opener, &request_events)
                 .map(Cast::upcast)
         });
-        #[cfg(feature = "linux-system-webview")]
+        #[cfg(all(feature = "servo", feature = "system-webview"))]
         if matches!(slot, ViewSlot::Wayland(_)) {
             if let Some(settings) = WebViewExt::settings(&page) {
                 settings.set_hardware_acceleration_policy(
@@ -561,7 +561,7 @@ impl NativeView {
         });
         match &slot {
             ViewSlot::X11(slot) => slot.widget.add(&page),
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             ViewSlot::Wayland(slot) => slot.widget.add(&page),
         }
         let load_events = events.clone();
@@ -607,7 +607,7 @@ impl NativeView {
         if child {
             let x11_widget = match &slot {
                 ViewSlot::X11(slot) => Some(slot.widget.downgrade()),
-                #[cfg(feature = "linux-system-webview")]
+                #[cfg(all(feature = "servo", feature = "system-webview"))]
                 ViewSlot::Wayland(_) => None,
             };
             let ready_to_show = ready.clone();
@@ -671,7 +671,7 @@ impl NativeView {
         Ok(())
     }
 
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn attach_wayland(
         &mut self,
         surface: &HostSurface,
@@ -701,7 +701,7 @@ impl NativeView {
                     slot.resize(X11Bounds::try_from(viewport)?)?;
                 }
             }
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             ViewSlot::Wayland(slot) => slot.resize(&self.page, viewport)?,
         }
         self.viewport.set(Some(viewport));
@@ -711,7 +711,7 @@ impl NativeView {
 
 enum ViewSlot {
     X11(X11Slot),
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     Wayland(WaylandSlot),
 }
 
@@ -719,12 +719,12 @@ impl ViewSlot {
     fn x11(&self) -> &X11Slot {
         match self {
             Self::X11(slot) => slot,
-            #[cfg(feature = "linux-system-webview")]
+            #[cfg(all(feature = "servo", feature = "system-webview"))]
             Self::Wayland(_) => unreachable!("only X11 views have X11 slots"),
         }
     }
 
-    #[cfg(feature = "linux-system-webview")]
+    #[cfg(all(feature = "servo", feature = "system-webview"))]
     fn wayland_mut(&mut self) -> &mut WaylandSlot {
         match self {
             Self::Wayland(slot) => slot,

@@ -18,10 +18,9 @@ your host:
 | Dependency features | Engines included |
 | --- | --- |
 | `servo` | Servo |
-| `macos-webkit` | System WebKit integration, without Servo |
-| `macos-webkit-automation` | System WebKit with opt-in native automation, without Servo |
-| `servo, macos-webkit` | Both |
-| `macos-system-webview` | Both; preserves the existing build flag |
+| `system-webview` | System WebKit integration, without Servo |
+| `webkit-automation` | System WebKit with opt-in native automation, without Servo |
+| `servo, system-webview` | Both |
 
 The default feature set is empty and provides the portable types and runtime,
 not a browser. WebKit itself comes from macOS. Cargo features add together:
@@ -81,7 +80,7 @@ its explicit backend choice. `SurfaceHostOptions::with_config_directory` only
 configures Servo, while `WebKitDataStoreIdentifier` only configures WebKit.
 
 An app can forward its own build flags to `explorerkit/servo` and
-`explorerkit/macos-webkit`. Dependency flags do not automatically become
+`explorerkit/system-webview`. Dependency flags do not automatically become
 `cfg(feature = "…")` flags in the app. The React Native macOS framework remains
 Servo-only; these choices apply to the native Rust facade.
 
