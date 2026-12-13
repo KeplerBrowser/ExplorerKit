@@ -7,12 +7,15 @@ publish = false
 [lib]
 crate-type = ["rlib", "staticlib"]
 
-[target.'cfg(target_os = "macos")'.dependencies]
-raw-window-handle = { workspace = true }
-explorerkit = { path = "../explorerkit", features = ["servo"] }
-explorerkit-embedder = { path = "../explorerkit-embedder" }
+[features]
+default = []
+# The engines compiled into this build; the app asks for one per view, and an
+# engine left out returns UNSUPPORTED. Servo does not build for iOS: there the
+# servo feature adds no engine.
+servo = ["explorerkit/servo"]
+system-webview = ["explorerkit/system-webview"]
 
-[target.'cfg(target_os = "ios")'.dependencies]
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 raw-window-handle = { workspace = true }
-explorerkit = { path = "../explorerkit", features = ["system-webview"] }
+explorerkit = { path = "../explorerkit" }
 explorerkit-embedder = { path = "../explorerkit-embedder" }

@@ -1,4 +1,5 @@
-#![cfg(target_os = "macos")]
+// The harnesses create Servo views, so they need the servo build.
+#![cfg(all(target_os = "macos", feature = "servo"))]
 
 use std::env;
 use std::ffi::OsString;
@@ -31,6 +32,8 @@ fn c_boundary() {
         .arg("-p")
         .arg(PACKAGE)
         .arg("--locked")
+        .arg("--features")
+        .arg("servo")
         .arg("--lib")
         .arg("--")
         .arg("--print")

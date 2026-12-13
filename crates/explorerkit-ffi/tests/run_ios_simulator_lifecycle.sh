@@ -30,7 +30,7 @@ if [ -n "${framework}" ]; then
   cp -R "${framework}" "${app}/Frameworks/ExplorerKitFFI.framework"
   runtime=(-F "${app}/Frameworks" -framework ExplorerKitFFI -rpath @executable_path/Frameworks)
 else
-  (cd "${root}/crates" && cargo build -p explorerkit-ffi --target aarch64-apple-ios-sim --locked)
+  (cd "${root}/crates" && cargo build -p explorerkit-ffi --features system-webview --target aarch64-apple-ios-sim --locked)
   runtime=("${target_dir}/aarch64-apple-ios-sim/debug/libexplorerkit_ffi.a")
 fi
 mkdir -p "${app}/fixtures/smoke/assets" "${app}/fixtures/controls"

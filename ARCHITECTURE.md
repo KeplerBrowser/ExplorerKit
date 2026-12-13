@@ -251,9 +251,10 @@ slices (`distribution/apple/`). Later, sets only gain slices: `system-webview`
 a macOS one ([#40](https://github.com/KeplerBrowser/ExplorerKit/issues/40)) and
 `servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). Only the
 `servo` set's macOS XCFramework ships today; the `system-webview` one replaces the iOS controller
-framework (`distribution/ios/`) at stage 3. The planned next step moves the Mac
-build into `distribution/apple/` as the `servo` set, and makes engines Cargo
-features of `explorerkit-ffi`.
+framework (`distribution/ios/`) at stage 3. Engines are the Cargo features `servo` and
+`system-webview` of `explorerkit-ffi`. The planned next step lets the macOS
+boundary host system web views beside Servo and moves the Mac build into
+`distribution/apple/` as the `servo` set.
 
 Each crate's job and dependency rules are in
 [Crates and packages](docs/reference/crates.md).
