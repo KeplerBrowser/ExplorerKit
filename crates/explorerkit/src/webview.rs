@@ -36,6 +36,53 @@ mod data_store {
     /// not imply storage or credential transfer between engines.
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct WebKitDataStoreIdentifier(pub [u8; 16]);
+
+    /// The WebKit website-data store a host's system views use.
+    ///
+    /// Servo views ignore it.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum WebKitDataStore {
+        /// WebKit's default persistent store, on every supported iOS and macOS
+        /// version. Every view in the app that uses it shares its cookies and
+        /// storage, including a plain `WKWebView`. Site-data capture is
+        /// unavailable for it, because WebKit gives it no identifier.
+        Default,
+        /// The app's named store on iOS 17 and macOS 14 and later. Before those,
+        /// WebKit has no named stores: views use the default store and the
+        /// identifier is unused. WebKit reserves the all-zero and 00…01 identifiers.
+        Identified(WebKitDataStoreIdentifier),
+    }
+
+    impl From<WebKitDataStoreIdentifier> for WebKitDataStore {
+        fn from(identifier: WebKitDataStoreIdentifier) -> Self {
+            Self::Identified(identifier)
+        }
+    }
+
+    impl WebKitDataStore {
+        /// The identifier WebKit reports for this store; none for the default.
+        #[cfg(feature = "system-webview")]
+        pub(crate) fn native_identifier(self) -> Option<[u8; 16]> {
+            match self {
+                Self::Default => None,
+                Self::Identified(identifier) => Some(identifier.0),
+            }
+        }
+    }
+
+    #[cfg(all(test, feature = "system-webview"))]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn an_identifier_names_its_store_and_the_default_store_has_none() {
+            let identifier = WebKitDataStoreIdentifier([0x42; 16]);
+            let store = WebKitDataStore::from(identifier);
+            assert_eq!(store, WebKitDataStore::Identified(identifier));
+            assert_eq!(store.native_identifier(), Some([0x42; 16]));
+            assert_eq!(WebKitDataStore::Default.native_identifier(), None);
+        }
+    }
 }
 
 #[cfg(all(

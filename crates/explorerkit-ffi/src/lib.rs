@@ -44,7 +44,7 @@ use {
     },
     explorerkit::webview::macos::{
         AppKitViewDelegate, MacOsViewHost, MacOsViewHostOptions, MacOsWebViewKind,
-        MacOsWebViewOptions, WebKitDataStoreIdentifier,
+        MacOsWebViewOptions, WebKitDataStore, WebKitDataStoreIdentifier,
     },
     raw_window_handle::{
         AppKitDisplayHandle, AppKitWindowHandle, DisplayHandle, RawDisplayHandle, RawWindowHandle,
@@ -53,7 +53,7 @@ use {
 };
 #[cfg(all(target_os = "ios", feature = "system-webview"))]
 use {
-    explorerkit::webview::ios::{IosViewHost, WebKitDataStoreIdentifier},
+    explorerkit::webview::ios::{IosViewHost, WebKitDataStore, WebKitDataStoreIdentifier},
     raw_window_handle::{
         HandleError, HasWindowHandle, RawWindowHandle, UiKitWindowHandle, WindowHandle,
     },
@@ -550,7 +550,7 @@ impl FfiHost for MacOsViewHost<ParentSurfaces> {
 
 /// Drives `MacOsViewHost`, so one runtime holds Servo and system WebKit views side by side.
 /// Servo views report `navigationStateChanged` too, and system views use the runtime's
-/// named website data store.
+/// website data store.
 #[cfg(all(
     target_os = "macos",
     any(feature = "servo", feature = "system-webview")
@@ -558,7 +558,7 @@ impl FfiHost for MacOsViewHost<ParentSurfaces> {
 fn platform_host(
     wake: &Arc<CallbackGate>,
     parents: &Rc<ParentViews>,
-    store_id: [u8; 16],
+    store_id: Option<[u8; 16]>,
 ) -> FfiResult<PlatformHost> {
     #[cfg(feature = "servo")]
     let _ = ensure_default_rustls_crypto_provider();
@@ -572,9 +572,23 @@ fn platform_host(
                 Arc::new(move || waker.wake()),
                 Rc::new(MemoryClipboard::default()),
             ),
-            WebKitDataStoreIdentifier(store_id),
+            data_store(store_id),
         ),
     ))
+}
+
+/// A NULL `store_id` selects WebKit's default store; 16 bytes select the app's named store.
+#[cfg(any(
+    all(
+        target_os = "macos",
+        any(feature = "servo", feature = "system-webview")
+    ),
+    all(target_os = "ios", feature = "system-webview")
+))]
+fn data_store(store_id: Option<[u8; 16]>) -> WebKitDataStore {
+    store_id.map_or(WebKitDataStore::Default, |id| {
+        WebKitDataStoreIdentifier(id).into()
+    })
 }
 
 #[cfg(all(target_os = "ios", feature = "system-webview"))]
@@ -599,13 +613,13 @@ impl HasWindowHandle for UiKitParent {
     }
 }
 
-/// Drives `IosViewHost`, so every view is a system WebKit view in the app's named website
-/// data store from iOS 17.
+/// Drives `IosViewHost`, so every view is a system WebKit view in the runtime's website data
+/// store.
 #[cfg(all(target_os = "ios", feature = "system-webview"))]
 fn platform_host(
     wake: &Arc<CallbackGate>,
     parents: &Rc<ParentViews>,
-    store_id: [u8; 16],
+    store_id: Option<[u8; 16]>,
 ) -> FfiResult<PlatformHost> {
     let parents = parents.clone();
     let waker = wake.clone();
@@ -616,7 +630,7 @@ fn platform_host(
                 Rc::new(UiKitParent(unsafe { RetainedView::retain(view) }));
             Some(parent)
         },
-        WebKitDataStoreIdentifier(store_id),
+        data_store(store_id),
         move || waker.wake(),
     )
     .map_err(|error| Failure::new(Status::RuntimeError, error.message().to_owned()))
@@ -711,7 +725,7 @@ impl FfiHost for NoEngineHost {
 fn platform_host(
     _wake: &Arc<CallbackGate>,
     _parents: &Rc<ParentViews>,
-    _store_id: [u8; 16],
+    _store_id: Option<[u8; 16]>,
 ) -> FfiResult<PlatformHost> {
     Ok(NoEngineHost)
 }
@@ -763,7 +777,7 @@ impl<H: Host> FfiRuntime<H> {
         host: H,
         wake: Arc<CallbackGate>,
         parents: Rc<ParentViews>,
-        store_id: [u8; 16],
+        store_id: Option<[u8; 16]>,
     ) -> Self {
         #[cfg(target_os = "ios")]
         let _ = handle;
@@ -778,7 +792,7 @@ impl<H: Host> FfiRuntime<H> {
             tombstones: HashMap::new(),
             wake,
             parents,
-            reserved_store_id: WebsiteStoreId::try_from(store_id).is_err(),
+            reserved_store_id: store_id.is_some_and(|id| WebsiteStoreId::try_from(id).is_err()),
         }
     }
 
@@ -1219,7 +1233,7 @@ unsafe fn create_runtime<H: Host>(
     context: *mut c_void,
     store_id: *const u8,
     out_runtime: *mut u64,
-    host: impl FnOnce(&Arc<CallbackGate>, &Rc<ParentViews>, [u8; 16]) -> FfiResult<H>,
+    host: impl FnOnce(&Arc<CallbackGate>, &Rc<ParentViews>, Option<[u8; 16]>) -> FfiResult<H>,
 ) -> FfiResult {
     if !out_runtime.is_null() {
         unsafe { out_runtime.write(0) };
@@ -1228,10 +1242,8 @@ unsafe fn create_runtime<H: Host>(
     if out_runtime.is_null() {
         return invalid("out_runtime is required");
     }
-    if store_id.is_null() {
-        return invalid("store_id is required");
-    }
-    let store_id = unsafe { store_id.cast::<[u8; 16]>().read() };
+    // NULL selects WebKit's default store.
+    let store_id = (!store_id.is_null()).then(|| unsafe { store_id.cast::<[u8; 16]>().read() });
     let handle = allocate_handle()?;
     let wake = Arc::new(CallbackGate::new(handle, wake, context));
     let parents = Rc::new(ParentViews::default());
@@ -1375,9 +1387,9 @@ fn destroy_view<H: Host>(view: u64) -> FfiResult {
 ///
 /// # Safety
 ///
-/// `store_id` must point to 16 readable bytes and `out_runtime` must be writable. `wake` and
-/// `context` must stay valid until `explorerkit_ffi_runtime_destroy` returns or a panic
-/// retires the runtime.
+/// `store_id` must be NULL or point to 16 readable bytes, and `out_runtime` must be writable.
+/// `wake` and `context` must stay valid until `explorerkit_ffi_runtime_destroy` returns or a
+/// panic retires the runtime.
 #[no_mangle]
 pub unsafe extern "C" fn explorerkit_ffi_runtime_create(
     wake: Option<WakeCallback>,

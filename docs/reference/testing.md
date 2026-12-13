@@ -304,7 +304,8 @@ command, per-view failure, closed views beside working siblings, recovery
 from a RUNTIME_ERROR by destroying and recreating the runtime, engine errors
 that still deliver every view's events, system views that refuse forwarded
 input and leave Servo unclaimed, reserved store ids that refuse system views
-but not Servo views, and the parent `NSView` retain and release
+but not Servo views, a NULL store id that selects the default store, and the
+parent `NSView` retain and release
 through libobjc.
 
 The `c_boundary` test builds the static library, compiles `ExplorerKitFFI.h`
@@ -312,8 +313,8 @@ as C++17 with static layout and contract-number checks, links it, and runs a
 C++ program in normal and `-DNDEBUG -O2` builds. It needs the `servo` feature,
 and builds the library with `system-webview` too when the test has it. It calls
 the twelve exports without a window: runtime and view handles, the system web
-view engine (INVALID_ARGUMENT for the runtime's reserved all-zero store_id, or
-UNSUPPORTED without `system-webview`), stale and
+view engine (INVALID_ARGUMENT for the runtime's reserved all-zero store_id, OK
+for a NULL store_id, or UNSUPPORTED without `system-webview`), stale and
 cross-kind handles, wrong-thread calls, exact command byte handling (bad
 UTF-8, bad JSON, oversized input), detached commands and input, view destroy
 beside a sibling, runtime destroy, and last-error truncation.
@@ -325,8 +326,8 @@ detach and runtime destroy. Then it attaches two views to one runtime, checks
 that each reports only its own events, and destroys one while the other keeps
 working. With `system-webview` it then runs a system view alone (page events,
 a navigation request and an alert answered by command, input refused as
-UNSUPPORTED, detach and reattach), a Servo view and a system view in one
-runtime, and a second runtime whose system view works beside the runtime that
+UNSUPPORTED, detach and reattach), a system view on WebKit's default store
+from a NULL store_id, a Servo view and a system view in one runtime, and a second runtime whose system view works beside the runtime that
 owns Servo. It opens a window, so it runs only with
 `EXPLORERKIT_RUN_APPKIT_LIFECYCLE=1` in an interactive macOS session. With
 `EXPLORERKIT_FFI_EVENT_TRANSCRIPT=<file>` it appends every update's events to
@@ -353,8 +354,9 @@ The script takes a booted simulator's name or UDID, builds the library for
 `aarch64-apple-ios-sim`, compiles `ios_simulator_lifecycle.mm` into a UIKit
 app, installs and runs it, and passes only when the app prints
 `EXPLORERKIT_IOS_FFI_PROOF PASS`. The app serves its own fixtures from a local
-HTTP server. It checks wrong-thread calls, Servo refused as unsupported, an
-unknown engine, attach to a `UIView` and a second attach, a load, input
+HTTP server. It checks wrong-thread calls, a view on WebKit's default store
+(a NULL store_id) that attaches and loads a page, Servo refused as
+unsupported, an unknown engine, attach to a `UIView` and a second attach, a load, input
 refused as unsupported, a denied and an allowed navigation request, the
 viewport width, real `alert`, `confirm` and `prompt` dialogs answered by
 command, events tagged per view on two views, a view destroyed with a prompt
@@ -422,8 +424,9 @@ cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit \
 
 The reader unit tests check exact origin markers, committed WAL snapshots,
 decoding, and rejection of an unrecognized database. The WebKit-only
-fixture checks store and origin isolation, cookie opt-in, live updates
-across a commit, cold saved data, cancellation, and teardown. The mixed
+fixture checks store and origin isolation, Unavailable on WebKit's default
+store, cookie opt-in, live updates across a commit, cold saved data,
+cancellation, and teardown. The mixed
 fixture exercises the first Servo request and script, shared-store merge, HTTP cookie scope,
 preflight, and the terminal destination gate. The network fixture uses HTTP.
 Servo's native HTTPS cookie getter verifies the transferred Secure metadata.
@@ -864,7 +867,7 @@ this on the runner's first iPhone simulator. The workflow's artifact is not
 attested and not for release: nothing ships this framework yet, and the React
 Native iOS pod still uses `ExplorerKitController.xcframework`.
 
-The 27-step check has passed on iOS 17.5 and 27.2 simulators. iOS 15.1 to 17.4
+The 28-step check has passed on iOS 17.5 and 27.2 simulators. iOS 15.1 to 17.4
 is untested, as no older simulator runtime is installed. The `x86_64` simulator
 architecture is link-verified only: it is built and checked, but the check runs
 the `arm64` simulator architecture.

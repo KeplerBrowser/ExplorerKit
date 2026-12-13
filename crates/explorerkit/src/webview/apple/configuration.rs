@@ -19,14 +19,15 @@ pub(crate) fn named_stores_available() -> bool {
 )]
 pub(crate) fn selected_store(
     view: &WKWebView,
-    expected: [u8; 16],
+    expected: Option<[u8; 16]>,
 ) -> Option<Retained<WKWebsiteDataStore>> {
     // SAFETY: The live view and its configuration belong to the main thread.
     // The caller has checked that named stores are available on this system.
     unsafe {
         let store = view.configuration().websiteDataStore();
-        let identifier = store.identifier()?;
-        (identifier.as_bytes() == expected).then_some(store)
+        // The default store has no identifier.
+        let identifier = store.identifier().map(|identifier| identifier.as_bytes());
+        (identifier == expected).then_some(store)
     }
 }
 

@@ -41,6 +41,7 @@ pub(in crate::webview) mod observation;
 pub(in crate::webview) mod site_data;
 pub(in crate::webview) mod ui_delegate;
 
+use super::data_store::WebKitDataStore;
 #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 use super::macos::automation;
 #[cfg(target_os = "macos")]
@@ -686,12 +687,13 @@ fn uuid_string(bytes: [u8; 16]) -> String {
     )
 }
 
-/// A configuration for a new root view: the shared context's, or a new one
-/// with the app's named data store where WebKit offers them. The caller adds
-/// platform settings and records the context with [`remember_context`].
+/// A configuration for a new root view: the shared context's, or a new one.
+/// It keeps WebKit's default store, or selects the app's named store where
+/// WebKit offers them. The caller adds platform settings and records the
+/// context with [`remember_context`].
 pub(in crate::webview) fn new_configuration(
     context: &Option<SystemWebViewContext>,
-    data_store_identifier: [u8; 16],
+    data_store: WebKitDataStore,
     inactive_scheduling_policy: Option<WKInactiveSchedulingPolicy>,
 ) -> Result<Retained<WKWebViewConfiguration>, HostError> {
     let mtm = MainThreadMarker::new().ok_or_else(|| HostError::new("main thread required"))?;
@@ -700,7 +702,10 @@ pub(in crate::webview) fn new_configuration(
         // SAFETY: A fresh root configuration on the main thread.
         None => unsafe { WKWebViewConfiguration::new(mtm) },
     };
-    if configuration::named_stores_available() {
+    if let Some(data_store_identifier) = data_store
+        .native_identifier()
+        .filter(|_| configuration::named_stores_available())
+    {
         // Validate legacy host-supplied bytes as well as explicit selections before WebKit sees them.
         explorerkit_embedder::site_data::WebsiteStoreId::try_from(data_store_identifier)
             .map_err(|error| HostError::site_data(error.kind))?;

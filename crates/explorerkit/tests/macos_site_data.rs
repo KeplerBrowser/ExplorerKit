@@ -35,7 +35,7 @@ mod native {
         webview::{
             macos::{
                 AppKitNewWebViewDestination, AppKitViewDelegate, MacOsViewHost,
-                MacOsViewHostOptions, MacOsWebViewKind, MacOsWebViewOptions,
+                MacOsViewHostOptions, MacOsWebViewKind, MacOsWebViewOptions, WebKitDataStore,
                 WebKitDataStoreIdentifier,
             },
             WebViewHandle,
@@ -108,6 +108,10 @@ mod native {
 
     impl App {
         fn new(window: id, uuid: &NSUUID, profile: &Path) -> Self {
+            Self::with_store(window, WebKitDataStoreIdentifier(uuid.as_bytes()), profile)
+        }
+
+        fn with_store(window: id, store: impl Into<WebKitDataStore>, profile: &Path) -> Self {
             let slots = Slots::default();
             // SAFETY: This is the live window's AppKit content view on the main thread.
             let parent = Rc::new(PopupParent(unsafe {
@@ -115,7 +119,7 @@ mod native {
             }));
             let options = MacOsViewHostOptions::new(
                 SurfaceHostOptions::default().with_config_directory(profile),
-                WebKitDataStoreIdentifier(uuid.as_bytes()),
+                store,
             )
             .with_new_webview_destination_handler(Rc::new(move |request| {
                 Ok(AppKitNewWebViewDestination::new(
@@ -417,6 +421,24 @@ mod native {
                     matches!(rejected, Err(explorerkit::runtime::RuntimeError::Host(error)) if error.site_data_error_kind() == Some(SiteDataErrorKind::Unavailable))
                 );
             }
+            // WebKit gives its default store no identifier, so site data is unavailable there.
+            let mut shared = App::with_store(window, WebKitDataStore::Default, profile);
+            let default_view = shared.create_source();
+            shared.attach(default_view);
+            assert_eq!(
+                error_kind(shared.runtime.site_data_scope(default_view)),
+                SiteDataErrorKind::Unavailable
+            );
+            assert_eq!(
+                error_kind(
+                    shared
+                        .runtime
+                        .capture_site_data(default_view, SiteDataSelection::default())
+                ),
+                SiteDataErrorKind::Unavailable
+            );
+            shared.runtime.destroy_webview(default_view).unwrap();
+
             let source = app.create_source();
             assert_eq!(
                 app.runtime.site_data_scope(source).unwrap(),

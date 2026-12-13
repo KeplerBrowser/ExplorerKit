@@ -29,7 +29,7 @@ void wake_callback(void *context, ExplorerKitFFIRuntime runtime) noexcept {
 
 static_assert(std::is_same_v<decltype(&wake_callback),
                              ExplorerKitFFIWakeCallback>);
-static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 3);
 static_assert(std::is_same_v<ExplorerKitFFIStatus, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIEngine, std::uint32_t>);
 static_assert(std::is_same_v<ExplorerKitFFIRuntime, std::uint64_t>);
@@ -184,6 +184,28 @@ int main() {
                        explorerkit_ffi_view_destroy(system),
                        EXPLORERKIT_FFI_OK) ||
         !expect_status("destroy the named-store runtime",
+                       explorerkit_ffi_runtime_destroy(other),
+                       EXPLORERKIT_FFI_OK)) {
+      return EXIT_FAILURE;
+    }
+  }
+  {
+    // A NULL store_id selects WebKit's default store.
+    ExplorerKitFFIRuntime other = 0;
+    ExplorerKitFFIView system = 0;
+    if (!expect_status("create a runtime on the default store",
+                       explorerkit_ffi_runtime_create(nullptr, nullptr,
+                                                      nullptr, &other),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("create a system web view on the default store",
+                       explorerkit_ffi_view_create(
+                           other, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW,
+                           &system),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("destroy the default-store view",
+                       explorerkit_ffi_view_destroy(system),
+                       EXPLORERKIT_FFI_OK) ||
+        !expect_status("destroy the default-store runtime",
                        explorerkit_ffi_runtime_destroy(other),
                        EXPLORERKIT_FFI_OK)) {
       return EXIT_FAILURE;

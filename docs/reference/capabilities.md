@@ -152,8 +152,9 @@ false, and `prompt` returns null. The app can move or
 resize the surface and detach or reattach the same page. Surface sizes are
 physical pixels; the host divides them by the parent view's scale.
 
-On iOS 17 and later, views use the named data store the app passes. Before
-iOS 17, they use WebKit's default persistent store and the name is unused.
+Views use the data store the app chooses: WebKit's default persistent store,
+or a named store on iOS 17 and later. Before iOS 17, a named store is unused
+and views use the default store.
 
 Favicons, site-data transfer, snapshots, native automation, forwarded input
 events, and managed page-created views are unavailable. The page takes native

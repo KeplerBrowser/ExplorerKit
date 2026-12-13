@@ -15,7 +15,7 @@
 #include <string>
 #include <thread>
 
-static_assert(EXPLORERKIT_FFI_CONTRACT == 2);
+static_assert(EXPLORERKIT_FFI_CONTRACT == 3);
 
 static std::atomic<int> gWakes{0};
 static std::atomic<int> gWakesOffMain{0};
@@ -242,6 +242,25 @@ static void Scenario(UIView *root) {
   });
   dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
   Check(@"wrong thread", offMain == EXPLORERKIT_FFI_WRONG_THREAD && offMainRuntime == 0, [NSString stringWithFormat:@"status %u runtime %llu", offMain, offMainRuntime]);
+
+  // A NULL store_id selects WebKit's default store: a view on it attaches and loads a page.
+  {
+    CGFloat scale = root.contentScaleFactor;
+    ExplorerKitFFIViewport viewport{0, 0, static_cast<uint32_t>(root.bounds.size.width * scale), static_cast<uint32_t>(root.bounds.size.height * scale), static_cast<float>(scale)};
+    ExplorerKitFFIView defaultStoreView = 0;
+    BOOL loaded = ExpectStatus(@"create default-store runtime", explorerkit_ffi_runtime_create(Wake, nullptr, nullptr, &gRuntime), EXPLORERKIT_FFI_OK) &&
+                  ExpectStatus(@"create default-store view", explorerkit_ffi_view_create(gRuntime, EXPLORERKIT_FFI_ENGINE_SYSTEM_WEBVIEW, &defaultStoreView), EXPLORERKIT_FFI_OK) &&
+                  ExpectStatus(@"attach default-store view", explorerkit_ffi_view_attach(defaultStoreView, (__bridge void *)root, viewport), EXPLORERKIT_FFI_OK) &&
+                  Load(defaultStoreView, @"/smoke/index.html") &&
+                  ExpectStatus(@"destroy default-store view", explorerkit_ffi_view_destroy(defaultStoreView), EXPLORERKIT_FFI_OK) &&
+                  ExpectStatus(@"destroy default-store runtime", explorerkit_ffi_runtime_destroy(gRuntime), EXPLORERKIT_FFI_OK);
+    gRuntime = 0;
+    [gEvents removeAllObjects];
+    Check(@"default store", loaded && root.subviews.count == 0, [NSString stringWithFormat:@"%@", root.subviews]);
+    if (!loaded) {
+      return;
+    }
+  }
 
   if (!ExpectStatus(@"create runtime", explorerkit_ffi_runtime_create(Wake, nullptr, storeId, &gRuntime), EXPLORERKIT_FFI_OK)) {
     return;
