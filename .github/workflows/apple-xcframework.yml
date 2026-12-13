@@ -7,6 +7,73 @@ permissions:
   contents: read
 
 jobs:
+  servo:
+    runs-on: macos-15
+    timeout-minutes: 240
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          submodules: recursive
+      - name: Select Xcode 16.4
+        run: |
+          sudo xcode-select -s "/Applications/Xcode_16.4.app"
+          test "$(xcode-select --print-path)" = "/Applications/Xcode_16.4.app/Contents/Developer"
+          test "$(xcodebuild -version | sed -n '1p')" = "Xcode 16.4"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.3.13
+      - name: Verify tag and package versions match
+        if: startsWith(github.ref, 'refs/tags/')
+        run: test "${GITHUB_REF_NAME}" = "v$(bun -e 'console.log(require(process.argv[1]).version)' packages/react-native-explorerkit/package.json)"
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: bun install --frozen-lockfile
+      - run: bun run --cwd packages/react-native-explorerkit typecheck
+      - run: bun run --cwd packages/react-native-explorerkit prepare
+      - run: bun test packages/react-native-explorerkit/src/__tests__
+      - run: ruby -c packages/react-native-explorerkit/ExplorerKit.podspec
+      - run: ruby -c distribution/apple/ExplorerKitMacOSBinary.podspec.template
+      - run: cargo fmt --manifest-path crates/Cargo.toml --all --check
+      - run: cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --all-targets --locked -- -D warnings
+      - run: RUSTDOCFLAGS="-D warnings" cargo doc --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --no-deps --locked
+      - run: cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features servo --release --locked
+      - name: ExplorerKitFFI with the system web view
+        run: |
+          for features in system-webview servo,system-webview; do
+            cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --all-targets --locked -- -D warnings
+            cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --features "$features" --locked
+          done
+      - name: ExplorerKitFFI without an engine
+        run: |
+          cargo clippy --manifest-path crates/Cargo.toml -p explorerkit-ffi --all-targets --locked -- -D warnings
+          cargo test --manifest-path crates/Cargo.toml -p explorerkit-ffi --locked
+      - run: distribution/apple/build-xcframework.sh servo
+        env:
+          EXPLORERKIT_ARTIFACT_DIR: /private/tmp/explorerkit-apple-servo
+      - uses: actions/attest@36051bcae73b7c2a8a6945a48cbf80953c6baa35 # v4
+        with:
+          subject-path: |
+            /private/tmp/explorerkit-apple-servo/ExplorerKit-apple-servo-*.zip
+            /private/tmp/explorerkit-apple-servo/ExplorerKit.spdx.json
+            /private/tmp/explorerkit-apple-servo/ExplorerKitMacOSBinary.podspec
+            /private/tmp/explorerkit-apple-servo/SHA256SUMS
+            /private/tmp/explorerkit-apple-servo/manifest.json
+            /private/tmp/explorerkit-apple-servo/evidence/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ExplorerKit-apple-servo
+          if-no-files-found: error
+          path: |
+            /private/tmp/explorerkit-apple-servo/ExplorerKit-apple-servo-*.zip
+            /private/tmp/explorerkit-apple-servo/ExplorerKit.spdx.json
+            /private/tmp/explorerkit-apple-servo/ExplorerKitMacOSBinary.podspec
+            /private/tmp/explorerkit-apple-servo/SHA256SUMS
+            /private/tmp/explorerkit-apple-servo/manifest.json
+            /private/tmp/explorerkit-apple-servo/evidence/*
+
   system-webview:
     runs-on: macos-15
     timeout-minutes: 60

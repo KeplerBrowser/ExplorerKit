@@ -815,6 +815,33 @@ bun run --cwd packages/react-native-explorerkit test:e2e:ios
 The public example in `examples/react-native-app` is a plain browser. Use it
 for a quick look, not for these checks.
 
+### ExplorerKitFFI.xcframework (servo set)
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin  # once
+distribution/apple/build-xcframework.sh servo
+```
+
+The script builds the `servo` `ExplorerKitFFI.xcframework` with the `servo`
+feature only: one universal `macos-arm64_x86_64` slice in the
+versioned macOS bundle, minimum macOS 14.0, SpiderMonkey built from source.
+The slice gets the same platform checks as the iOS ones: exports on every
+architecture, install name, system-only dependencies, platform and minimum
+through `vtool`, no local paths after stripping, signature, and dSYM. Each
+target's SpiderMonkey objects must carry the same platform and minimum. The
+script then runs `macos_native_lifecycle.mm` against the packaged framework,
+so it needs an interactive macOS session. The
+private-API scan runs in report mode, and the slice has no privacy manifest.
+
+It writes the release for the `ExplorerKitMacOSBinary` pod:
+`ExplorerKit-apple-servo-VERSION.zip` (the XCFramework, licences, notices and
+SBOM), its `-dSYM.zip`, the podspec, `manifest.json` and `SHA256SUMS`. The
+debug symbols stay outside the XCFramework, because the pod downloads the whole
+archive. `EXPLORERKIT_FRAMEWORK_ONLY=1` stops after the checked XCFramework,
+which is what `EXPLORERKIT_BUILD_FROM_SOURCE=1` uses. The `servo` job of
+`apple-xcframework.yml` runs the lints and the tests in every feature set,
+builds this, and attests the release.
+
 ### ExplorerKitFFI.xcframework (system-webview set)
 
 ```sh
@@ -842,13 +869,14 @@ is untested, as no older simulator runtime is installed. The `x86_64` simulator
 architecture is link-verified only: it is built and checked, but the check runs
 the `arm64` simulator architecture.
 
-Each framework carries `distribution/apple/PrivacyInfo.xcprivacy`. The script
-fails when a slice calls a required-reason API the manifest does not declare,
+Each iOS slice carries `distribution/apple/PrivacyInfo.xcprivacy`. The script
+fails when an iOS slice calls a required-reason API the manifest does not declare,
 or declares one it does not call, and writes the categories it found to the
 evidence. Today that is the file timestamp category: `fstat`, called by the Rust
 standard library's backtrace symbolizer.
 
-Each slice also passes `distribution/apple/scan-private-api.mjs`. It fails on:
+Each iOS slice also passes `distribution/apple/scan-private-api.mjs`; the macOS
+slice runs it too, but only reports. It fails on:
 an Objective-C selector or class name starting with `_` (objc2 keeps selector
 names as C strings, so it reads `__cstring` too); a string naming `UIWebView`
 or a private framework path; a linked private class; a dependency outside

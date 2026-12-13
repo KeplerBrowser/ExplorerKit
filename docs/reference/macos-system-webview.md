@@ -82,8 +82,8 @@ configures Servo, while `WebKitDataStoreIdentifier` only configures WebKit.
 
 An app can forward its own build flags to `explorerkit/servo` and
 `explorerkit/system-webview`. Dependency flags do not automatically become
-`cfg(feature = "…")` flags in the app. The React Native macOS framework remains
-Servo-only; these choices apply to the native Rust facade.
+`cfg(feature = "…")` flags in the app. The React Native macOS framework is
+built with `servo` only; these choices apply to the native Rust facade.
 
 ## Choose the system user agent
 

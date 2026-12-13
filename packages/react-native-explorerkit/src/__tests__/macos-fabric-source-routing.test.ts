@@ -147,6 +147,7 @@ test('CocoaPods selects the platform Fabric source and macOS routes generated co
     '#import <ExplorerKitFFI/ExplorerKitFFI.h>'
   );
   expect(source).not.toContain('#include "ExplorerKitFFI.h"');
+  expect(source).toContain('static_assert(EXPLORERKIT_FFI_CONTRACT == 2,');
   expect(source).toContain(`- (void)handleCommand:(const NSString *)commandName args:(const NSArray *)args
 {
   RCTExplorerViewHandleCommand(self, commandName, args);
