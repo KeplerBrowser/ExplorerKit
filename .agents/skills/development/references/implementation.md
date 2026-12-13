@@ -26,9 +26,9 @@ Choose evidence for the changed behavior:
 - Native behavior: the affected adapter/build/runtime slice. Shared Android host
   changes must cover both React Native and native Android consumers.
 
-A lower bridge test does not prove a public-surface contract. On iOS, reducer
-semantics need portable Rust tests; completion/timer/recycling behavior needs
-WKWebView adapter checks. Test each changed owner across a cross-layer feature.
+A lower bridge test does not prove a public-surface contract. On iOS, WebKit
+semantics need the Apple core's Rust tests and the iOS simulator check;
+recycling behavior needs the React Native example's Maestro flows. Test each changed owner across a cross-layer feature.
 
 For delegated implementation, return the changed behavior, commands/results,
 and missing evidence to the delegating agent and stop at the assigned boundary.

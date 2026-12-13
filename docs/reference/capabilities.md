@@ -151,7 +151,7 @@ with a dialog open, the dialog ends: `alert` returns, `confirm` returns
 false, and `prompt` returns null. The app can move or
 resize the surface and detach or reattach the same page. Surface sizes are
 physical pixels; the host divides them by the viewport's scale factor, so
-pass the screen's scale.
+pass the screen's scale. A scale that is not finite and positive is refused.
 
 Views use the data store the app chooses: WebKit's default persistent store,
 or a named store on iOS 17 and later. Before iOS 17, a named store is unused
@@ -257,8 +257,7 @@ See [the macOS event and lifetime rules](macos-system-webview.md#favicons).
 - **Servo, including native Rust and Android:** unavailable in published
   Servo 0.6.0. Stop returns an explicit host/backend error before queueing;
   querying system-WebView loading state also returns an error.
-- **iOS and React Native:** no public Stop/query integration. The portable
-  controller rejects the internal Stop command without a native effect.
+- **React Native:** no Stop command or loading query.
 
 Native Rust apps know the backend selected at view creation; use that choice
 to select the control. Unsupported calls leave the page unchanged and report an

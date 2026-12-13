@@ -34,10 +34,9 @@ flowchart TD
   controller --> runtime
   runtime --> servo
   runtime -. "macOS: per view" .-> webkit
-  runtime -. "iOS: Rust apps" .-> webkit
+  runtime -. "iOS: Rust apps and ExplorerKitFFI" .-> webkit
   runtime -. "Linux: per view on X11 or Wayland" .-> webkit
   runtime -. "Windows: direct Win32 controller" .-> webview2((WebView2))
-  controller -. "iOS: portable controller" .-> webkit
 ```
 
 Servo is the engine. The platform's own web view is a compatibility layer
@@ -224,7 +223,6 @@ crates/                          Rust crates (one Cargo workspace)
   explorerkit-host/                 Host-neutral surface types
   explorerkit-host-android/         Android host (Rust) and its Gradle module
   explorerkit-ffi/                  ExplorerKitFFI: runtime and view handles
-  explorerkit-controller-ffi/       The old iOS controller; unused, being removed
 packages/react-native-explorerkit/  The React Native package
 examples/                        Example apps and shared test pages
 docs/                            Documentation
@@ -279,7 +277,6 @@ Each crate's job and dependency rules are in
 | **Host** | The platform implementation behind a runtime, such as `SurfaceHost` on desktop or the Android host. |
 | **Adapter** | Platform code that connects an app framework to the core, such as the React Native view on Android. |
 | **Controller** | The Rust code that owns commands, request IDs, and pending prompts for one web view. |
-| **Portable controller** | The Servo-free controller used on iOS, built from `explorerkit-embedder` without the `servo` feature. |
 | **Page prompt** | A question the page asks the app: navigation policy, dialogs, menus, pickers, permissions. Servo calls many of these *embedder controls*. |
 | **Compatibility layer** | The platform's own web view (WebKit on iOS and macOS), used behind the same API where Servo isn't ready yet. |
 | **Command envelope** | The JSON object `{"version":1,"command":...}` that carries commands and prompt answers into Rust. |

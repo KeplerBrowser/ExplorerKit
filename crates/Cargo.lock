@@ -1880,14 +1880,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "explorerkit-controller-ffi"
-version = "0.1.0"
-dependencies = [
- "explorerkit-embedder",
- "serde_json",
-]
-
-[[package]]
 name = "explorerkit-embedder"
 version = "0.1.0"
 dependencies = [

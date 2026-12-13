@@ -41,7 +41,7 @@ These run in a few minutes on any OS and do not compile Servo.
 
 | Area | Command |
 | --- | --- |
-| Servo-free Rust crates | `cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit-controller-ffi -p explorerkit --locked` |
+| Servo-free Rust crates | `cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit --locked` |
 | React Native types | `bun run --cwd packages/react-native-explorerkit typecheck` |
 | React Native package build | `bun run --cwd packages/react-native-explorerkit prepare` |
 | React Native unit tests | `bun test packages/react-native-explorerkit/src/__tests__` |
@@ -263,13 +263,13 @@ it does not induce a native crash or prove renderer survival or recovery.
 ### Native Stop and current loading
 
 When command routing, native readiness/lifetime or the relevant dependencies
-change, rerun the Stop/query regressions in the portable crates, macOS facade,
-Android host and ExplorerKitFFI. They cover explicit unsupported errors before
-deferred queues, preserved pending loads and lifetimes, portable rejection, and
-current state independent of queued completion events.
+change, rerun the Stop/query regressions in the embedder, macOS facade, Android host
+and ExplorerKitFFI. They cover explicit unsupported errors before deferred
+queues, preserved pending loads and lifetimes, and current state independent
+of queued completion events.
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-controller-ffi --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --lib --locked -- --test-threads=1
 cargo test --manifest-path crates/Cargo.toml -p explorerkit-host-android -p explorerkit-ffi --features explorerkit-ffi/servo --lib --locked
 ```

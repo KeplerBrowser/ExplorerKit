@@ -15,8 +15,8 @@ ExplorerKit uses **`servo = "=0.6.0"`** from crates.io, with the matching
   three back on (`webgl` and `webcrypto` features on `servo`, and
   `servo-allocator/use-jemalloc`). Upstream Servo still uses the system
   allocator on Windows.
-- Servo is only compiled when a crate's `servo` feature is on. The portable
-  controller used on iOS never includes Servo.
+- Servo is only compiled when a crate's `servo` feature is on. The iOS
+  ExplorerKitFFI build never includes Servo.
 - Direct rendering dependencies match Servo's: surfman 0.13 and WebRender 0.70.
 
 Changing the Servo version is a deliberate decision, not a routine update. See

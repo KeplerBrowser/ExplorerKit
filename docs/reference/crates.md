@@ -28,8 +28,7 @@ Rules for this graph:
 
 - `explorerkit-host` depends on no other ExplorerKit crate.
 - Nothing depends back up on `explorerkit` except native hosts and apps (desktop and iOS).
-- Servo is only reachable through the `servo` feature. `explorerkit-controller-ffi`
-  never turns it on.
+- Servo is only reachable through the `servo` feature.
 - Do not add crates named `explorerkit-core`, `explorerkit-protocol`, or
   `explorerkit-jni` unless an accepted decision changes this map.
 
@@ -40,11 +39,10 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 | Crate | Purpose | Must not contain |
 | --- | --- | --- |
 | `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, and `host` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). On iOS, `IosViewHost` runs system WebKit views in app-owned `UIView`s; see [iOS system WebKit](capabilities.md#ios-system-webkit-rust). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
-| `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, the portable controller, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
+| `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
 | `explorerkit-ffi` | ExplorerKitFFI: a C boundary where a runtime holds many views by handle, with per-view failure. Each build compiles in the engines its [engine features](#rust-engine-features) name; an engine not compiled in returns UNSUPPORTED. On macOS it drives `MacOsViewHost`, so one runtime can hold Servo and system WebKit views; on iOS it drives `IosViewHost`. The React Native macOS adapter uses its Servo views, the iOS adapter its system web views | React Native APIs or any stable ABI promise |
-| `explorerkit-controller-ffi` | The old Servo-free portable controller behind a four-function C boundary. Nothing uses it; it is being removed. | Servo, platform views, WebKit objects, or a stable public ABI |
 
 `explorerkit` is meant to be the only crate a native Rust app imports. Every
 re-export is part of its public contract, so avoid `pub use internal::*`.
@@ -227,7 +225,6 @@ notice.
 | --- | --- |
 | `crates/vendor/tikv-jemalloc-sys` | Patched allocator build for modern Android NDKs |
 | `patches/` | Temporary dependency patches for the GPUI example |
-| `distribution/ios` | Builds the old iOS controller XCFramework; unused, being removed |
 | `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set: `servo` with the macOS slice and the `ExplorerKitMacOSBinary` pod's release, `system-webview` with iOS slices. Also the SBOM tool, the private-API scan and the privacy manifest |
 | `.github/workflows/apple-xcframework.yml` | A manually started workflow with a job per engine set. `servo` checks, builds, and attests the macOS framework and its binary pod release; `system-webview` checks and builds the iOS framework and runs it in an iOS simulator, not attested and not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |
