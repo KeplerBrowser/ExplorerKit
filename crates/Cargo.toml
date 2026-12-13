@@ -1,7 +1,6 @@
 [workspace]
 members = [
     "explorerkit",
-    "explorerkit-controller-ffi",
     "explorerkit-embedder",
     "explorerkit-ffi",
     "explorerkit-host",

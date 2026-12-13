@@ -9,21 +9,18 @@ principles every change must respect.
 | Change | Crate |
 | --- | --- |
 | Public Rust API for native apps (curated re-exports, documented items) | `explorerkit` |
-| Servo delegate translation, pending prompt state, the command parser, events, the portable controller | `explorerkit-embedder` |
+| Servo delegate translation, pending prompt state, the command parser, events | `explorerkit-embedder` |
 | Host-neutral surface types and traits | `explorerkit-host` |
 | Android rendering, JNI, and Android platform services | `explorerkit-host-android` |
 | ExplorerKitFFI, the C boundary for runtimes holding many views by handle (one build per engine set; see [ARCHITECTURE.md](../ARCHITECTURE.md)) | `explorerkit-ffi` |
-| The old iOS controller C boundary; unused, being removed | `explorerkit-controller-ffi` |
 
 Dependency rules:
 
 - `explorerkit-host` must not depend on any other ExplorerKit crate.
 - Only native hosts and apps (desktop and iOS) may depend on `explorerkit`.
-- Servo code must sit behind the `servo` feature. `explorerkit-controller-ffi`
-  must never turn it on, and the always-compiled modules of
-  `explorerkit-embedder` (`controller_command`, `host_event_bridge`,
-  `portable_controller`, `runtime`, `servo_adapter`) must not import Servo
-  types.
+- Servo code must sit behind the `servo` feature. The always-compiled modules
+  of `explorerkit-embedder` (`controller_command`, `host_event_bridge`,
+  `runtime`, `servo_adapter`) must not import Servo types.
 - Don't add crates named `explorerkit-core`, `explorerkit-protocol`, or
   `explorerkit-jni` without an accepted decision.
 - Don't `pub use` an internal crate wholesale from `explorerkit`. Every
@@ -48,8 +45,7 @@ published `servo` API. See [Dependencies](../docs/reference/dependencies.md#the-
 ## FFI boundaries
 
 - Catch panics at every exported C function, as the `catch_boundary` helpers
-  in `explorerkit-ffi` and `explorerkit-controller-ffi` do. In
-  `explorerkit-ffi` a caught panic also retires the runtime. Known gap: the
+  in `explorerkit-ffi` do, where a caught panic also retires the runtime. Known gap: the
   JNI and C exports in `explorerkit-host-android` don't catch panics yet.
 - Check null pointers, lengths, and UTF-8 before use. Never pass Servo types
   across a C boundary.
@@ -66,7 +62,7 @@ restart the engine. Real-Servo tests share one process, so run them with
 
 ```sh
 # Quick: no Servo build
-cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit-controller-ffi -p explorerkit --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit-embedder -p explorerkit-host -p explorerkit --locked
 cargo fmt --manifest-path crates/Cargo.toml --all --check
 
 # Lints for the crate you changed

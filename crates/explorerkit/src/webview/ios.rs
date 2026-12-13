@@ -234,6 +234,7 @@ impl IosViewHost {
             ))
         })?;
         let viewport = viewport(current);
+        apple::check_scale(viewport)?;
         native(view, webview)?.set_frame(viewport)?;
         view.core.viewport = Some(viewport);
         Ok(Vec::new())
@@ -347,6 +348,7 @@ impl Host for IosViewHost {
         surface: &HostSurface,
         viewport: SurfaceViewport,
     ) -> Result<Vec<HostEvent>, HostError> {
+        apple::check_scale(viewport)?;
         let (view, _) = self.view(webview)?;
         if view.core.viewport.is_some() {
             return Err(HostError::new(format!(

@@ -59,7 +59,7 @@ fields:
 
 It is parsed in exactly one place: `ControllerCommand` in
 `crates/explorerkit-embedder/src/controller_command.rs`. Android, desktop, and
-the old iOS controller all use that parser, so the JSON schema is never
+ExplorerKitFFI on iOS and macOS all use that parser, so the JSON schema is never
 duplicated.
 
 ### Commands
@@ -91,9 +91,8 @@ semantics and [platform support](../reference/capabilities.md#stop-loading).
 
 ### Validation
 
-- Always send `"version": 1`. The old iOS controller rejects an envelope without
-  it. The shared parser used by Android and desktop currently also accepts a
-  missing version, but rejects any value other than `1`.
+- Always send `"version": 1`. The parser currently also accepts a missing
+  version, but rejects any value other than `1`.
 - `command` must be a name Rust knows.
 - Request IDs (`navigationId`, `dialogId`, `contextMenuId`, `evaluationId`)
   must be non-empty strings.

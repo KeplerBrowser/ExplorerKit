@@ -651,6 +651,20 @@ impl<V: NativeView> SystemViewState<V> {
     }
 }
 
+/// Refuses a viewport whose scale would turn its frame into infinity or NaN,
+/// which UIKit raises an exception for. AppKit frames don't use this scale.
+#[cfg(any(target_os = "ios", test))]
+pub(in crate::webview) fn check_scale(viewport: SurfaceViewport) -> Result<(), HostError> {
+    if viewport.scale_factor.is_finite() && viewport.scale_factor > 0.0 {
+        Ok(())
+    } else {
+        Err(HostError::new(format!(
+            "scale factor {} is not finite and positive",
+            viewport.scale_factor
+        )))
+    }
+}
+
 /// Logical points at `scale`, rounded, measured from the top of a parent
 /// `height` points tall.
 pub(in crate::webview) fn frame(
@@ -859,6 +873,15 @@ mod tests {
 
     fn rect(x: f64, y: f64, width: f64, height: f64) -> CGRect {
         CGRect::new(CGPoint::new(x, y), CGSize::new(width, height))
+    }
+
+    #[test]
+    fn only_finite_positive_scales_pass() {
+        let viewport = |scale| SurfaceViewport::new(SurfaceSize::new(300, 200), scale);
+        assert!(check_scale(viewport(2.0)).is_ok());
+        for scale in [0.0, -1.0, f32::NAN, f32::INFINITY] {
+            assert!(check_scale(viewport(scale)).is_err(), "{scale}");
+        }
     }
 
     #[test]
