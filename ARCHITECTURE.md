@@ -244,12 +244,10 @@ Apple binaries of `explorerkit-ffi` follow two axes that never mix:
 Every build is one library with one contract: the same header, module and
 functions. The app asks for an engine per view, and an engine not compiled into
 the build returns `UNSUPPORTED`. There is one XCFramework per engine set, with a
-slice for every platform where that set is built. The `servo` set (Servo; later
-also the system web view where there is one) has a macOS slice, built with
-`servo` only today. The boundary and the script can already host the system
-web view there, and a build without the `private-api` feature leaves out the
-macOS host's private WebKit selectors; adding the system web view to the slice
-is not decided yet (see the `servo` row in `distribution/apple/build-xcframework.sh`). The `system-webview` set has iOS device and simulator
+slice for every platform where that set is built. The `servo` set has a macOS slice
+and is Servo only by design: an app that wants the system web view picks an
+engine set that names it (see the `servo` row in
+`distribution/apple/build-xcframework.sh`). The `system-webview` set has iOS device and simulator
 slices. One script builds both (`distribution/apple/`). Later, sets only gain slices: `system-webview`
 a macOS one ([#40](https://github.com/KeplerBrowser/ExplorerKit/issues/40)) and
 `servo` an iOS one ([#10](https://github.com/KeplerBrowser/ExplorerKit/issues/10)). Only the
