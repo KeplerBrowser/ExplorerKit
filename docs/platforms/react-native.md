@@ -9,7 +9,7 @@ one API on both.
 | Platform | Engine | Status |
 | --- | --- | --- |
 | Android | Servo, through the ExplorerKit Rust runtime | Experimental |
-| iOS | `WKWebView`, driven by the ExplorerKit Rust controller | Experimental |
+| iOS | `WKWebView`, through a private C boundary (`ExplorerKitFFI`) | Experimental |
 | macOS | Servo, through a private C boundary | Prototype, built from source only, not supported |
 | Windows | None | Not started |
 
@@ -30,7 +30,7 @@ workspace. Once installed:
   run `npx pod-install ios`.
 - The New Architecture must be on.
 - Your app's build does not run Cargo or download native code. The package
-  already contains the Android AAR and the iOS controller binary.
+  already contains the Android AAR and the iOS `ExplorerKitFFI.xcframework`.
 
 Tested with:
 
@@ -67,7 +67,9 @@ export function Browser() {
 
 ## Props
 
-`url` (required) is the page to load. All other props are optional.
+`url` (required) is the page to load. All other props are optional. On iOS,
+setting `url` to the page's current URL, as an app that mirrors `onUrlChanged`
+into it does, loads nothing.
 
 ### Events
 
@@ -84,9 +86,9 @@ Event handlers receive `{ nativeEvent }`.
 | `onCursorChanged` | `{ cursor }`, a CSS cursor name | ✓ | |
 | `onFullscreenChanged` | `{ isFullscreen }` | ✓ | |
 | `onClosed` | `{}` | ✓ | |
-| `onCrashed` | `{ reason, backtrace }` | ✓ | |
-| `onError` | `{ code, message }` | ✓ | |
-| `onCreateNewWebViewRequested` | `{ parentWebViewId, parentUrl, targetUrl, windowFeatures, policy }` | ✓ | |
+| `onCrashed` | `{ reason, backtrace }` | ✓ | ✓ |
+| `onError` | `{ code, message }` | ✓ | ✓ |
+| `onCreateNewWebViewRequested` | `{ parentWebViewId, parentUrl, targetUrl, windowFeatures, policy }` | ✓ | ✓ |
 
 Nullable text fields arrive as `null` on Android and as `""` on iOS.
 
@@ -98,7 +100,7 @@ These receive plain objects and let you answer the page.
 | --- | --- | :---: | :---: |
 | `onShouldStartLoadWithRequest({ url })` | Return `true` to allow a navigation, `false` to block it | ✓ | ✓ |
 | `onJavaScriptDialog(request)` | Show your own UI for `alert`, `confirm`, and `prompt` | ✓ | ✓ |
-| `onJavaScriptDialogDismissed({ dialogId })` | A pending dialog closed: the engine dismissed it, or on iOS, your answer or the 60-second fallback settled it | ✓ | ✓ |
+| `onJavaScriptDialogDismissed({ dialogId })` | A pending dialog closed: the engine dismissed it, or on iOS, your answer settled it | ✓ | ✓ |
 | `onBeforeShowContextMenu({ element, servoItems, show })` | Add your own items to the long-press menu | ✓ | |
 | `onContextMenuItemSelected({ item, element })` | A context-menu item was picked | ✓ | |
 
@@ -114,26 +116,26 @@ Get a `ExplorerViewHandle` with a ref:
 | `focus()` / `blur()` | Give or take keyboard focus |
 | `evaluateJavaScript(script)` | Run JavaScript in the page; returns `Promise<string>` |
 
-Each method sends one JSON command to the native view, which hands it to the
-Rust controller. The commands and their rules are described in
+Each method sends one JSON command to the native view, which hands it to
+ExplorerKit's Rust core unchanged. The commands and their rules are described in
 [Commands, events, and page prompts](../concepts/controller.md).
 
 ## Navigation policy
 
 `onShouldStartLoadWithRequest` maps to Servo's `request_navigation` on Android
 and to `WKNavigationDelegate` on iOS. It may return a boolean or a promise.
+It sees the navigations a page starts, such as a link or a form. Your own
+`url` prop and `loadUrl()` calls load without asking it, as in Servo.
 
-The page is never left waiting. The navigation is **allowed** when:
+The navigation is **allowed** when:
 
 - you don't pass the callback;
 - the callback throws, rejects, or returns something other than a boolean;
-- the callback takes longer than 5 seconds;
-- the view unmounts while a decision is pending.
+- the view unmounts while a decision is pending;
+- on Android, the callback takes longer than 5 seconds.
 
-The request contains only `{ url }`. WebKit-specific fields are not exposed.
-
-On Android, this timeout runs in the package's JavaScript. On iOS, the Rust
-controller sets it, and the native adapter runs the timer.
+On iOS a slow callback is waited for, as WebKit waits for its delegate. The
+request contains only `{ url }`. WebKit-specific fields are not exposed.
 
 ## JavaScript dialogs
 
@@ -158,9 +160,8 @@ Without the callback:
   cancelled.
 
 If your callback throws, the dialog is dismissed. If the view unmounts, pending
-dialogs are dismissed. On iOS, if 60 seconds pass without an answer, the Rust
-controller applies the same defaults as above. On Android there is no such
-timeout yet, so always call `confirm` or `dismiss`.
+dialogs are dismissed. There is no timeout: the page waits until you call
+`confirm` or `dismiss`.
 
 ## Evaluating JavaScript
 
@@ -241,7 +242,7 @@ every platform.
 | Platform | What ships | Who owns what |
 | --- | --- | --- |
 | Android | `android/libs/explorerkit-host-android-release.aar` (`arm64-v8a`, `x86_64`) | Rust owns browser logic. Kotlin owns the view and Android integration. |
-| iOS | `ios/ExplorerView.mm` and `ios/ExplorerKitController.xcframework` | The XCFramework holds only the Servo-free Rust controller. Objective-C++ owns `WKWebView` and its native objects. |
+| iOS | `ios/ExplorerView.mm`, `ios/ExplorerWebView.swift` and `ios/ExplorerKitFFI.xcframework` | The XCFramework is the `system-webview` build of `ExplorerKitFFI`: Rust owns `WKWebView` and its delegates. Swift drives the boundary; Objective-C++ is the Fabric view. |
 
 To check the exact package builds on iOS, run this from
 `packages/react-native-explorerkit`:
@@ -258,5 +259,5 @@ with a prebuilt `ExplorerKitFFI.xcframework` and
 `EXPLORERKIT_BUILD_FROM_SOURCE=1`, or with a local `ExplorerKitMacOSBinary`
 pod. `distribution/apple/build-xcframework.sh servo` builds that framework
 and the pod's release archive, `ExplorerKit-apple-servo-VERSION.zip`. This keeps
-Servo out of the iOS pod. A separate `system-webview` `ExplorerKitFFI.xcframework`
-with iOS slices is built by the same script; the iOS pod does not use it yet.
+Servo out of the iOS pod, which vendors the `system-webview` build from the same
+script.

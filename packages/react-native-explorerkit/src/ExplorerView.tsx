@@ -23,7 +23,8 @@ import {
 import { sendMountedControllerCommand } from './MountedControllerCommand';
 import { NavigationPolicyCoordinator } from './NavigationPolicyCoordinator';
 
-const NAVIGATION_DECISION_TIMEOUT_MS = 5000;
+/** Android allows an unanswered navigation after this long; iOS waits, as ExplorerKitFFI does. */
+const ANDROID_NAVIGATION_DECISION_TIMEOUT_MS = 5000;
 const explorerViewManagerConfig = UIManager.getViewManagerConfig('ExplorerView') as
   | {
       Commands?: {
@@ -474,8 +475,7 @@ export const ExplorerView = forwardRef<ExplorerViewHandle, ExplorerViewProps>(
             })
           );
         },
-        NAVIGATION_DECISION_TIMEOUT_MS,
-        Platform.OS === 'android'
+        Platform.OS === 'android' ? ANDROID_NAVIGATION_DECISION_TIMEOUT_MS : null
       );
     }
 

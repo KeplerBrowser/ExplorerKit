@@ -11,7 +11,7 @@ adapter: it maps one `<ExplorerView>` API to each platform's engine. Read
 | --- | --- |
 | TypeScript (`src/`) | Props, events, refs, and callback ergonomics. Builds command envelopes and sends them unchanged. |
 | Android (`android/`) | The Fabric view above the shared `ExplorerHostView`: event mapping, native prompt UI, back handling, and window insets. The shared Android module owns the `SurfaceView` lifecycle, input and IME translation, and frame scheduling. |
-| iOS (`ios/ExplorerView.mm`) | The Fabric view, `WKWebView`, WebKit delegates, native completion handlers and timers, KVO, and main-thread work |
+| iOS (`ios/`) | `ExplorerView.mm`: the Fabric view and event mapping. `ExplorerWebView.swift`: the view above ExplorerKitFFI's system web view (runtime, wake, attach, viewport) and the no-handler answers. Rust owns `WKWebView` and its delegates. |
 | macOS (`macos/`) | The AppKit view and input translation above ExplorerKitFFI (`<ExplorerKitFFI/ExplorerKitFFI.h>`). Not shipped in the npm package. |
 
 What does not belong here:
@@ -21,9 +21,9 @@ What does not belong here:
 - Request identity and answer validation. The Rust controller owns them.
   Adapters may only guard against completing a native callback twice.
 - Timers and made-up answers. A prompt nobody handles ends with the engine's
-  own default. Known gap: the navigation timer in
-  `NavigationPolicyCoordinator.ts`, the no-handler navigation answer in
-  `ExplorerView.kt`, and the iOS timers still exist. Don't add more.
+  own default. Known gap: Android's navigation timer in
+  `NavigationPolicyCoordinator.ts` and the no-handler navigation answer in
+  `ExplorerView.kt` still exist. Don't add more.
 - Android host or JNI code. It belongs in
   `crates/explorerkit-host-android/android`.
 - A detached TurboModule, or example app behavior.
@@ -37,7 +37,7 @@ What does not belong here:
   `src/ExplorerViewNativeComponent.ts`. The mounted command is
   `sendControllerCommand`.
 - Map each new event on every platform that supports it: `ExplorerViewEvents.kt`
-  on Android, the `emit*` methods in `ios/ExplorerView.mm`, and
+  on Android, `emitEvent:payload:` in `ios/ExplorerView.mm`, and
   `macos/ExplorerView.mm`.
 - Update [React Native](../../docs/platforms/react-native.md) and
   [What works where](../../docs/reference/capabilities.md) in the same change.
@@ -47,8 +47,10 @@ What does not belong here:
 - The Android AAR in `android/libs/` comes only from
   `:explorerkit-host-android:stageReactNativeExplorerKitReleaseAar`. Never
   copy it in by hand. It is not committed.
-- `ios/ExplorerKitController.xcframework` is built by
-  `distribution/ios/build-controller-xcframework.sh`.
+- `ios/ExplorerKitFFI.xcframework` is the `system-webview` build of
+  `distribution/apple/build-xcframework.sh`, copied in without its debug
+  symbols by `scripts/stage-ios-xcframework.sh`. Never edit it by hand. Rebuild
+  it whenever `crates/` changes what iOS runs, and commit it with that change.
 - The packed package must not contain the Rust workspace or the host Gradle
   project. `scripts/validate-packed-consumer.mjs` enforces this.
 

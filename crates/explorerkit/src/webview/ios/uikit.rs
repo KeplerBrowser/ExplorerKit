@@ -29,7 +29,7 @@ impl SystemView {
         let view = unsafe {
             WKWebView::initWithFrame_configuration(
                 WKWebView::alloc(main_thread),
-                frame_in(parent, viewport),
+                frame_in(viewport),
                 configuration,
             )
         };
@@ -38,16 +38,15 @@ impl SystemView {
     }
 
     pub(super) fn attach(&self, parent: &UIView, viewport: SurfaceViewport) {
-        self.0.setFrame(frame_in(parent, viewport));
+        self.0.setFrame(frame_in(viewport));
         parent.addSubview(&self.0);
     }
 
     pub(super) fn set_frame(&self, viewport: SurfaceViewport) -> Result<(), HostError> {
-        let parent = self
-            .0
+        self.0
             .superview()
             .ok_or_else(|| HostError::new("system webview has no parent view"))?;
-        self.0.setFrame(frame_in(&parent, viewport));
+        self.0.setFrame(frame_in(viewport));
         Ok(())
     }
 
@@ -96,7 +95,9 @@ pub(super) fn parent_view<'a>(handle: &'a WindowHandle<'_>) -> Result<&'a UIView
     }
 }
 
-/// Logical points at the parent's scale, from its top-left corner.
-fn frame_in(parent: &UIView, viewport: SurfaceViewport) -> CGRect {
-    frame(0.0, true, parent.contentScaleFactor(), viewport)
+/// Logical points at the viewport's scale, from the parent's top-left corner.
+/// Not the parent's `contentScaleFactor`: a view that draws nothing keeps 1.0
+/// on any screen.
+fn frame_in(viewport: SurfaceViewport) -> CGRect {
+    frame(0.0, true, f64::from(viewport.scale_factor), viewport)
 }

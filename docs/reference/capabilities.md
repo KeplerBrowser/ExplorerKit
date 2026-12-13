@@ -30,7 +30,7 @@ native Rust, but its React Native wiring is incomplete and not supported.
 | Render pages, navigate, attach and detach surfaces | ✅ | ✅ | ✅ |
 | Commands: load, reload, back, forward, focus, blur | ✅ | ✅ | ✅ |
 | URL, title, load, and history events | ✅ | ✅ | ✅ |
-| Status text, cursor, fullscreen, crash, and error events | ✅ | ➖ | ✅ |
+| Status text, cursor, fullscreen, crash, and error events | ✅ | 🟡 crash and error | ✅ |
 | Favicon events | ➖ | ➖ | ✅ |
 | Evaluate JavaScript | ✅ | ✅ | ✅ |
 | Navigation policy (allow or block a navigation) | ✅ | ✅ | ✅ |
@@ -42,7 +42,7 @@ native Rust, but its React Native wiring is incomplete and not supported.
 | Permission prompts | ✅ | ➖ | 🟡 events only |
 | Keyboard input and IME | ✅ | ✅ (WebKit) | ✅ |
 | Clipboard: cut, copy, paste, select all | ✅ | ✅ (WebKit) | 🟡 app-provided clipboard |
-| Popups and new windows | 🟡 reported, never opened | ➖ | ✅ per-request native children on macOS and Linux WebKitGTK |
+| Popups and new windows | 🟡 reported, never opened | 🟡 reported, never opened | ✅ per-request native children on macOS and Linux WebKitGTK |
 | Several views under one runtime | ➖ | ➖ | ✅ |
 | Offscreen rendering with GPU frame export | ➖ | ➖ | ✅ macOS |
 | System WebKit per view | ➖ | n/a | ✅ macOS |
@@ -150,7 +150,8 @@ for the app's answer. When the app destroys a view, or the host shuts down,
 with a dialog open, the dialog ends: `alert` returns, `confirm` returns
 false, and `prompt` returns null. The app can move or
 resize the surface and detach or reattach the same page. Surface sizes are
-physical pixels; the host divides them by the parent view's scale.
+physical pixels; the host divides them by the viewport's scale factor, so
+pass the screen's scale.
 
 Views use the data store the app chooses: WebKit's default persistent store,
 or a named store on iOS 17 and later. Before iOS 17, a named store is unused
@@ -274,9 +275,11 @@ The page asks before following a link or loading a frame (Servo's
   `onShouldStartLoadWithRequest`, if your callback fails, or if it takes
   longer than 5 seconds. This timeout lives in the adapter's JavaScript today.
   Kotlin apps must answer each request themselves.
-- **iOS:** the Rust controller records the request, checks the answer, and
-  allows the navigation after 5 seconds without one. Only `{ url }` is
-  exposed.
+- **iOS:** each navigation the page starts is asked through
+  `onShouldStartLoadWithRequest`, as on the macOS system web view; the app's
+  own loads are not. Without the callback, or if it fails, the adapter allows
+  the navigation at once. A callback that never answers keeps the navigation
+  waiting until the view unmounts. Only `{ url }` is exposed.
 - **Native Rust:** answer each `NavigationRequested` event with
   `resolve_navigation_request`. Until you do, the navigation waits.
 - **macOS system web view:** like Servo views, each navigation the page
@@ -294,9 +297,10 @@ The page asks before following a link or loading a frame (Servo's
   dialogs. With `onJavaScriptDialog`, your UI answers. If the handler throws,
   the dialog is dismissed. There is no timeout if the handler never answers.
   Kotlin apps answer with `resolveSimpleDialog`.
-- **iOS:** with `onJavaScriptDialog`, your UI answers. Without it, alerts
-  complete and `confirm` and `prompt` are cancelled. The Rust controller
-  applies the same defaults after 60 seconds without an answer.
+- **iOS:** with `onJavaScriptDialog`, your UI answers. Without it, the
+  adapter answers at once with WebKit's default: alerts complete, `confirm`
+  is false and `prompt` is null. There is no timeout: an unanswered dialog
+  waits until the view unmounts, which cancels it.
 - **Native Rust:** answer with `resolve_simple_dialog`.
 - **Native Rust with macOS system WebKit:** the same as Servo views. Every
   system view reports `alert`, `confirm` and `prompt` as
@@ -377,8 +381,8 @@ The page asks before following a link or loading a frame (Servo's
 - **Android:** fullscreen changes, cursor changes, crashes, and errors are
   events (`onFullscreenChanged`, `onCursorChanged`, `onCrashed`, `onError`).
   Hiding system UI for fullscreen is up to your app.
-- **iOS:** only URL, title, load status, history, and focus events. Crash,
-  error, cursor, and fullscreen events are not supported.
+- **iOS:** a crashed web content process is `onCrashed`, and a load that
+  fails is `onError`. Cursor and fullscreen events are not supported.
 - Test page: `smoke/error.html` checks load errors. No test page triggers a
   crash.
 
@@ -391,7 +395,8 @@ opens a `target="_blank"` link.
   `parentWebViewId`, `parentUrl`, and `policy`. `targetUrl` and
   `windowFeatures` are always null for now, because Servo 0.6 doesn't expose
   them.
-- **iOS:** not reported.
+- **iOS:** always denied, and reported through `onCreateNewWebViewRequested`
+  with WebKit's target URL.
 - **Native Rust on macOS Servo:** denied by default. A per-view
   `set_new_webview_handler` can accept each request. The original native child
   becomes an ordinary Runtime handle with independent controls, events,
@@ -429,7 +434,7 @@ See [React Native](../platforms/react-native.md#evaluating-javascript) and
 ### Packaging
 
 The packed `react-native-explorerkit` archive contains the Android AAR
-(`arm64-v8a` and `x86_64`) and the Servo-free iOS controller XCFramework. App
+(`arm64-v8a` and `x86_64`) and the iOS `system-webview` `ExplorerKitFFI.xcframework`. App
 builds run no Cargo and download nothing. It is not published to npm yet, and
 there is no CI or release process yet.
 

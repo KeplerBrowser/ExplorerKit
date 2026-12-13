@@ -10,13 +10,15 @@ const scriptPath = fileURLToPath(import.meta.url);
 const packageRoot = path.resolve(path.dirname(scriptPath), "..");
 
 export const androidAarPath = "android/libs/explorerkit-host-android-release.aar";
-export const requiredIosControllerFiles = [
-  "ios/ExplorerKitController.xcframework/Info.plist",
-  "ios/ExplorerKitController.xcframework/ios-arm64/libexplorerkit_controller_ffi.a",
-  "ios/ExplorerKitController.xcframework/ios-arm64/Headers/ExplorerKitController.h",
-  "ios/ExplorerKitController.xcframework/ios-arm64_x86_64-simulator/libexplorerkit_controller_ffi.a",
-  "ios/ExplorerKitController.xcframework/ios-arm64_x86_64-simulator/Headers/ExplorerKitController.h",
-];
+export const requiredIosFrameworkFiles = ["ios-arm64", "ios-arm64_x86_64-simulator"].flatMap(
+  (slice) =>
+    [
+      "ExplorerKitFFI",
+      "Headers/ExplorerKitFFI.h",
+      "Modules/module.modulemap",
+      "PrivacyInfo.xcprivacy",
+    ].map((file) => `ios/ExplorerKitFFI.xcframework/${slice}/ExplorerKitFFI.framework/${file}`),
+);
 
 export const requiredAndroidJniPayloads = [
   "jni/arm64-v8a/libc++_shared.so",
@@ -62,7 +64,8 @@ export function assertExactAndroidJniEntries(entries) {
 
 export function verifyPrepackArtifacts(root = packageRoot) {
   const aar = assertRegularFile(root, androidAarPath);
-  for (const relativePath of requiredIosControllerFiles) {
+  assertRegularFile(root, "ios/ExplorerKitFFI.xcframework/Info.plist");
+  for (const relativePath of requiredIosFrameworkFiles) {
     assertRegularFile(root, relativePath);
   }
 

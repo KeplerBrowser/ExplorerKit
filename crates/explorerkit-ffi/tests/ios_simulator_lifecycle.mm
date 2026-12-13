@@ -245,7 +245,7 @@ static void Scenario(UIView *root) {
 
   // A NULL store_id selects WebKit's default store: a view on it attaches and loads a page.
   {
-    CGFloat scale = root.contentScaleFactor;
+    CGFloat scale = root.window.screen.scale;
     ExplorerKitFFIViewport viewport{0, 0, static_cast<uint32_t>(root.bounds.size.width * scale), static_cast<uint32_t>(root.bounds.size.height * scale), static_cast<float>(scale)};
     ExplorerKitFFIView defaultStoreView = 0;
     BOOL loaded = ExpectStatus(@"create default-store runtime", explorerkit_ffi_runtime_create(Wake, nullptr, nullptr, &gRuntime), EXPLORERKIT_FFI_OK) &&
@@ -278,7 +278,7 @@ static void Scenario(UIView *root) {
   }
 
   CGRect bounds = root.bounds;
-  CGFloat scale = root.contentScaleFactor;
+  CGFloat scale = root.window.screen.scale;
   ExplorerKitFFIViewport viewport{0, 0, static_cast<uint32_t>(bounds.size.width * scale), static_cast<uint32_t>(bounds.size.height * scale), static_cast<float>(scale)};
   void *parent = (__bridge void *)root;
   if (!ExpectStatus(@"attach", explorerkit_ffi_view_attach(view, parent, viewport), EXPLORERKIT_FFI_OK)) {

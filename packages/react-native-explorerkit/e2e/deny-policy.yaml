@@ -1,5 +1,6 @@
 appId: com.kepler.explorerkit.reactnative.example
 ---
+# The page's own link asks for navigation; the app denies it and the page stays.
 - launchApp
 - waitForAnimationToEnd
 - tapOn:
@@ -10,18 +11,9 @@ appId: com.kepler.explorerkit.reactnative.example
     id: fixture.policy
 - waitForAnimationToEnd
 - assertVisible: "Navigation policy"
-- tapOn:
-    id: browser.tools
-- tapOn:
-    id: tools.tab.fixtures
-- scrollUntilVisible:
-    element:
-      id: fixture.deny-policy
-    direction: DOWN
-    timeout: 10000
-- tapOn:
-    id: fixture.deny-policy
+- tapOn: "Denied HTTP(S) link"
 - waitForAnimationToEnd
+- assertVisible: "Policy targets"
 - tapOn:
     id: browser.tools
 - tapOn:

@@ -30,8 +30,8 @@ bun install
 ## iOS simulator (React Native)
 
 This is the quickest path. On iOS, `<ExplorerView>` uses Apple's WebKit, and the
-ExplorerKit Rust controller ships as a prebuilt binary in the repository, so you
-don't need Rust.
+ExplorerKit's Rust core ships as a prebuilt `ExplorerKitFFI.xcframework` in the
+repository, so you don't need Rust.
 
 You need a Mac with Xcode, an iOS simulator, and Ruby with Bundler for
 CocoaPods.

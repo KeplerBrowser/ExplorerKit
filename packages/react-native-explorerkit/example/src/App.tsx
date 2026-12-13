@@ -36,7 +36,6 @@ const dialogDemoUrl = `${fixtureServerBaseUrl}/controls/dialogs.html`;
 const pickerDemoUrl = `${fixtureServerBaseUrl}/controls/pickers.html`;
 const permissionDemoUrl = `${fixtureServerBaseUrl}/controls/permissions.html`;
 const contextMenuDemoUrl = `${fixtureServerBaseUrl}/controls/context-menu-demo.html`;
-const blockedDemoUrl = "https://example.com/blocked-by-policy";
 
 const readinessFixtures = [
   { id: "fixture.smoke-index", label: "Smoke index", url: smokeFixturesUrl },
@@ -46,7 +45,6 @@ const readinessFixtures = [
   { id: "fixture.shared-form", label: "Shared form", url: formFixtureUrl },
   { id: "fixture.error", label: "Error fixture", url: errorFixtureUrl },
   { id: "fixture.policy", label: "Policy checks", url: policyFixtureUrl },
-  { id: "fixture.deny-policy", label: "Deny policy", url: blockedDemoUrl },
   { id: "fixture.dialog", label: "Dialog demo", url: dialogDemoUrl },
 ] as const;
 
