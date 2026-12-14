@@ -49,11 +49,11 @@ import { useRef } from 'react';
 import { ExplorerView, type ExplorerViewHandle } from 'react-native-explorerkit';
 
 export function Browser() {
-  const servo = useRef<ExplorerViewHandle>(null);
+  const view = useRef<ExplorerViewHandle>(null);
 
   return (
     <ExplorerView
-      ref={servo}
+      ref={view}
       style={{ flex: 1 }}
       url="https://servo.org"
       onUrlChanged={(e) => console.log('url', e.nativeEvent.url)}
@@ -166,7 +166,7 @@ dialogs are dismissed. There is no timeout: the page waits until you call
 ## Evaluating JavaScript
 
 ```ts
-const json = await servo.current?.evaluateJavaScript('document.title');
+const json = await view.current?.evaluateJavaScript('document.title');
 // '{"type":"string","value":"Example title"}'
 ```
 
@@ -218,12 +218,13 @@ onContextMenuItemSelected={({ item, element }) => {
 `element` tells you what was pressed: `isLink`, `isImage`, `isEditableText`,
 `hasSelection`, `linkUrl`, `imageUrl`, and `contextType`.
 
-## Popups and new windows (Android)
+## Popups and new windows
 
 The adapter never opens new windows. When a page asks for one,
 `onCreateNewWebViewRequested` reports that a popup from `parentUrl` was
-blocked. Servo 0.6 doesn't expose the popup's target URL, so `targetUrl` and
-`windowFeatures` are always null for now. iOS does not fire this event.
+blocked. On Android, Servo 0.6 doesn't expose the popup's target URL, so
+`targetUrl` and `windowFeatures` are always null for now. On iOS, `targetUrl`
+is WebKit's target URL.
 
 ## Other Android behavior
 

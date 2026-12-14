@@ -63,7 +63,9 @@ cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
 ```
 
 After changing a Servo surface file or the mixed host, also check the build
-that links both engines. It compiles Servo:
+that links both engines. It compiles Servo. On Ubuntu 24.04 the WebKitGTK
+packages plus `build-essential`, `clang`, `cmake`, `llvm`, `m4`, `nasm`, and
+`python3` are enough for this check:
 
 ```sh
 cargo clippy --manifest-path crates/Cargo.toml -p explorerkit --all-targets \
@@ -735,8 +737,8 @@ cargo check --manifest-path examples/desktop-winit/Cargo.toml --locked
 Manual check: serve the test pages, run `examples/desktop-winit`, and confirm
 that the page renders and that resize, focus, URL, load, and close events
 appear in the terminal. Windows has no framework adapter or shared GPU texture
-export yet. On Linux, ExplorerKit has not yet picked a baseline X11 or Wayland
-setup, and dma-buf export does not exist.
+export yet. For Servo through `desktop-winit` on Linux, ExplorerKit has not yet picked a
+baseline X11 or Wayland setup, and dma-buf export does not exist.
 
 ## Android
 

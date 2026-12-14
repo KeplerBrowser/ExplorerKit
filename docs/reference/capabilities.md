@@ -15,6 +15,7 @@ page wins, and the other page should be fixed.
 - Views that a macOS Rust app runs on the system web view have their own
   list in [macOS system web view](macos-system-webview.md).
 - The Linux WebKitGTK hosts have their own [capability list](#linux-webkitgtk).
+- The Windows WebView2 host has its own [capability list](#windows-webview2).
 - Rust iOS apps on `IosViewHost` have their own
   [capability list](#ios-system-webkit-rust).
 
@@ -45,7 +46,7 @@ native Rust, but its React Native wiring is incomplete and not supported.
 | Popups and new windows | 🟡 reported, never opened | 🟡 reported, never opened | ✅ per-request native children on macOS and Linux WebKitGTK |
 | Several views under one runtime | ➖ | ➖ | ✅ |
 | Offscreen rendering with GPU frame export | ➖ | ➖ | ✅ macOS |
-| System WebKit per view | ➖ | n/a | ✅ macOS |
+| Servo or the system web view, chosen per view | ➖ | n/a | ✅ macOS and Linux |
 | Asynchronous page snapshot | ➖ | ➖ | ✅ [macOS system WebKit](macos-system-webview.md#page-snapshots) |
 | Explicit site-data transfer | ➖ | ➖ | ✅ [macOS Rust](#site-data-transfer) |
 | Persistent profile directory | ➖ | ➖ | ✅ |
@@ -435,7 +436,8 @@ See [React Native](../platforms/react-native.md#evaluating-javascript) and
 The packed `react-native-explorerkit` archive contains the Android AAR
 (`arm64-v8a` and `x86_64`) and the iOS `system-webview` `ExplorerKitFFI.xcframework`. App
 builds run no Cargo and download nothing. It is not published to npm yet, and
-there is no CI or release process yet.
+there is no automatic CI or release process yet; the one workflow, for the
+Apple frameworks, is started by hand.
 
 ## Not supported yet
 

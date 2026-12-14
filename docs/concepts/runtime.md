@@ -131,8 +131,8 @@ losing the page.
 ## Popups and new windows
 
 When a page needs a new browsing context, Servo asks the embedder through
-`WebViewDelegate::request_create_new`; macOS system views use WebKit's native
-creation callback. Creation is denied unless the source
+`WebViewDelegate::request_create_new`; macOS system views and Linux WebKitGTK
+views use their engine's native creation callback. Creation is denied unless the source
 view has a handler installed with `Runtime::set_new_webview_handler`:
 
 ```rust
@@ -211,12 +211,16 @@ view's lifetime, and your app still owns the window, layout, and selection.
 The two engines use separate stores. See the
 [macOS system web view guide](../reference/macos-system-webview.md).
 
+On Linux, `LinuxViewHost` makes the same choice per view between Servo and
+WebKitGTK. See
+[Use Servo and WebKitGTK in one Linux runtime](../platforms/desktop.md#use-servo-and-webkitgtk-in-one-linux-runtime).
+
 ## Failure and recovery
 
 A failed navigation, a JavaScript error or an app deadline does not establish
 that a renderer or the shared engine has failed. `Crashed` reports an observed
 native failure for the event's view: a pipeline panic on Servo, or content-process
-termination on macOS system views. It does not invalidate the view handle or
+termination on macOS and iOS system views. It does not invalidate the view handle or
 identify every view sharing the affected native process. Keep draining events
 even when an update returns an error, and assess each view independently.
 

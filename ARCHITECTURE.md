@@ -81,8 +81,8 @@ accepted design decision first.
 3. **Browser logic lives in Rust, once.** Command names, field validation,
    request IDs, pending prompts, and answer checking are written in Rust and
    shared by every platform. Writing them once is what keeps them consistent.
-   macOS system views share Rust's navigation and simple-dialog records and
-   answer checking; see
+   macOS system views and the Windows WebView2 host share Rust's navigation
+   and simple-dialog records and answer checking; see
    [page dialogs](docs/reference/macos-system-webview.md#page-dialogs).
 
 4. **Adapters stay thin.** Platform code owns only what the platform forces on
@@ -274,10 +274,10 @@ Each crate's job and dependency rules are in
 | **Web view** | One browsing context: a page, its history, and its pending prompts. Identified by a `WebViewHandle`. |
 | **Surface** | Where a web view draws: a native window or view, or an offscreen buffer. |
 | **Runtime** | The Rust object that owns web views and routes commands and events. |
-| **Host** | The platform implementation behind a runtime, such as `SurfaceHost` on desktop or the Android host. |
+| **Host** | The platform implementation behind a runtime, such as `SurfaceHost` for Servo on desktop, `MacOsViewHost`, or the Android host. |
 | **Adapter** | Platform code that connects an app framework to the core, such as the React Native view on Android. |
 | **Controller** | The Rust code that owns commands, request IDs, and pending prompts for one web view. |
 | **Page prompt** | A question the page asks the app: navigation policy, dialogs, menus, pickers, permissions. Servo calls many of these *embedder controls*. |
-| **Compatibility layer** | The platform's own web view (WebKit on iOS and macOS), used behind the same API where Servo isn't ready yet. |
+| **Compatibility layer** | The platform's own web view (WebKit on iOS and macOS, WebKitGTK on Linux, WebView2 on Windows), used behind the same API where Servo isn't ready yet. |
 | **Command envelope** | The JSON object `{"version":1,"command":...}` that carries commands and prompt answers into Rust. |
 | **Event bridge** | The structured JSON stream that carries events out of Rust to adapters. |

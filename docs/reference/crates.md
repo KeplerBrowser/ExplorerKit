@@ -19,7 +19,7 @@ flowchart TD
   explorerkit --> host["explorerkit-host"]
   hostandroid --> embedder
   hostandroid --> host
-  ffi --> embedder
+  appleffi --> embedder
   embedder --> host
   embedder -. "servo feature" .-> servo(("Servo"))
 ```
@@ -27,7 +27,7 @@ flowchart TD
 Rules for this graph:
 
 - `explorerkit-host` depends on no other ExplorerKit crate.
-- Nothing depends back up on `explorerkit` except native hosts and apps (desktop and iOS).
+- Nothing depends back up on `explorerkit` except `explorerkit-ffi` and native apps.
 - Servo is only reachable through the `servo` feature.
 - Do not add crates named `explorerkit-core`, `explorerkit-protocol`, or
   `explorerkit-jni` unless an accepted decision changes this map.
@@ -38,7 +38,7 @@ All crates live in `crates/` and build from `crates/Cargo.toml`.
 
 | Crate | Purpose | Must not contain |
 | --- | --- | --- |
-| `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, and `host` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). On iOS, `IosViewHost` runs system WebKit views in app-owned `UIView`s; see [iOS system WebKit](capabilities.md#ios-system-webkit-rust). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
+| `explorerkit` | The public Rust API for native apps: `runtime`, `webview`, `surface`, `controls`, `events`, `input`, `host`, and `site_data` modules, plus a few common types at the root. `SurfaceHost` requires `servo`. On macOS, `MacOsViewHost` supports the engines selected at build time; see [macOS build selection](macos-system-webview.md#set-up). On iOS, `IosViewHost` runs system WebKit views in app-owned `UIView`s; see [iOS system WebKit](capabilities.md#ios-system-webkit-rust). | React Native code, Android framework objects, generated bindings, blanket re-exports of internal crates, or `winit`, GPUI, or raw Servo rendering types in its public API |
 | `explorerkit-embedder` | The shared core: `Runtime`, the command parser, events and the event bridge, page prompt state, and (with `servo`) the Servo engine, web view, and delegate integration | Android lifecycle, React Native ergonomics, generated bindings, or platform UI |
 | `explorerkit-host` | Host-neutral surface types: `HostSurface`, `SurfaceViewport`, `NativeSurface`, `OffscreenSurface`, `SurfaceTarget`, `SurfaceDelegate`, and friends | Platform implementations, JNI, React Native APIs, Servo internals, or a dependency on `explorerkit-embedder` |
 | `explorerkit-host-android` | The Android host: `ANativeWindow` rendering, frame updates, IME, clipboard, permission and picker requests, and the JNI and C entry points. Builds `libexplorerkit_host_android.so`. Its Gradle module holds the shared Kotlin layer, including the shared view. It shows no UI unless a host asks for its optional picker dialogs. | The public Rust API or React Native APIs |
@@ -108,7 +108,7 @@ you used one of the pair features.
 | `macos-system-webview`, `linux-system-webview` | `servo` and `system-webview` |
 | `macos-webkit-automation` | `webkit-automation` |
 
-## Where Servo integration lives
+## Where engine integration lives
 
 | File | What it does |
 | --- | --- |
@@ -121,6 +121,7 @@ you used one of the pair features.
 | `explorerkit/src/webview/windows.rs` | `WindowsWebView2Host` mounts native WebView2 controllers and routes document requests, dialogs and close events through the Rust Runtime. |
 | `explorerkit/src/webview/macos.rs` | `MacOsViewHost`: Servo or system WebKit per view, and the AppKit shell for system views |
 | `explorerkit/src/webview/apple.rs` | The system WebKit view core: callbacks, navigation policy, dialogs, JavaScript, observation, site data and commands, calling only Foundation and WebKit APIs and no private WebKit interfaces. The AppKit shell in `macos` and the UIKit shell in `ios` place its views; `apple/ui_delegate.rs` holds the shared `WKUIDelegate`. On iOS, `apple/wk_web_view.rs` declares `WKWebView`, which objc2-web-kit binds only for AppKit |
+| `explorerkit/src/webview/linux.rs` | `LinuxX11ViewHost`: WebKitGTK views in app-owned X11 windows. With `servo` too, `linux/mixed.rs` adds `LinuxViewHost`: Servo or WebKitGTK per view, on X11 or composited on Wayland |
 | `explorerkit/src/webview/ios.rs` | `IosViewHost`: system WebKit views in app-owned `UIView`s, with the UIKit shell in `ios/uikit.rs` |
 | `explorerkit-host-android/src/android_backend.rs` | Android rendering context, clipboard, and platform services |
 
@@ -153,8 +154,10 @@ The Servo APIs ExplorerKit builds on:
   CEF and Gecko. Don't add a generic `services` module.
 - Use Servo's names for Servo concepts, and say so when an adapter adds a name
   of its own, such as `onCreateNewWebViewRequested`.
-- Write the project name as **ExplorerKit** in prose. Some code identifiers use
-  `ExplorerKit`, such as `ExplorerKitEvent` and `ExplorerKit.podspec`.
+- Write the project name as **ExplorerKit** in prose and in type names, such
+  as `ExplorerKitEvent`. View and adapter types use the shorter `Explorer`
+  prefix, such as `ExplorerView` and `ExplorerHostView`. Crates, packages, and C functions use lowercase
+  `explorerkit`, such as `explorerkit-ffi` and `explorerkit_ffi_view_create`.
 
 ## Android Gradle module
 
@@ -224,7 +227,7 @@ notice.
 | Folder | Contents |
 | --- | --- |
 | `crates/vendor/tikv-jemalloc-sys` | Patched allocator build for modern Android NDKs |
-| `patches/` | Temporary dependency patches for the GPUI example |
+| `patches/` | Temporary dependency patches for the GPUI example, and the macOS automation helper's patches in `patches/minidriver` |
 | `distribution/apple` | Builds `ExplorerKitFFI.xcframework` for an engine set: `servo` with the macOS slice and the `ExplorerKitMacOSBinary` pod's release, `system-webview` with iOS slices. Also the SBOM tool, the private-API scan and the privacy manifest |
 | `.github/workflows/apple-xcframework.yml` | A manually started workflow with a job per engine set. `servo` checks, builds, and attests the macOS framework and its binary pod release; `system-webview` checks and builds the iOS framework and runs it in an iOS simulator, not attested and not for release |
 | `upstream/servo` | Pinned Servo source, for reference only |
