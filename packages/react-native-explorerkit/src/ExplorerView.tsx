@@ -138,13 +138,13 @@ export type ExplorerViewFullscreenChangedEvent = Readonly<{
 /** Android-only closure notification from Servo `WebViewDelegate::notify_closed`. */
 export type ExplorerViewClosedEvent = Readonly<{}>;
 
-/** Android-only crash details from Servo `WebViewDelegate::notify_crashed`. */
+/** Crash details: Servo `WebViewDelegate::notify_crashed` on Android, WebKit content-process termination on iOS. */
 export type ExplorerViewCrashedEvent = Readonly<{
   reason: string;
   backtrace: string | null;
 }>;
 
-/** Android-only package host error; this is adapter vocabulary, not a Servo delegate method. */
+/** Package host error; this is adapter vocabulary, not a Servo delegate method. */
 export type ExplorerViewErrorEvent = Readonly<{
   code: CodegenTypes.Int32;
   message: string;
@@ -262,7 +262,7 @@ export interface ExplorerViewProps
     request: ExplorerViewShouldStartLoadRequest
   ) => boolean | Promise<boolean>;
   /**
-   * Android-only RN adapter event for Servo create-new-webview requests.
+   * RN adapter event for create-new-webview requests, from Servo on Android and WebKit on iOS.
    * This prop name is not a Servo crate API.
    */
   onCreateNewWebViewRequested?: CodegenTypes.DirectEventHandler<ExplorerViewCreateNewWebViewRequestedEvent>;

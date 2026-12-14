@@ -7,7 +7,7 @@ Prepare commits according to AGENTS.md, fetch the current target, and rebase.
 Rerun checks affected by conflict resolution. Run
 `bun run commitlint --from <base> --to HEAD` over the final commit range; rebasing
 can rewrite messages without running the commit hook. Create or update the PR against
-`main` with a concise summary, related issue and approval, validation results,
+`develop` with a concise summary, related issue and approval, validation results,
 and independent review evidence. Keep incomplete work in draft.
 
 Resolve in-scope review findings and check failures, fold corrections into their
@@ -32,4 +32,5 @@ checks before retrying. Respect branch protection; an unavailable permission
 or required approval is a blocker, not a reason to bypass it.
 
 Verify the merge, close the related issue only if its outcome is complete, and
-report the PR URL and result. Release promotion is outside this phase.
+report the PR URL and result. Merging `develop` into `main` and release
+promotion are outside this phase.

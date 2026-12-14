@@ -3,7 +3,7 @@
 //! Public Rust facade for native ExplorerKit callers.
 //!
 //! `explorerkit` exposes a curated public surface with namespaced modules for the
-//! runtime, webview, surface, controls, events, input, and host paths. Lower
+//! runtime, webview, surface, controls, events, input, host, and site-data paths. Lower
 //! crates remain free to reorganize internally without widening the facade by
 //! accident.
 

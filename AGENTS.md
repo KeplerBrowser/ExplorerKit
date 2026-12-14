@@ -110,7 +110,8 @@ point.
 - **Names and attribution.** Keep co-author attribution truthful; commitlint
   checks message format. Name branches `<type>/<kebab-case-topic>` and pull
   requests `type(scope): imperative summary`. Append `(KEPL-###)` only for a
-  real ticket. Target `main`.
+  real ticket. Target `develop`. Changes collect there; `develop` goes to
+  `main` only when a maintainer asks for it.
 - **Landing.** Rebase onto the current target before landing, and keep a
   linear history of the curated commits. Code changes need an independent
   reviewer; the implementer cannot self-certify. Use the pull-request phase's

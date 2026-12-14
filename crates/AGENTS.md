@@ -17,7 +17,7 @@ principles every change must respect.
 Dependency rules:
 
 - `explorerkit-host` must not depend on any other ExplorerKit crate.
-- Only native hosts and apps (desktop and iOS) may depend on `explorerkit`.
+- Only `explorerkit-ffi` and native apps may depend on `explorerkit`.
 - Servo code must sit behind the `servo` feature. The always-compiled modules
   of `explorerkit-embedder` (`controller_command`, `host_event_bridge`,
   `runtime`, `servo_adapter`) must not import Servo types.

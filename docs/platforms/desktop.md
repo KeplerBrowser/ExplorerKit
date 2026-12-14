@@ -1,14 +1,14 @@
 # Desktop (Rust)
 
-A native Rust app can embed Servo or use its platform's WebKit compatibility
-host through the `explorerkit` crate. Your app keeps its window, event loop,
+A native Rust app can embed Servo or use its platform's system web view
+through the `explorerkit` crate. Your app keeps its window, event loop,
 and layout. ExplorerKit draws pages into the surface you provide.
 
 | OS | Status |
 | --- | --- |
 | macOS | Tested: whole windows, child views in a layout, several views, GPU frame export, and system WebKit views |
-| Windows | Should build through `winit`, but not verified: no CI or recorded build yet. |
-| Linux | [WebKitGTK in an app-owned X11 window](#embed-a-webkitgtk-page-on-linux-x11) or [composited on Wayland](#composite-webkitgtk-on-native-wayland) |
+| Windows | [WebView2 in an app-owned window](#open-an-ordinary-windows-page-with-webview2). Servo should build through `winit`, but is not verified: no CI or recorded build yet. |
+| Linux | [WebKitGTK in an app-owned X11 window](#embed-a-webkitgtk-page-on-linux-x11) or [composited on Wayland](#composite-webkitgtk-on-native-wayland), and [Servo beside it in one runtime](#use-servo-and-webkitgtk-in-one-linux-runtime) |
 
 ## Add ExplorerKit with Servo
 

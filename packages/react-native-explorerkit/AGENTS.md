@@ -27,7 +27,7 @@ What does not belong here:
 - Android host or JNI code. It belongs in
   `crates/explorerkit-host-android/android`.
 - A detached TurboModule, or example app behavior.
-- WebKit objects inside Rust.
+- `WKWebView` or its delegates on iOS. Rust owns them behind ExplorerKitFFI.
 
 ## Changing the public API
 

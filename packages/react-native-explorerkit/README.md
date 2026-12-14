@@ -42,11 +42,11 @@ import { useRef } from 'react';
 import { ExplorerView, type ExplorerViewHandle } from 'react-native-explorerkit';
 
 export function Browser() {
-  const servo = useRef<ExplorerViewHandle>(null);
+  const view = useRef<ExplorerViewHandle>(null);
 
   return (
     <ExplorerView
-      ref={servo}
+      ref={view}
       style={{ flex: 1 }}
       url="https://servo.org"
       onShouldStartLoadWithRequest={async ({ url }) => !url.includes('blocked')}

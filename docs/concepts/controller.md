@@ -13,7 +13,8 @@ Apps talk to a web view in three ways:
 ExplorerKit handles all three in Rust, in one place, so every platform behaves
 the same way. Platform adapters carry messages in and out, but don't decide
 what they mean. This holds for Servo views and for the iOS `WKWebView`
-adapter, and for macOS system views' navigations and page dialogs; see
+adapter, and for navigations and page dialogs in macOS system views and the
+Windows WebView2 host; see
 [macOS system view page dialogs](../reference/macos-system-webview.md#page-dialogs).
 
 ## Who decides what

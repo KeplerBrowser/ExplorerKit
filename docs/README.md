@@ -20,7 +20,7 @@ New here? Read [Get started](getting-started.md), then
 | --- | --- |
 | [React Native](platforms/react-native.md) | `<ExplorerView>` props, events, methods, and platform differences |
 | [Android](platforms/android.md) | The Android host, building the AAR, and using it from Kotlin |
-| [Desktop (Rust)](platforms/desktop.md) | Embedding Servo in a Rust app with `winit`, GPUI, or AppKit |
+| [Desktop (Rust)](platforms/desktop.md) | Embedding Servo or the system web view in a Rust app on macOS, Linux, and Windows |
 
 ## Concepts
 

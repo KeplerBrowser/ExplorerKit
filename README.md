@@ -37,7 +37,7 @@ made for embedding.
   system web view where Servo isn't ready yet, behind the same API.
 - **Browser logic is written once.** Navigation rules, dialogs, and other page
   requests are handled in Rust, not rewritten per platform. This covers Servo
-  views, iOS, and macOS system views' navigations and
+  views, iOS, the Windows WebView2 host, and macOS system views' navigations and
   [page dialogs](docs/reference/macos-system-webview.md#page-dialogs).
 - **Platform code stays thin.** Each platform adapter does only what the
   platform requires: views, input, and threads.
@@ -179,7 +179,7 @@ The rules the agents follow are public:
 | [How it works](ARCHITECTURE.md) | The big picture: who owns what, and the rules we keep |
 | [React Native](docs/platforms/react-native.md) | `<ExplorerView>` props, events, and methods |
 | [Android](docs/platforms/android.md) | Build the Android engine and use it from Kotlin |
-| [Desktop (Rust)](docs/platforms/desktop.md) | Embed Servo in a winit or GPUI app |
+| [Desktop (Rust)](docs/platforms/desktop.md) | Embed Servo or the system web view in a Rust app |
 | [What works where](docs/reference/capabilities.md) | Feature support on each platform |
 
 Browse [all docs](docs/README.md). AI agents can start from [llms.txt](llms.txt).
