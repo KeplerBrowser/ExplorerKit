@@ -154,8 +154,11 @@ upstream. Good places to start:
 4. `components/servo/webview_delegate.rs`: the full `WebViewDelegate` surface.
 5. The published [`servo` crate docs](https://docs.rs/servo/latest/servo/).
 
+Cargo skips this reference checkout by default. To fetch it manually, use
+`--checkout` to override `update = none` for this command.
+
 ```sh
-git submodule update --init --recursive upstream/servo
+git submodule update --init --checkout --recursive upstream/servo
 git submodule status
 ```
 
