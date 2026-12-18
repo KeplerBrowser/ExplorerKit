@@ -71,6 +71,32 @@ impl Observations {
                 &mut token,
             )?;
             let page = self.clone();
+            core.add_HistoryChanged(
+                &HistoryChangedEventHandler::create(Box::new(move |view, _| {
+                    let view = view.ok_or(E_POINTER)?;
+                    let mut back = Default::default();
+                    let mut forward = Default::default();
+                    view.CanGoBack(&mut back)?;
+                    view.CanGoForward(&mut forward)?;
+                    let can_go_back = back.as_bool();
+                    let can_go_forward = forward.as_bool();
+                    let mut url = PWSTR::null();
+                    view.Source(&mut url)?;
+                    page.push(HostEvent::HistoryChanged {
+                        entries: vec![take_pwstr(url)],
+                        current: 0,
+                        can_go_back,
+                        can_go_forward,
+                    });
+                    page.push(HostEvent::NavigationStateChanged {
+                        can_go_back,
+                        can_go_forward,
+                    });
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
             core.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
                     let mut nav = 0;

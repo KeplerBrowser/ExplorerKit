@@ -162,6 +162,7 @@ mod page {
             "/unanswered" => "<script>onload=()=>confirm('unfinished')</script>",
             _ => HTML,
         };
+        let stall = path == "/stall";
         requests.lock().unwrap().push(Request {
             method,
             path,
@@ -169,6 +170,10 @@ mod page {
             body,
             marker,
         });
+        if stall {
+            stream.set_read_timeout(Some(Duration::from_secs(45)))?;
+            return stream.read(&mut [0]).map(|_| ());
+        }
         write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}", html.len())
     }
 
@@ -335,6 +340,113 @@ mod page {
             }
             _ => unreachable!(),
         }
+    }
+
+    fn check_navigation(
+        sdk: &mut Runtime<WindowsWebView2Host>,
+        session: SessionHandle,
+        url: &str,
+        requests: &Requests,
+    ) -> Result<(), Box<dyn Error>> {
+        let view = sdk.create_webview(session)?;
+        sdk.attach_surface_with_viewport(view, HostSurface::new("page"), viewport(0, 0, 480, 320))?;
+        let a = format!("{url}/a");
+        let b = format!("{url}/b");
+        let loaded = |sdk: &mut Runtime<WindowsWebView2Host>,
+                      target: &str|
+         -> Result<Vec<HostEvent>, Box<dyn Error>> {
+            let mut events = Vec::new();
+            while let HostEvent::NavigationRequested { navigation_id, url } =
+                wait_event(sdk, view, &mut events, target, |event| {
+                    matches!(
+                        event,
+                        HostEvent::NavigationRequested { .. }
+                            | HostEvent::LoadStatusChanged {
+                                status: LoadStatusKind::Complete
+                            }
+                    )
+                })?
+            {
+                assert_eq!(url, target);
+                sdk.resolve_navigation_request(view, &navigation_id, true)?;
+            }
+            Ok(events)
+        };
+        let history = |sdk: &mut Runtime<WindowsWebView2Host>,
+                       target: &str,
+                       can_go_back,
+                       can_go_forward|
+         -> Result<(), Box<dyn Error>> {
+            let events = loaded(sdk, target)?;
+            assert!(
+                events.contains(&HostEvent::HistoryChanged {
+                    entries: vec![target.to_owned()],
+                    current: 0,
+                    can_go_back,
+                    can_go_forward,
+                }),
+                "{events:?}"
+            );
+            assert!(
+                events.contains(&HostEvent::NavigationStateChanged {
+                    can_go_back,
+                    can_go_forward,
+                }),
+                "{events:?}"
+            );
+            Ok(())
+        };
+        sdk.load_url(view, &a)?;
+        history(sdk, &a, false, false)?;
+        sdk.load_url(view, &b)?;
+        history(sdk, &b, true, false)?;
+        sdk.go_back(view)?;
+        history(sdk, &a, false, true)?;
+        sdk.go_forward(view)?;
+        history(sdk, &b, true, false)?;
+
+        let b_requests = || {
+            requests
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|r| r.path == "/b")
+                .count()
+        };
+        let before = b_requests();
+        sdk.reload(view)?;
+        loaded(sdk, &b)?;
+        assert_eq!(b_requests(), before + 1);
+        println!(
+            "{view:?} first Reload increased /b requests from {before} to {}",
+            b_requests()
+        );
+
+        let mut events = Vec::new();
+        sdk.load_url(view, format!("{url}/stall"))?;
+        let until = Instant::now() + Duration::from_secs(15);
+        while !requests.lock().unwrap().iter().any(|r| r.path == "/stall") {
+            assert!(Instant::now() < until, "server never received /stall");
+            pump(sdk, view, &mut events)?;
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(sdk.system_webview_is_loading(view)?);
+        sdk.stop_loading(view)?;
+        wait_event(sdk, view, &mut events, "stop", |event| {
+            matches!(
+                event,
+                HostEvent::LoadStatusChanged {
+                    status: LoadStatusKind::Complete
+                }
+            )
+        })?;
+        assert!(!sdk.system_webview_is_loading(view)?);
+        println!("{view:?} Stop ended loading with /stall unanswered");
+        let error = sdk.blur(view).unwrap_err();
+        assert!(error.to_string().contains("move focus"), "{error}");
+        println!("{view:?} Blur rejected: {error}");
+        sdk.destroy_webview(view)?;
+        Ok(())
     }
 
     fn check_policy(
@@ -797,6 +909,7 @@ mod page {
             println!("{view:?} destroyed while attached; application parent has no child");
             previous = Some(view);
         }
+        check_navigation(&mut sdk, session, &url, &requests)?;
         check_policy(&mut sdk, session, parent, &url, &requests)?;
         check_stores(&folder, &mut sdk, session, &url)?;
         sdk.shutdown()?;

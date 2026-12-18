@@ -72,17 +72,24 @@ app-owned HWND, changing physical bounds, native pointer and text input,
 URL, title and top-level loading events, and destroying and recreating the page.
 The Runtime routes native close and page alert, confirm and prompt requests.
 
+Attached pages support Back, Forward, Reload and [Stop](#stop-loading).
+`HistoryChanged` reports only the current URL at index zero. Use the
+`can_go_back` and `can_go_forward` flags on that event or
+`NavigationStateChanged` to enable controls. The app chooses where to move
+focus when leaving WebView2, so `blur` returns an error.
+
 Delayed navigation decisions cover intercepted HTTP(S) document requests on
 WebView2 runtimes with request-source filtering. Each decision holds the
 original request, including its method, body and frame target. The initial
-app-issued request proceeds directly. Local documents such as `blob:` can
+app-issued URL load proceeds directly. Back, Forward and Reload can still
+raise `NavigationRequested` when they fetch a document. Local documents such as `blob:` can
 navigate without a deferrable request. A Windows embedder cannot require
 prior approval for every navigation. The host requires the download-cancellation interface
 (`ICoreWebView2_4`) to attach safely. Runtimes with that interface but without
 the document-source filter (`ICoreWebView2_22`) warn and continue ordinary
 browsing. The host
 denies new windows, permission grants, and downloads. Retained detach and
-reattach, history controls, and JavaScript evaluation are unsupported in
+reattach and JavaScript evaluation are unsupported in
 this host. See [Windows desktop embedding](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
 
 Use `runtime.webview(session).website_store(id).create()` for a persistent
@@ -255,6 +262,9 @@ See [the macOS event and lifetime rules](macos-system-webview.md#favicons).
   and read WebKitGTK's current content-loading flag. The load cycle can finish
   after a cancellation or failure. Both standalone and mixed system views
   support these calls.
+- **Native Rust Windows WebView2:** `Runtime::stop_loading` submits Stop on
+  an attached page. `Runtime::system_webview_is_loading` tracks top-level
+  navigation start and completion events.
 - **Servo, including native Rust and Android:** unavailable in published
   Servo 0.6.0. Stop returns an explicit host/backend error before queueing;
   querying system-WebView loading state also returns an error.
