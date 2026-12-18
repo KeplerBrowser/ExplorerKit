@@ -429,6 +429,24 @@ impl Host for WindowsWebView2Host {
             (WebViewCommand::LoadUrl(request), None) => {
                 page.pending_url = Some(request.url.clone())
             }
+            (WebViewCommand::Blur, _) => {
+                return Err(error(
+                    "the app must move focus to another window to blur WebView2",
+                ))
+            }
+            (_, None) => return Err(error("WebView2 page is unattached")),
+            (WebViewCommand::Reload, Some(native)) => {
+                unsafe { native.core.Reload() }.map_err(error)?
+            }
+            (WebViewCommand::StopLoading, Some(native)) => {
+                unsafe { native.core.Stop() }.map_err(error)?
+            }
+            (WebViewCommand::GoBack, Some(native)) => {
+                unsafe { native.core.GoBack() }.map_err(error)?
+            }
+            (WebViewCommand::GoForward, Some(native)) => {
+                unsafe { native.core.GoForward() }.map_err(error)?
+            }
             (WebViewCommand::Focus, Some(native)) => unsafe {
                 native
                     .controller
@@ -436,7 +454,6 @@ impl Host for WindowsWebView2Host {
                     .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
             }
             .map_err(error)?,
-            _ => return Err(error("unsupported WebView2 command for this page")),
         }
         Ok(vec![])
     }

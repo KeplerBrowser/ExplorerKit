@@ -19,7 +19,9 @@ cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features 
 
 The loopback page reports its dimensions, user agent, click and typed text
 through its document title. The fixture checks the custom user agent against
-the first HTTP request and JavaScript in both views. It destroys each view
+the first HTTP request and JavaScript in both views. It checks Back and
+Forward against native history flags, counts requests on the first Reload,
+and stops a load while the server holds the response open. It destroys each view
 while attached and reuses the app window for a fresh handle. The fixture also
 exercises network document decisions, page dialogs, local document loading
 and native close. It checks profile isolation and scoped clearing with
