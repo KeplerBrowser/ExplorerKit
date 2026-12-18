@@ -31,6 +31,15 @@ store lifetime, also restart the browser with the same synthetic folder and orig
 Clear one named ID before opening any view, restart again and verify the
 default and sibling still have their data while the cleared ID is empty.
 
+The same test exercises composition with two pages on one parent.
+It checks an occupied target, retry, page-local clicks before and after
+moving and resizing, scrolling on both axes, navigation and target release.
+After changing composition or input routing, also draw a rounded translucent
+menu in a separate upper target. Change the page color and check the combined
+window pixels at the center and corner. Verify the menu consumes its own
+click and each uncovered page control receives exactly one click. Repeat
+after moving and resizing the page.
+
 Check the selected Windows dependency graph with
 `cargo tree --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview --target x86_64-pc-windows-msvc`.
 For unattended use, build with `--no-run` and

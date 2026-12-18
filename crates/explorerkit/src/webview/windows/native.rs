@@ -112,7 +112,9 @@ pub(super) fn environment(folder: &Path) -> Result<ICoreWebView2Environment, Hos
 }
 
 // The app owns the outer message loop. Preserve its exit code on interrupted attach.
-fn wait_for_completion<T>(result: &Cell<Option<windows::core::Result<T>>>) -> Result<T, HostError> {
+pub(super) fn wait_for_completion<T>(
+    result: &Cell<Option<windows::core::Result<T>>>,
+) -> Result<T, HostError> {
     use windows::Win32::UI::WindowsAndMessaging::{
         DispatchMessageW, GetMessageW, PostQuitMessage, TranslateMessage, MSG,
     };

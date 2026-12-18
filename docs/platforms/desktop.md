@@ -170,7 +170,7 @@ runtime.load_url(page, "https://example.com")?;
 `parent_hwnd` is a `NonZeroIsize` holding your window's HWND.
 Supply an absolute directory for WebView2 browsing data. Give
 `update_surface_viewport` the slot origin and size in parent-relative physical
-pixels after layout changes. Win32 delivers input to the child. Call
+pixels after layout changes. By default, Win32 delivers input to the child. Call
 `perform_all_updates` and drain events to receive URL, title and loading changes.
 Answer each `NavigationRequested` with `resolve_navigation_request` and each
 `SimpleDialogRequested` with `resolve_simple_dialog` on the originating view.
@@ -181,6 +181,45 @@ on Windows. A native page close delivers one `Closed` and retires the handle.
 To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
+
+### Draw over a Windows page
+
+If your app draws a translucent menu above a page, opt into composition
+before you create the Runtime.
+
+```rust
+let host = WindowsWebView2Host::new(resolve_parent, user_data_directory)?
+    .with_composition();
+let mut runtime = Runtime::new(host);
+```
+
+Resolve each surface to the HWND that receives mouse input. ExplorerKit
+owns the [lower DirectComposition target](https://learn.microsoft.com/en-us/windows/win32/api/dcomp/nf-dcomp-idcompositiondevice-createtargetforhwnd)
+on that window. Pages share the target in attachment order, newest on top.
+Draw your UI in the upper target and leave the page area transparent.
+You can keep your own device and visual tree. If the lower target is busy
+or visual hosting is unavailable, attachment returns an error. Destroy the
+last page to release the target.
+
+Hit-test your UI first. For a page hit, subtract its viewport origin from
+the client position and send the result in physical pixels. For example,
+to forward a move to the selected page, use
+
+```rust
+use explorerkit::input::{HostInputEvent, PointerInputEvent};
+
+runtime.dispatch_input_event(page, HostInputEvent::Pointer(
+    PointerInputEvent::moved(local_x, local_y),
+))?;
+```
+
+Send button presses and releases to the same page. Manage mouse capture
+in the app and send `LeftViewport` when the pointer leaves the page or
+enters your UI. Apply `HostEvent::CursorChanged` for the hovered page.
+Custom cursor images fall back to the default cursor.
+Positive wheel deltas scroll up or left. One line or
+100 pixels maps to one wheel notch. WebView2 and the OS determine the
+actual distance.
 
 ## Package WebKitGTK on Linux
 

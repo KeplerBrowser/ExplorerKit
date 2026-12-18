@@ -1,5 +1,6 @@
 //! Standalone WebView2 pages hosted by an app-owned Win32 message loop.
 
+mod composition;
 mod decisions;
 mod evergreen;
 mod native;
@@ -34,10 +35,12 @@ use crate::{
     HostEvent, HostSurface, SurfaceSize, SurfaceViewport,
 };
 
-/// Creates WebView2 children on the thread that owns the supplied parent windows.
+/// Hosts WebView2 on the thread that owns the supplied parent windows.
+/// Pages use child windows unless you opt into [composition](Self::with_composition).
 /// The application pumps Win32 messages and calls Runtime updates to drain native events.
 pub struct WindowsWebView2Host {
     parent: Box<ParentResolver>,
+    composition: Option<composition::Targets>,
     system_user_agent: super::UserAgent,
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
@@ -67,8 +70,21 @@ fn error(message: impl std::fmt::Display) -> HostError {
 struct MountedPage {
     decisions: Rc<Decisions>,
     core: ICoreWebView2,
-    controller: Controller,
-    mount: Mount,
+    presentation: Presentation,
+}
+
+enum Presentation {
+    Window(Controller, Mount),
+    Visual(composition::Visual),
+}
+
+impl Presentation {
+    fn controller(&self) -> &ICoreWebView2Controller {
+        match self {
+            Self::Window(controller, _) => &controller.0,
+            Self::Visual(page) => &page.controller.0,
+        }
+    }
 }
 
 impl Drop for MountedPage {
@@ -124,6 +140,7 @@ impl WindowsWebView2Host {
         }
         Ok(Self {
             parent: Box::new(parent),
+            composition: None,
             system_user_agent: Default::default(),
             views: HashMap::new(),
             registrar: None,
@@ -132,6 +149,15 @@ impl WindowsWebView2Host {
             environment: None,
             _apartment: Apartment::enter()?,
         })
+    }
+
+    /// Render pages in the lower DirectComposition target of each resolved HWND.
+    /// The app owns hit testing and sends page-local physical mouse input through
+    /// `Runtime::dispatch_input_event`. Newer attachments paint above older ones.
+    /// Attachment fails if the target or composition controller is unavailable.
+    pub fn with_composition(mut self) -> Self {
+        self.composition = Some(composition::Targets::default());
+        self
     }
 
     /// Sets the user agent before each WebView2 page navigates. Invalid values
@@ -283,39 +309,53 @@ impl Host for WindowsWebView2Host {
                 env
             }
         };
-        // The controller and mount belong to the SDK. Sibling HWNDs belong to the app.
-        let mount = Mount(
-            unsafe {
-                CreateWindowExW(
-                    Default::default(),
-                    ::windows::core::w!("STATIC"),
-                    None,
-                    WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE,
-                    x,
-                    y,
-                    width,
-                    height,
-                    Some(HWND(hwnd.get() as _)),
-                    None,
-                    None,
-                    None,
-                )
-            }
-            .map_err(error)?,
-        );
-        let controller = Controller::open(&env, mount.0, page.store.as_ref())?;
-        let core = unsafe { controller.0.CoreWebView2() }.map_err(error)?;
+        let parent = HWND(hwnd.get() as _);
+        let presentation = if let Some(targets) = &mut self.composition {
+            let visual = targets.open(parent, &env, page.store.as_ref())?;
+            Presentation::Visual(visual)
+        } else {
+            let mount = Mount(
+                unsafe {
+                    CreateWindowExW(
+                        Default::default(),
+                        ::windows::core::w!("STATIC"),
+                        None,
+                        WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS | WS_VISIBLE,
+                        x,
+                        y,
+                        width,
+                        height,
+                        Some(parent),
+                        None,
+                        None,
+                        None,
+                    )
+                }
+                .map_err(error)?,
+            );
+            let controller = Controller::open(&env, mount.0, page.store.as_ref())?;
+            Presentation::Window(controller, mount)
+        };
+        let core = unsafe { presentation.controller().CoreWebView2() }.map_err(error)?;
         if let Some(store) = &page.store {
             store
                 .verify(&core)
                 .map_err(|e| HostError::site_data(e.kind))?;
         }
         native::configure_user_agent(&core, &self.system_user_agent)?;
-        controller.resize(width, height)?;
+        match &presentation {
+            Presentation::Window(controller, _) => controller.resize(width, height)?,
+            Presentation::Visual(visual) => visual.place(x, y, width, height)?,
+        }
         native::install_policies(&core).map_err(error)?;
         let observations = Rc::new(Observations::default());
+        if let Presentation::Visual(visual) = &presentation {
+            observations
+                .install_cursor(&visual.composition)
+                .map_err(error)?;
+        }
         let failure_page = observations.clone();
-        let failed_controller = controller.0.clone();
+        let failed_controller = presentation.controller().clone();
         let failure_registrar = registrar.clone();
         let pending = Rc::new(std::cell::OnceCell::<std::rc::Weak<Decisions>>::new());
         let failed_decisions = pending.clone();
@@ -336,10 +376,9 @@ impl Host for WindowsWebView2Host {
         let mounted = MountedPage {
             decisions,
             core,
-            controller,
-            mount,
+            presentation,
         };
-        unsafe { mounted.controller.0.SetIsVisible(true) }.map_err(error)?;
+        unsafe { mounted.presentation.controller().SetIsVisible(true) }.map_err(error)?;
         if let Some(url) = &page.pending_url {
             mounted.decisions.navigate(&mounted.core, url)?;
         }
@@ -362,19 +401,24 @@ impl Host for WindowsWebView2Host {
             .as_ref()
             .ok_or_else(|| error("WebView2 page is unattached"))?;
         let (x, y, width, height) = bounds(viewport)?;
-        unsafe {
-            SetWindowPos(
-                native.mount.0,
-                None,
-                x,
-                y,
-                width,
-                height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            )
+        match &native.presentation {
+            Presentation::Window(controller, mount) => {
+                unsafe {
+                    SetWindowPos(
+                        mount.0,
+                        None,
+                        x,
+                        y,
+                        width,
+                        height,
+                        SWP_NOZORDER | SWP_NOACTIVATE,
+                    )
+                }
+                .map_err(error)?;
+                controller.resize(width, height)?;
+            }
+            Presentation::Visual(page) => page.place(x, y, width, height)?,
         }
-        .map_err(error)?;
-        native.controller.resize(width, height)?;
         page.viewport = Some(viewport);
         Ok(vec![])
     }
@@ -399,10 +443,24 @@ impl Host for WindowsWebView2Host {
 
     fn dispatch_input_event(
         &mut self,
-        _: WebViewHandle,
-        _: &HostInputEvent,
+        id: WebViewHandle,
+        event: &HostInputEvent,
     ) -> Result<Vec<HostEvent>, HostError> {
-        Err(error("Win32 delivers input directly to the WebView2 child"))
+        let native = self
+            .page(id)?
+            .native
+            .as_mut()
+            .ok_or_else(|| error("WebView2 page is unattached"))?;
+        let Presentation::Visual(page) = &mut native.presentation else {
+            return Err(error("Win32 delivers input directly to the WebView2 child"));
+        };
+        let HostInputEvent::Pointer(pointer) = event else {
+            return Err(error(
+                "WebView2 composition accepts only forwarded mouse input",
+            ));
+        };
+        page.send(*pointer)?;
+        Ok(vec![])
     }
 
     fn set_popup_policy(
@@ -449,8 +507,8 @@ impl Host for WindowsWebView2Host {
             }
             (WebViewCommand::Focus, Some(native)) => unsafe {
                 native
-                    .controller
-                    .0
+                    .presentation
+                    .controller()
                     .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
             }
             .map_err(error)?,

@@ -38,6 +38,46 @@ impl Observations {
         }
     }
 
+    pub fn install_cursor(
+        self: &Rc<Self>,
+        controller: &ICoreWebView2CompositionController,
+    ) -> windows::core::Result<()> {
+        use windows::Win32::UI::WindowsAndMessaging::*;
+        let page = self.clone();
+        let mut token = 0;
+        unsafe {
+            controller.add_CursorChanged(
+                &CursorChangedEventHandler::create(Box::new(move |controller, _| {
+                    let mut id = 0;
+                    controller.ok_or(E_POINTER)?.SystemCursorId(&mut id)?;
+                    // Custom cursor images have no portable HostEvent representation.
+                    let cursor = [
+                        (IDC_HAND, "pointer"),
+                        (IDC_IBEAM, "text"),
+                        (IDC_CROSS, "crosshair"),
+                        (IDC_WAIT, "wait"),
+                        (IDC_APPSTARTING, "progress"),
+                        (IDC_HELP, "help"),
+                        (IDC_NO, "not-allowed"),
+                        (IDC_SIZEALL, "move"),
+                        (IDC_SIZENS, "ns-resize"),
+                        (IDC_SIZEWE, "ew-resize"),
+                        (IDC_SIZENESW, "nesw-resize"),
+                        (IDC_SIZENWSE, "nwse-resize"),
+                    ]
+                    .into_iter()
+                    .find(|(resource, _)| resource.0 as usize == id as usize)
+                    .map_or("default", |(_, name)| name);
+                    page.push(HostEvent::CursorChanged {
+                        cursor: cursor.into(),
+                    });
+                    Ok(())
+                })),
+                &mut token,
+            )
+        }
+    }
+
     pub fn install(
         self: &Rc<Self>,
         core: &ICoreWebView2,
