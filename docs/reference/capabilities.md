@@ -72,6 +72,13 @@ app-owned HWND, changing physical bounds, native pointer and text input,
 URL, title and top-level loading events, and destroying and recreating the page.
 The Runtime routes native close and page alert, confirm and prompt requests.
 
+By default, Win32 directs input to the page's child window.
+With [composition](../platforms/desktop.md#draw-over-a-windows-page),
+WebView2 paints into a visual and the app routes mouse moves, buttons,
+leave and wheel events. WebView2 may create a zero-sized helper window.
+Forwarding touch, pen, drag and drop, keyboard and IME events through
+this path is unsupported. Accessibility integration is unverified.
+
 Attached pages support Back, Forward, Reload and [Stop](#stop-loading).
 `HistoryChanged` reports only the current URL at index zero. Use the
 `can_go_back` and `can_go_forward` flags on that event or

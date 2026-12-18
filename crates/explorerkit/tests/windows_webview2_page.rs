@@ -28,6 +28,10 @@ mod page {
 
     use explorerkit::{
         controls::SimpleDialogKind,
+        input::{
+            HostInputEvent, PointerButton, PointerButtonAction, PointerInputEvent,
+            PointerScrollMode,
+        },
         webview::{windows::WindowsWebView2Host, UserAgent},
         HostEvent, HostSurface, LoadStatusKind, Runtime, SessionHandle, SurfacePoint, SurfaceSize,
         SurfaceViewport, WebViewHandle,
@@ -78,6 +82,21 @@ mod page {
         <iframe name=slot></iframe><form action=/retired method=post target=slot></form>
         <button onclick="window.close()">Close</button>
         <script>onload=()=>document.forms[0].submit()</script>"#;
+
+    const COMPOSED: &str = r#"<!doctype html><style>
+        body{margin:0;width:2000px;height:2000px}
+        button{position:fixed;top:0;bottom:0;width:50%;cursor:pointer}
+        #left{left:0}#right{right:0}</style>
+        <button id=left></button><button id=right></button>
+        <script>
+        const clicks=[];
+        // Wait for the new layout to paint before the host sends mouse input.
+        onload=onresize=()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+          document.title=location.pathname+' '+Math.round(innerWidth*devicePixelRatio);
+        }));
+        onclick=e=>{clicks.push(e.target.id);document.title=location.pathname+' '+clicks.join(',')};
+        onscroll=()=>document.title=location.pathname+' scroll '+(scrollY>0)+' '+(scrollX>0);
+        </script>"#;
 
     struct Request {
         method: String,
@@ -154,6 +173,7 @@ mod page {
             </script>");
         }
         let html = match path.as_str() {
+            "/one" | "/two" => COMPOSED,
             "/policy" => POLICY,
             "/allowed" => {
                 "<script>window.marker='live';parent.document.title='frame allowed'</script>"
@@ -731,6 +751,138 @@ mod page {
         Ok(())
     }
 
+    fn check_composition(parent: HWND, folder: &std::path::Path) -> Result<(), Box<dyn Error>> {
+        use windows::Win32::Graphics::DirectComposition::{
+            DCompositionCreateDevice2, IDCompositionDesktopDevice,
+        };
+
+        let (url, requests) = serve_page()?;
+        let raw = NonZeroIsize::new(parent.0 as isize);
+        let host = WindowsWebView2Host::new(move |_| raw, folder.to_owned())?.with_composition();
+        let mut sdk = Runtime::new(host);
+        let session = sdk.create_session();
+        let one = sdk.create_webview(session)?;
+        let initial = viewport(80, 40, 320, 240);
+        let device: IDCompositionDesktopDevice = unsafe { DCompositionCreateDevice2(None)? };
+        let occupied = unsafe { device.CreateTargetForHwnd(parent, false)? };
+        let error = sdk
+            .attach_surface_with_viewport(one, HostSurface::new("one"), initial)
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("lower composition target"),
+            "{error}"
+        );
+        drop(occupied);
+        let leave = HostInputEvent::Pointer(PointerInputEvent::LeftViewport);
+        assert!(sdk.dispatch_input_event(one, leave.clone()).is_err());
+        sdk.load_url(one, format!("{url}/one"))?;
+        sdk.attach_surface_with_viewport(one, HostSurface::new("one"), initial)?;
+        wait_title(&mut sdk, one, &mut Vec::new(), "/one 320")?;
+        assert!(sdk.detach_surface(one).is_err());
+        let click =
+            |sdk: &mut Runtime<WindowsWebView2Host>, view, x| -> Result<(), Box<dyn Error>> {
+                sdk.dispatch_input_event(
+                    view,
+                    HostInputEvent::Pointer(PointerInputEvent::moved(x, 60.)),
+                )?;
+                for action in [PointerButtonAction::Pressed, PointerButtonAction::Released] {
+                    sdk.dispatch_input_event(
+                        view,
+                        HostInputEvent::Pointer(PointerInputEvent::button(
+                            action,
+                            PointerButton::Primary,
+                            x,
+                            60.,
+                        )),
+                    )?;
+                }
+                Ok(())
+            };
+        let mut events = Vec::new();
+        click(&mut sdk, one, 190.)?;
+        wait_title(&mut sdk, one, &mut events, "/one right")?;
+        sdk.dispatch_input_event(
+            one,
+            HostInputEvent::Pointer(PointerInputEvent::moved(200., 60.)),
+        )?;
+        wait_event(
+            &mut sdk,
+            one,
+            &mut events,
+            "hand cursor",
+            |e| matches!(e, HostEvent::CursorChanged { cursor } if cursor == "pointer"),
+        )?;
+        sdk.dispatch_input_event(one, leave.clone())?;
+
+        // A second page shares the same lower target but receives its own mouse stream.
+        let guid = unsafe { windows::Win32::System::Com::CoCreateGuid() }?.to_u128();
+        let store = explorerkit::site_data::WebsiteStoreId::try_from(guid.to_be_bytes())?;
+        let two = sdk.webview(session).website_store(store).create()?;
+        sdk.attach_surface_with_viewport(
+            two,
+            HostSurface::new("two"),
+            viewport(430, 40, 320, 240),
+        )?;
+        sdk.load_url(two, format!("{url}/two"))?;
+        let wait_two = |sdk: &mut Runtime<WindowsWebView2Host>,
+                        expected: &str|
+         -> Result<(), Box<dyn Error>> {
+            let until = Instant::now() + Duration::from_secs(15);
+            loop {
+                pump_messages();
+                sdk.perform_all_updates()?;
+                for event in sdk.drain_events() {
+                    assert!(event.webview == one || event.webview == two);
+                    println!("{:?} {:?}", event.webview, event.event);
+                    if let HostEvent::PageTitleChanged { title: Some(title) } = event.event {
+                        assert_eq!(
+                            event.webview, two,
+                            "unexpected title on first page: {title}"
+                        );
+                        if title == expected {
+                            return Ok(());
+                        }
+                    }
+                }
+                assert!(Instant::now() < until, "missing {expected}");
+                thread::sleep(Duration::from_millis(5));
+            }
+        };
+        wait_two(&mut sdk, "/two 320")?;
+        click(&mut sdk, two, 70.)?;
+        wait_two(&mut sdk, "/two left")?;
+        sdk.destroy_webview(two)?;
+        assert!(sdk.dispatch_input_event(two, leave).is_err());
+
+        sdk.update_surface_viewport(one, viewport(125, 100, 480, 300))?;
+        wait_title(&mut sdk, one, &mut Vec::new(), "/one 480")?;
+        click(&mut sdk, one, 190.)?;
+        wait_title(&mut sdk, one, &mut Vec::new(), "/one right,left")?;
+        for (x, y, mode, expected) in [
+            (0., -1., PointerScrollMode::Lines, "/one scroll true false"),
+            (
+                -100.,
+                0.,
+                PointerScrollMode::Pixels,
+                "/one scroll true true",
+            ),
+        ] {
+            sdk.dispatch_input_event(
+                one,
+                HostInputEvent::Pointer(PointerInputEvent::wheel(x, y, mode, 70., 60.)),
+            )?;
+            wait_title(&mut sdk, one, &mut Vec::new(), expected)?;
+        }
+        sdk.destroy_webview(one)?;
+        // The app can claim the lower target again while the host is still alive.
+        drop(unsafe { device.CreateTargetForHwnd(parent, false)? });
+        check_navigation(&mut sdk, session, &url, &requests)?;
+        sdk.shutdown()?;
+        drop(unsafe { device.CreateTargetForHwnd(parent, false)? });
+        println!("Composition routing, scrolling, navigation and target release passed");
+        Ok(())
+    }
+
     pub(super) fn run() -> Result<(), Box<dyn Error>> {
         assert!(
             std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").is_none(),
@@ -882,6 +1034,12 @@ mod page {
             assert_eq!(first.user_agent, "Example/1 Reader/2");
             drop(wire);
             check_bounds(parent, initial)?;
+            assert!(sdk
+                .dispatch_input_event(
+                    view,
+                    HostInputEvent::Pointer(PointerInputEvent::LeftViewport)
+                )
+                .is_err());
             sdk.update_surface_viewport(view, resized)?;
             wait_title(
                 &mut sdk,
@@ -913,6 +1071,7 @@ mod page {
         check_policy(&mut sdk, session, parent, &url, &requests)?;
         check_stores(&folder, &mut sdk, session, &url)?;
         sdk.shutdown()?;
+        check_composition(parent, &folder.join("composition"))?;
         unsafe {
             DestroyWindow(parent)?;
         }
