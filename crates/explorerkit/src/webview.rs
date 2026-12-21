@@ -2,6 +2,12 @@
 
 pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewCommand, WebViewHandle};
 
+#[cfg(all(
+    feature = "system-webview",
+    any(target_os = "linux", target_os = "windows", target_os = "macos")
+))]
+mod find;
+
 mod user_agent;
 pub use user_agent::UserAgent;
 

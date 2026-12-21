@@ -1,4 +1,9 @@
 mod controller_command;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+mod find;
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[doc(hidden)]
+pub mod find_session;
 mod host_event_bridge;
 #[cfg(all(
     feature = "servo",
@@ -50,6 +55,8 @@ use url::{ParseError, Url};
 
 pub use controller_command::{ControllerCommand, ControllerCommandError};
 pub use explorerkit_host::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use find::{FindAction, FindError, FindOutcome, FindRequest};
 pub use host_event_bridge::encode_host_event_bridge;
 #[cfg(all(
     feature = "servo",

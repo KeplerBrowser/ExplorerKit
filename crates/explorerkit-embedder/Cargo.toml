@@ -36,9 +36,9 @@ servo-default-resources = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 cookie = { version = "=0.18.1", optional = true }
-futures-channel = "0.3"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))'.dependencies]
+futures-channel = "0.3"
 dpi = { workspace = true, optional = true }
 euclid = { workspace = true, optional = true }
 rustls = { workspace = true, optional = true }

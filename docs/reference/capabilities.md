@@ -56,6 +56,33 @@ native Rust, but its React Native wiring is incomplete and not supported.
 
 ## Details by capability
 
+### Find in page
+
+Desktop Rust apps can [search the current document](../concepts/runtime.md#find-text-in-the-current-document)
+with `Runtime::find` on these system views.
+
+| View | How ExplorerKit isolates the search |
+| --- | --- |
+| macOS WKWebView | A named `WKContentWorld` |
+| Linux WebKitGTK on standalone X11, mixed X11 and mixed native Wayland | A named script world |
+| Windows WebView2 with a child window or composition | An isolated world targeted by its unique execution context ID |
+
+Servo returns `FindError::Unsupported`. Mobile and JavaScript bindings do
+not expose Find. The SDK never falls back to running the query in the page's
+script world.
+
+Find searches rendered text in the top-level HTML document. It matches
+literal text without regard to case, including words split by inline markup.
+It skips hidden or collapsed content and does not expand it. Frames, shadow
+trees, form values and other document formats are outside this scope.
+
+Following [HTML Find-in-page](https://html.spec.whatwg.org/multipage/interaction.html#find-in-page),
+the SDK distinguishes the active match and scrolls it into view. It keeps
+the user's selection intact. The page can observe scrolling and the presence
+of an overlay. The query and match ranges stay private. The SDK updates
+highlights on steps, scrolling and resizing. Search again after the page
+changes its content or layout.
+
 ### System user agent
 
 Rust apps can [extend or replace WebKit's user agent](macos-system-webview.md#choose-the-system-user-agent)

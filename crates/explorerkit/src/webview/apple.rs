@@ -106,6 +106,8 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) next_navigation: u64,
     pub(in crate::webview) app_navigations: navigation::AppNavigations,
     pub(in crate::webview) events: VecDeque<HostEvent>,
+    #[cfg(target_os = "macos")]
+    pub(in crate::webview) find: Option<explorerkit_embedder::find_session::Session>,
     pub(in crate::webview) document_ready: bool,
     pub(in crate::webview) document_navigation_pending: bool,
     pub(in crate::webview) next_request: u64,
@@ -133,6 +135,10 @@ impl SystemCallbackState {
     }
 
     pub(in crate::webview) fn retire_evaluations(&mut self, error: JavaScriptEvaluationErrorKind) {
+        #[cfg(target_os = "macos")]
+        {
+            self.find = None;
+        }
         for (id, _) in self.pending.drain() {
             self.events.push_back(evaluation_event(id, Err(error)));
         }
@@ -247,7 +253,22 @@ impl SystemCallbackSink {
         favicon::decline(pending);
     }
 
+    #[cfg(target_os = "macos")]
+    pub(in crate::webview) fn dismiss_find(&self) {
+        if let Some(find) = self
+            .callbacks
+            .borrow()
+            .views
+            .get(&self.target)
+            .and_then(|state| state.find.as_ref())
+        {
+            drop(find.submit(crate::FindAction::Clear));
+        }
+    }
+
     pub(in crate::webview) fn load_started(&self) {
+        #[cfg(target_os = "macos")]
+        self.dismiss_find();
         self.push(HostEvent::LoadStatusChanged {
             status: LoadStatusKind::Started,
         });

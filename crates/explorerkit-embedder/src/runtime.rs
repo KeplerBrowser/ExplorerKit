@@ -11,6 +11,9 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+use crate::{FindAction, FindError, FindRequest};
+
 use crate::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
     SiteDataSnapshot, SiteDataWriteSummary, WebsiteStoreId,
@@ -304,6 +307,20 @@ impl From<HostError> for RuntimeError {
 }
 
 pub trait Host {
+    /// Submit an action immediately for the live view's current document.
+    ///
+    /// Return admission failures as [`HostError`]. Hosts without private Find
+    /// support resolve the request with [`FindError::Unsupported`].
+    /// Keep the query, matched text and native exceptions out of diagnostics.
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    fn find(
+        &mut self,
+        _view: WebViewHandle,
+        _action: FindAction,
+    ) -> Result<FindRequest, HostError> {
+        Ok(Box::pin(std::future::ready(Err(FindError::Unsupported))))
+    }
+
     /// Reports the native store's sharing scope without creating a store.
     fn site_data_scope(&mut self, _view: WebViewHandle) -> Result<SiteDataScope, SiteDataError> {
         Err(SiteDataError::admission(SiteDataErrorKind::Unavailable))
@@ -1163,6 +1180,33 @@ impl<H: crate::webkit_snapshot::WebKitSnapshotHost> Runtime<H> {
 }
 
 impl<H: Host> Runtime<H> {
+    /// Submit a private Find action for a live view's current document.
+    ///
+    /// Steps follow submission order. Replacing or clearing the query invalidates
+    /// earlier work. Dropping a request only discards its result.
+    /// Keep pumping the event loop while awaiting each result. Submit
+    /// [`FindAction::Clear`] on dismissal or before switching views.
+    /// One scroll and highlight already sent to the renderer may finish on the
+    /// original document. Cleanup removes the marks before a successful clear
+    /// or replacement result and leaves the scroll position alone.
+    ///
+    /// Unknown or closed views and host admission failures return a
+    /// [`RuntimeError`] immediately. Unsupported engines, including Servo,
+    /// resolve the request with [`FindError::Unsupported`].
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    pub fn find(
+        &mut self,
+        view: WebViewHandle,
+        action: FindAction,
+    ) -> Result<FindRequest, RuntimeError> {
+        self.webview_state(view, |_| ())?;
+        let action = match action {
+            FindAction::Search(query) if query.is_empty() => FindAction::Clear,
+            action => action,
+        };
+        self.call_host(|host| host.find(view, action))
+    }
+
     /// Reports the sharing scope of the store behind this live Runtime-owned view.
     pub fn site_data_scope(&mut self, view: WebViewHandle) -> Result<SiteDataScope, SiteDataError> {
         self.webview_state(view, |_| ())
@@ -2649,8 +2693,36 @@ mod tests {
 
     type JournalUpdate = Box<dyn FnOnce(&WebViewRegistrar) -> Result<Vec<HostEvent>, HostError>>;
 
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn find_forwards_literal_queries_and_reports_admission_errors_immediately() {
+        let mut runtime = Runtime::new(JournalHost::default());
+        let session = runtime.create_session();
+        let first = runtime.create_webview(session).unwrap();
+        let second = runtime.create_webview(session).unwrap();
+
+        let literal = FindAction::Search("  ".into());
+        for (view, action) in [
+            (first, literal.clone()),
+            (second, FindAction::Search(String::new())),
+        ] {
+            assert_eq!(
+                runtime.find(view, action).err(),
+                Some(RuntimeError::Host(HostError::new(
+                    "Find submission rejected"
+                )))
+            );
+        }
+        assert_eq!(
+            runtime.host().find_actions,
+            [(first, literal), (second, FindAction::Clear)]
+        );
+    }
+
     #[derive(Default)]
     struct JournalHost {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        find_actions: Vec<(WebViewHandle, FindAction)>,
         registrar: Option<WebViewRegistrar>,
         update: Option<JournalUpdate>,
         commands: Vec<WebViewHandle>,
@@ -2662,6 +2734,16 @@ mod tests {
     }
 
     impl Host for JournalHost {
+        #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+        fn find(
+            &mut self,
+            view: WebViewHandle,
+            action: FindAction,
+        ) -> Result<FindRequest, HostError> {
+            self.find_actions.push((view, action));
+            Err(HostError::new("Find submission rejected"))
+        }
+
         fn clear_website_data(
             &mut self,
             store: WebsiteStoreId,

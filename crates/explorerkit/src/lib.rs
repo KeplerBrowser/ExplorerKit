@@ -32,6 +32,8 @@ pub use input::HostInputEvent;
 pub use runtime::{
     ExplorerKitError, NewWebViewDecision, NewWebViewRequest, Runtime, SessionHandle,
 };
+#[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+pub use runtime::{FindAction, FindError, FindOutcome, FindRequest};
 pub use surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
 pub use webview::WebViewHandle;
 
@@ -53,6 +55,39 @@ mod tests {
         surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport},
         webview::{NavigationRequest, WebViewCommand, WebViewHandle},
     };
+
+    #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+    #[test]
+    fn find_distinguishes_unsupported_hosts_from_foreign_and_closed_views() {
+        use crate::{FindAction, FindError, FindOutcome, FindRequest};
+        use std::task::{Context, Poll, Waker};
+
+        let mut runtime = Runtime::new(PlaceholderHost::default());
+        let session = runtime.create_session();
+        let view = runtime.create_webview(session).unwrap();
+        let mut other = Runtime::new(PlaceholderHost::default());
+        let other_session = other.create_session();
+        let foreign = other.create_webview(other_session).unwrap();
+        assert_eq!(
+            runtime.find(foreign, FindAction::Next).err(),
+            Some(crate::ExplorerKitError::UnknownWebView(foreign))
+        );
+
+        let mut request: FindRequest = runtime
+            .find(view, FindAction::Search("orchid".into()))
+            .unwrap();
+        assert!(runtime.drain_events().is_empty());
+        let result: Poll<Result<FindOutcome, FindError>> = request
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()));
+        assert_eq!(result, Poll::Ready(Err(FindError::Unsupported)));
+
+        runtime.destroy_webview(view).unwrap();
+        assert_eq!(
+            runtime.find(view, FindAction::Clear).err(),
+            Some(crate::ExplorerKitError::UnknownWebView(view))
+        );
+    }
 
     #[test]
     fn facade_exposes_namespaced_modules() {

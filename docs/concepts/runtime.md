@@ -47,6 +47,40 @@ let view = runtime.create_webview(session)?;
 Your app decides which view is selected, where each one appears, and how they
 are presented. The runtime never models tabs or windows.
 
+## Find text in the current document
+
+Your app owns the Find field, keyboard shortcuts, focus, and choice of view.
+Submit each action as it happens. You can issue a second action while the
+first is pending. Keep pumping the native event loop while awaiting results.
+
+```rust
+use explorerkit::FindAction;
+
+let first = runtime.find(view, FindAction::Search("orchid".into()))?;
+let next = runtime.find(view, FindAction::Next)?;
+drop(first);
+let result = next.await?;
+```
+
+If the page has three matches, this returns
+`FindOutcome::Matches { current: 2, total: 3 }`. Search starts at the first
+match. Next and Previous wrap in document order. An absent query returns
+`NoMatches`, including on subsequent steps. A step without a session returns
+`FindError::NoSession`.
+
+Send `FindAction::Clear` to the old view on dismissal or before a switch.
+An empty search also clears Find. Dropping a request discards only its
+result, so the field can close immediately. Clear and replacement invalidate
+earlier results and cancel unsent work. One scroll and highlight already
+sent to the renderer can finish on the original document. Cleanup removes
+the old highlights before `Cleared` or a replacement result. It leaves the
+scroll position alone. A reload creates a new document even at the same URL.
+
+Handle `FindError::Invalidated` by discarding the result. A missing document,
+unsupported operation, or execution failure is distinct from zero matches.
+See [Find in page](../reference/capabilities.md#find-in-page) for supported
+views and searchable content.
+
 ## Choose a store for a root view
 
 An app can pass a persistent `WebsiteStoreId` when creating a root. The engine
