@@ -91,13 +91,20 @@ original request, including its method, body and frame target. The initial
 app-issued URL load proceeds directly. Back, Forward and Reload can still
 raise `NavigationRequested` when they fetch a document. Local documents such as `blob:` can
 navigate without a deferrable request. A Windows embedder cannot require
-prior approval for every navigation. The host requires the download-cancellation interface
-(`ICoreWebView2_4`) to attach safely. Runtimes with that interface but without
-the document-source filter (`ICoreWebView2_22`) warn and continue ordinary
-browsing. The host
-denies new windows, permission grants, and downloads. Retained detach and
-reattach and JavaScript evaluation are unsupported in
-this host. See [Windows desktop embedding](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
+prior approval for every navigation. The host requires `ICoreWebView2_4` to attach
+safely. Runtimes with that interface but without the document-source filter
+(`ICoreWebView2_22`) warn and continue ordinary browsing. The host denies
+new windows and permission grants. Retained detach and reattach and JavaScript
+evaluation are unsupported in this host.
+See [Windows desktop embedding](../platforms/desktop.md#open-an-ordinary-windows-page-with-webview2).
+
+Use `WindowsWebView2Host::with_download_handler` to receive the original
+[DownloadStarting event](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2downloadstartingeventargs)
+on the UI thread in either controller mode. Downloads start cancelled with
+the native dialog hidden. To ask the user first, take a deferral. Set the
+destination and clear cancellation only on acceptance. Complete the deferral
+even on decline. Use each event's download operation to track progress,
+cancel the transfer and observe its outcome.
 
 Use `runtime.webview(session).website_store(id).create()` for a persistent
 WebView2 profile in the host's user data folder. Omitting the ID keeps the
@@ -140,6 +147,19 @@ input method's composition text appears in the page, which receives
 composition events. WebKit draws the scrollbars. Debug builds offer the Web
 Inspector from the context menu.
 See [Linux X11 setup](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).
+
+On WebKitGTK 2.40 or later, use `LinuxX11ViewHost::with_download_handler` or
+`LinuxViewHost::with_download_handler` to receive the original download on the
+GTK thread. This covers default and named stores and their related views.
+Connect [decide-destination](https://webkitgtk.org/reference/webkit2gtk/2.42.4/signal.Download.decide-destination.html)
+during the callback and return `true` from that signal to choose a destination
+or cancel later. ExplorerKit cancels unclaimed downloads and all downloads on
+older versions. Track each download separately, even when URLs match. A
+`failed` signal is also followed by `finished`.
+
+Choose a new path in a private staging directory. Never pass an existing
+file to WebKitGTK. Even with overwriting disabled, a failed download can
+remove that file.
 
 With `servo` and `system-webview`, one Runtime and session can own both Servo and
 WebKitGTK views. The app chooses the engine at creation. On X11, the window

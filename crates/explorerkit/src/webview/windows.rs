@@ -42,6 +42,7 @@ pub struct WindowsWebView2Host {
     parent: Box<ParentResolver>,
     composition: Option<composition::Targets>,
     system_user_agent: super::UserAgent,
+    download_handler: Option<ICoreWebView2DownloadStartingEventHandler>,
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
     folder: PathBuf,
@@ -142,6 +143,7 @@ impl WindowsWebView2Host {
             parent: Box::new(parent),
             composition: None,
             system_user_agent: Default::default(),
+            download_handler: None,
             views: HashMap::new(),
             registrar: None,
             folder,
@@ -165,6 +167,26 @@ impl WindowsWebView2Host {
     /// affect workers shared with other views.
     pub fn with_system_user_agent(mut self, value: super::UserAgent) -> Self {
         self.system_user_agent = value;
+        self
+    }
+
+    /// Receives each original WebView2 `DownloadStarting` event on the UI thread
+    /// in both windowed and composition modes. Do not reenter Runtime.
+    ///
+    /// Downloads start cancelled with the default dialog suppressed. To decide
+    /// later, call `GetDeferral` before returning and retain the event arguments.
+    /// Read the source URI from `DownloadOperation` and the suggested path from
+    /// `ResultFilePath`. To accept, call `SetResultFilePath` and `SetCancel(false)`.
+    /// Complete each deferral once, including on decline or shutdown.
+    ///
+    /// Use the event's `DownloadOperation` for progress, cancellation and state
+    /// changes. Remove your handlers and release COM references on the UI thread
+    /// before dropping the host.
+    pub fn with_download_handler(
+        mut self,
+        handler: ICoreWebView2DownloadStartingEventHandler,
+    ) -> Self {
+        self.download_handler = Some(handler);
         self
     }
 
@@ -347,7 +369,7 @@ impl Host for WindowsWebView2Host {
             Presentation::Window(controller, _) => controller.resize(width, height)?,
             Presentation::Visual(visual) => visual.place(x, y, width, height)?,
         }
-        native::install_policies(&core).map_err(error)?;
+        native::install_policies(&core, self.download_handler.clone()).map_err(error)?;
         let observations = Rc::new(Observations::default());
         if let Presentation::Visual(visual) = &presentation {
             observations
