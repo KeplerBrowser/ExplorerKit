@@ -1,20 +1,27 @@
-use super::{decisions::Decisions, HostEvent, WebViewHandle, WebViewRegistrar};
+use super::{decisions::Decisions, find, HostEvent, WebViewHandle, WebViewRegistrar};
 use crate::LoadStatusKind;
 use std::{
     cell::{Cell, RefCell},
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{core::PWSTR, Win32::Foundation::E_POINTER};
 
 #[derive(Default)]
 pub(super) struct Observations {
+    pub find: Weak<find::Document>,
     pub events: Rc<RefCell<Vec<HostEvent>>>,
     pub closed: Cell<bool>,
     pub loading: Cell<Option<u64>>,
 }
 
 impl Observations {
+    fn retire_document(&self) {
+        if let Some(find) = self.find.upgrade() {
+            find.take();
+        }
+    }
+
     fn push(&self, event: HostEvent) {
         if !self.closed.get() {
             self.events.borrow_mut().push(event);
@@ -28,6 +35,7 @@ impl Observations {
         decisions: Option<&Decisions>,
     ) {
         if !self.closed.replace(true) {
+            self.retire_document();
             if let Some(decisions) = decisions {
                 decisions.retire();
             }
@@ -142,9 +150,31 @@ impl Observations {
                     let mut nav = 0;
                     args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
                     if page.loading.replace(Some(nav)) != Some(nav) {
+                        if let Some(find) = page.find.upgrade() {
+                            if let Some(session) = find.borrow().as_ref() {
+                                drop(session.submit(crate::FindAction::Clear));
+                            }
+                        }
                         page.push(HostEvent::LoadStatusChanged {
                             status: LoadStatusKind::Started,
                         });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            // ContentLoading identifies a new top-level document even on a
+            // same-URL reload. Only a commit replaces the session owner.
+            core.add_ContentLoading(
+                &ContentLoadingEventHandler::create(Box::new(move |view, args| {
+                    if let Some(find) = page.find.upgrade() {
+                        find.take();
+                        let mut error = Default::default();
+                        args.ok_or(E_POINTER)?.IsErrorPage(&mut error)?;
+                        if !page.closed.get() && !error.as_bool() {
+                            find.replace(Some(find::session(view.ok_or(E_POINTER)?)));
+                        }
                     }
                     Ok(())
                 })),
@@ -180,12 +210,13 @@ impl Observations {
                         if let Some(state) = pending.upgrade() {
                             state.reset_pending();
                         }
-                        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
-                            && page.loading.take().is_some()
-                        {
-                            page.push(HostEvent::LoadStatusChanged {
-                                status: LoadStatusKind::Complete,
-                            });
+                        if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                            page.retire_document();
+                            if page.loading.take().is_some() {
+                                page.push(HostEvent::LoadStatusChanged {
+                                    status: LoadStatusKind::Complete,
+                                });
+                            }
                         }
                     }
                     Ok(())

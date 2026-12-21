@@ -63,6 +63,29 @@ These run in a few minutes on any OS and do not compile Servo.
 > Two of the React Native unit tests exercise macOS build scripts. They fail
 > on Linux and Windows.
 
+## Desktop Find
+
+Run the request and session tests when changing Find ordering or view lifetime.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit-embedder -p explorerkit find
+```
+
+For changes to the matcher, native execution, or cleanup, also test
+[`Runtime::find`](../concepts/runtime.md#find-text-in-the-current-document)
+on each affected system view. Load the same URL in two views. Start with a
+selection and three visible matches, including a word split by inline markup.
+Check the active and inactive pixels against the reported positions, wrap in
+both directions, replace the query, and repeat with an absent term. Drop
+intermediate requests and a Clear request.
+
+Block the renderer briefly with an offscreen match. Dismiss once during
+preparation and once after dispatching the reveal. Check scroll position,
+selection events, page-visible ranges, and highlight pixels at cleanup and
+again on later frames. Only the dispatched reveal may move the original
+document before cleanup. Repeat with replacement, a view switch, navigation,
+same-URL reload, and close.
+
 ## Linux X11 WebKitGTK
 
 Install the [Linux desktop dependencies](../platforms/desktop.md#embed-a-webkitgtk-page-on-linux-x11).

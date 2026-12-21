@@ -502,6 +502,14 @@ where
         self.backend(view)?.dismiss_context_menu(view, menu_id)
     }
 
+    fn find(
+        &mut self,
+        view: WebViewHandle,
+        action: crate::FindAction,
+    ) -> Result<crate::FindRequest, HostError> {
+        self.backend(view)?.find(view, action)
+    }
+
     fn evaluate_javascript(
         &mut self,
         view: WebViewHandle,

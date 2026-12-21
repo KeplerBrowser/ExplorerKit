@@ -3,6 +3,7 @@
 mod composition;
 mod decisions;
 mod evergreen;
+mod find;
 mod native;
 mod observations;
 mod stores;
@@ -69,6 +70,7 @@ fn error(message: impl std::fmt::Display) -> HostError {
 }
 
 struct MountedPage {
+    find: Rc<find::Document>,
     decisions: Rc<Decisions>,
     core: ICoreWebView2,
     presentation: Presentation,
@@ -370,7 +372,11 @@ impl Host for WindowsWebView2Host {
             Presentation::Visual(visual) => visual.place(x, y, width, height)?,
         }
         native::install_policies(&core, self.download_handler.clone()).map_err(error)?;
-        let observations = Rc::new(Observations::default());
+        let find = Rc::new(find::Document::default());
+        let observations = Rc::new(Observations {
+            find: Rc::downgrade(&find),
+            ..Observations::default()
+        });
         if let Presentation::Visual(visual) = &presentation {
             observations
                 .install_cursor(&visual.composition)
@@ -396,6 +402,7 @@ impl Host for WindowsWebView2Host {
             .install(&core, id, registrar, &decisions)
             .map_err(error)?;
         let mounted = MountedPage {
+            find,
             decisions,
             core,
             presentation,
@@ -496,12 +503,34 @@ impl Host for WindowsWebView2Host {
         }
     }
 
+    fn find(
+        &mut self,
+        id: WebViewHandle,
+        action: crate::FindAction,
+    ) -> Result<crate::FindRequest, HostError> {
+        if let Some(native) = &self.page(id)?.native {
+            if let Some(session) = native.find.borrow().as_ref() {
+                return Ok(session.submit(action));
+            }
+        }
+        Ok(Box::pin(std::future::ready(Err(
+            crate::FindError::NotReady,
+        ))))
+    }
+
     fn dispatch_webview_command(
         &mut self,
         id: WebViewHandle,
         command: &WebViewCommand,
     ) -> Result<Vec<HostEvent>, HostError> {
         let page = self.page(id)?;
+        if super::find::navigates(command) {
+            if let Some(native) = &page.native {
+                if let Some(session) = native.find.borrow().as_ref() {
+                    drop(session.submit(crate::FindAction::Clear));
+                }
+            }
+        }
         match (command, &page.native) {
             (WebViewCommand::LoadUrl(request), Some(native)) => {
                 native.decisions.navigate(&native.core, &request.url)?

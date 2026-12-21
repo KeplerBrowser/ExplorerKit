@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod children;
+mod find;
 mod javascript;
 mod stores;
 #[cfg(all(feature = "servo", feature = "system-webview"))]
@@ -437,6 +438,9 @@ impl Host for LinuxX11ViewHost {
         command: &WebViewCommand,
     ) -> Result<Vec<HostEvent>, HostError> {
         let view = self.view(webview)?;
+        if super::find::navigates(command) {
+            view.evaluations.dismiss_find();
+        }
         match command {
             WebViewCommand::LoadUrl(request) => view.page.load_uri(&request.url),
             WebViewCommand::GoBack => view.page.go_back(),
@@ -454,6 +458,15 @@ impl Host for LinuxX11ViewHost {
 
     fn system_webview_is_loading(&mut self, webview: WebViewHandle) -> Result<bool, HostError> {
         Ok(self.view(webview)?.page.is_loading())
+    }
+
+    fn find(
+        &mut self,
+        webview: WebViewHandle,
+        action: crate::FindAction,
+    ) -> Result<crate::FindRequest, HostError> {
+        let view = self.view(webview)?;
+        Ok(view.evaluations.find(&view.page, action))
     }
 
     fn evaluate_javascript(

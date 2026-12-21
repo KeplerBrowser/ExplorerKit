@@ -50,6 +50,8 @@ pub(in crate::webview) mod appkit;
 #[cfg_attr(not(feature = "private-api"), allow(dead_code, unused_imports))]
 pub(in crate::webview) mod favicon;
 #[cfg(feature = "system-webview")]
+mod find;
+#[cfg(feature = "system-webview")]
 mod snapshot;
 
 #[cfg(feature = "system-webview")]
@@ -1724,6 +1726,38 @@ where
         }
     }
 
+    #[cfg(feature = "system-webview")]
+    fn find(
+        &mut self,
+        view: WebViewHandle,
+        action: crate::FindAction,
+    ) -> Result<crate::FindRequest, HostError> {
+        if self.view_is_servo(view)? {
+            return Ok(Box::pin(std::future::ready(Err(
+                crate::FindError::Unsupported,
+            ))));
+        }
+        let state = system_state_mut(&mut self.views, view)?;
+        let mut callbacks = self.callbacks.borrow_mut();
+        let callback = callbacks
+            .views
+            .get_mut(&(view.raw(), state.core.generation))
+            .ok_or_else(|| unknown_webview(view))?;
+        let Some(native) = state
+            .core
+            .webview
+            .as_ref()
+            .filter(|_| callback.document_ready)
+        else {
+            return Ok(Box::pin(std::future::ready(Err(
+                crate::FindError::NotReady,
+            ))));
+        };
+        MainThreadMarker::new()
+            .ok_or_else(|| HostError::new("WebKit Find must run on the AppKit main thread"))?;
+        Ok(find::submit(callback, &native.webview(), action))
+    }
+
     fn evaluate_javascript(
         &mut self,
         webview: WebViewHandle,
@@ -2109,6 +2143,9 @@ fn dispatch_system_command(
         target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
+    if super::find::navigates(command) {
+        sink.dismiss_find();
+    }
     state.core.dispatch(&sink, command)
 }
 
