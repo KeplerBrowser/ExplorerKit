@@ -106,6 +106,14 @@ leave and wheel events. WebView2 may create a zero-sized helper window.
 Forwarding touch, pen, drag and drop, keyboard and IME events through
 this path is unsupported. Accessibility integration is unverified.
 
+In both modes, a focused page can offer
+[WebView2 accelerators](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2controller#add_acceleratorkeypressed)
+to [your shortcut handler](../platforms/desktop.md#handle-shortcuts-while-a-windows-page-has-focus).
+The handler receives the source `WebViewHandle` and a `WindowsAcceleratorKey`
+on the initial keydown. Returning `true` consumes the press and its repeats
+delivered to that controller. Returning `false` or omitting the handler keeps
+WebView2's default behavior.
+
 Attached pages support Back, Forward, Reload and [Stop](#stop-loading).
 `HistoryChanged` reports only the current URL at index zero. Use the
 `can_go_back` and `can_go_forward` flags on that event or

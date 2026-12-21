@@ -182,6 +182,32 @@ To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
+### Handle shortcuts while a Windows page has focus
+
+Register your bindings before you create the Runtime. This example queues
+Ctrl+F and Ctrl+Shift+F for the app. It leaves other combinations, including
+Ctrl+Alt, available to WebView2. AltGr can set both Ctrl and Alt.
+
+```rust
+let (send, pending) = std::sync::mpsc::channel();
+let host = WindowsWebView2Host::new(resolve_parent, user_data_directory)?
+    .with_accelerator_handler(move |view, key| {
+        key.virtual_key == u32::from(b'F')
+            && key.control && !key.alt && !key.windows
+            && send.send((view, key.shift)).is_ok()
+    });
+let mut runtime = Runtime::new(host);
+```
+
+Decide immediately on the UI thread. WebView2 waits for your answer.
+Do not call Runtime or pump messages inside the callback. After it returns,
+drain `pending.try_iter()` in your message loop. Use the view handle to route
+each action and the Shift flag to choose the command. Ignore actions for
+views you have closed.
+
+If you move focus to a native text field, the field receives subsequent input.
+When you dismiss it, call `runtime.focus(view)?` to return to the same page.
+
 ### Draw over a Windows page
 
 If your app draws a translucent menu above a page, opt into composition
