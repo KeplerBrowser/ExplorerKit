@@ -143,6 +143,28 @@ impl LinuxX11ViewHost {
         self
     }
 
+    /// Receives each original WebKitGTK download on the GTK thread, including
+    /// downloads from related views in any website store. Do not reenter Runtime.
+    /// Without a handler or on WebKitGTK before 2.40, downloads are cancelled.
+    ///
+    /// Read the source URI from the request. Connect `decide-destination` before
+    /// returning to receive the suggested filename. Return `true` from that
+    /// signal to claim the download or ExplorerKit cancels it. To decide later,
+    /// clone the download and call `set_destination` or `cancel` on the GTK thread.
+    /// Use a new path in a private staging directory. WebKitGTK can remove an
+    /// existing file on failure even when overwriting is disabled.
+    /// Settle pending decisions and release your handlers when done.
+    ///
+    /// Track progress on the download itself. WebKitGTK emits `finished` even
+    /// after `failed`, so observe both signals to distinguish success.
+    pub fn with_download_handler(
+        mut self,
+        handler: impl Fn(&webkit2gtk::Download) + 'static,
+    ) -> Self {
+        self.stores.download_handler = Some(Rc::new(handler));
+        self
+    }
+
     /// Supplies an app-owned X11 surface for each accepted child request.
     ///
     /// This runs synchronously on the GTK thread, after the source's Runtime

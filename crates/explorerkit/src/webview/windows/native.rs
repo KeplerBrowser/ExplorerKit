@@ -207,7 +207,10 @@ pub(super) fn configure_user_agent(
     }
 }
 
-pub(super) fn install_policies(core: &ICoreWebView2) -> windows::core::Result<()> {
+pub(super) fn install_policies(
+    core: &ICoreWebView2,
+    download_handler: Option<ICoreWebView2DownloadStartingEventHandler>,
+) -> windows::core::Result<()> {
     let mut token = 0;
     unsafe {
         core.add_NewWindowRequested(
@@ -228,10 +231,14 @@ pub(super) fn install_policies(core: &ICoreWebView2) -> windows::core::Result<()
             &mut token,
         )?;
         core.cast::<ICoreWebView2_4>()?.add_DownloadStarting(
-            &DownloadStartingEventHandler::create(Box::new(|_, args| {
+            &DownloadStartingEventHandler::create(Box::new(move |sender, args| {
                 let args = args.ok_or(E_POINTER)?;
                 args.SetCancel(true)?;
-                args.SetHandled(true)
+                args.SetHandled(true)?;
+                if let Some(handler) = &download_handler {
+                    handler.Invoke(sender.as_ref(), &args)?;
+                }
+                Ok(())
             })),
             &mut token,
         )?;

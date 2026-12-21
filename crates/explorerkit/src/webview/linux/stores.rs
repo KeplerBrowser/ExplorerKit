@@ -12,7 +12,7 @@ use std::{
 use explorerkit_embedder::site_data::backend::{operation_pair, SiteDataCompletion};
 use gtk::glib::{self, thread_guard::ThreadGuard, TimeSpan};
 use webkit2gtk::{
-    gio::Cancellable, CookieManagerExt, CookiePersistentStorage, DownloadExt, WebContext,
+    ffi, gio::Cancellable, CookieManagerExt, CookiePersistentStorage, DownloadExt, WebContext,
     WebContextExt, WebViewExt, WebsiteDataManager, WebsiteDataManagerExt,
     WebsiteDataManagerExtManual, WebsiteDataTypes,
 };
@@ -26,8 +26,11 @@ use crate::{
     },
 };
 
+pub(super) type DownloadHandler = dyn Fn(&webkit2gtk::Download);
+
 #[derive(Default)]
 pub(super) struct Stores {
+    pub(super) download_handler: Option<Rc<DownloadHandler>>,
     default: Option<WebContext>,
     named: HashMap<WebsiteStoreId, Rc<NamedStore>>,
 }
@@ -45,7 +48,11 @@ impl Stores {
             if self.default.is_none() {
                 let directory = program_directory(glib::user_data_dir())?;
                 create_directory(&directory).map_err(host_error)?;
-                self.default = Some(configure(WebContext::new(), &directory)?);
+                self.default = Some(configure(
+                    WebContext::new(),
+                    &directory,
+                    self.download_handler.clone(),
+                )?);
             }
             return Ok(self.default.as_ref().expect("initialized default context"));
         };
@@ -56,7 +63,10 @@ impl Stores {
     fn named(&mut self, id: WebsiteStoreId) -> Result<&Rc<NamedStore>, Kind> {
         let store = match self.named.entry(id) {
             Entry::Occupied(entry) => entry.into_mut(),
-            Entry::Vacant(entry) => entry.insert(Rc::new(NamedStore::open(id)?)),
+            Entry::Vacant(entry) => entry.insert(Rc::new(NamedStore::open(
+                id,
+                self.download_handler.clone(),
+            )?)),
         };
         if store.pending.borrow().is_some() {
             return Err(Kind::Busy);
@@ -110,7 +120,7 @@ impl Stores {
 }
 
 impl NamedStore {
-    fn open(id: WebsiteStoreId) -> Result<Self, Kind> {
+    fn open(id: WebsiteStoreId, handler: Option<Rc<DownloadHandler>>) -> Result<Self, Kind> {
         let relative =
             Path::new("stores").join(format!("{:032x}", u128::from_be_bytes(id.into_bytes())));
         let data = program_directory(glib::user_data_dir())
@@ -145,7 +155,7 @@ impl NamedStore {
         }
         check_writable(&manager)?;
         Ok(Self {
-            context: configure(context, &data).map_err(|_| Kind::Unavailable)?,
+            context: configure(context, &data, handler).map_err(|_| Kind::Unavailable)?,
             pending: RefCell::default(),
             _directory_lock: directory,
         })
@@ -198,7 +208,11 @@ fn create_directory(directory: &Path) -> std::io::Result<()> {
         .create(directory)
 }
 
-fn configure(context: WebContext, directory: &Path) -> Result<WebContext, HostError> {
+fn configure(
+    context: WebContext,
+    directory: &Path,
+    handler: Option<Rc<DownloadHandler>>,
+) -> Result<WebContext, HostError> {
     // WebKit draws its own scrollbars instead of the GTK theme's.
     context.set_use_system_appearance_for_scrollbars(false);
     let cookie_manager = context
@@ -209,6 +223,23 @@ fn configure(context: WebContext, directory: &Path) -> Result<WebContext, HostEr
         .to_str()
         .ok_or_else(|| host_error("WebKitGTK cookie path must be UTF-8"))?;
     cookie_manager.set_persistent_storage(cookie_path, CookiePersistentStorage::Sqlite);
-    context.connect_download_started(|_, download| download.cancel());
+    // SAFETY: These getters read the loaded WebKitGTK version on its GTK thread.
+    let version = unsafe {
+        (
+            ffi::webkit_get_major_version(),
+            ffi::webkit_get_minor_version(),
+        )
+    };
+    context.connect_download_started(move |_, download| match &handler {
+        Some(handler) if version >= (2, 40) => {
+            handler(download);
+            // The first true stops emission. Run after the app but before WebKit's default save.
+            download.connect_decide_destination(|download, _| {
+                download.cancel();
+                true
+            });
+        }
+        _ => download.cancel(),
+    });
     Ok(context)
 }

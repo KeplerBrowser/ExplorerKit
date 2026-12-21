@@ -47,6 +47,7 @@ impl LinuxWebViewOptions {
 pub struct LinuxViewHost<S> {
     webkit: Option<LinuxX11ViewHost>,
     system_user_agent: crate::webview::UserAgent,
+    download_handler: Option<Rc<super::stores::DownloadHandler>>,
     servo: SurfaceHost<S>,
     placement: WebKitPlacement,
     engines: HashMap<WebViewHandle, LinuxWebViewKind>,
@@ -116,6 +117,7 @@ impl<S> LinuxViewHost<S> {
         Self {
             webkit: None,
             system_user_agent: Default::default(),
+            download_handler: None,
             servo: SurfaceHost::new(servo_services, options),
             placement,
             engines: HashMap::new(),
@@ -129,6 +131,18 @@ impl<S> LinuxViewHost<S> {
     /// Servo views keep their own user agent. Invalid values fail at root creation.
     pub fn with_system_user_agent(mut self, value: crate::webview::UserAgent) -> Self {
         self.system_user_agent = value;
+        self
+    }
+
+    /// Receives WebKitGTK downloads on X11 and Wayland. Servo views are unaffected.
+    ///
+    /// See [LinuxX11ViewHost::with_download_handler] for the GTK thread,
+    /// WebKitGTK 2.40 requirement and how to claim a download before cancellation.
+    pub fn with_download_handler(
+        mut self,
+        handler: impl Fn(&webkit2gtk::Download) + 'static,
+    ) -> Self {
+        self.download_handler = Some(Rc::new(handler));
         self
     }
 
@@ -178,6 +192,7 @@ where
                 }
             };
             webkit.system_user_agent = self.system_user_agent.clone();
+            webkit.stores.download_handler = self.download_handler.clone();
             webkit.registrar = self.registrar.clone();
             webkit.x11_destination = self.x11_destination.clone();
             webkit.wayland_destination = self.wayland_destination.clone();
