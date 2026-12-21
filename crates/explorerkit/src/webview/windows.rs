@@ -1,5 +1,6 @@
 //! Standalone WebView2 pages hosted by an app-owned Win32 message loop.
 
+mod accelerators;
 mod composition;
 mod decisions;
 mod evergreen;
@@ -8,6 +9,7 @@ mod native;
 mod observations;
 mod stores;
 
+pub use accelerators::WindowsAcceleratorKey;
 pub use evergreen::{ensure_webview2_runtime, is_webview2_runtime_installed};
 
 use std::{collections::HashMap, num::NonZeroIsize, path::PathBuf, rc::Rc};
@@ -43,6 +45,7 @@ pub struct WindowsWebView2Host {
     parent: Box<ParentResolver>,
     composition: Option<composition::Targets>,
     system_user_agent: super::UserAgent,
+    accelerator_handler: Option<Rc<accelerators::Handler>>,
     download_handler: Option<ICoreWebView2DownloadStartingEventHandler>,
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
@@ -145,6 +148,7 @@ impl WindowsWebView2Host {
             parent: Box::new(parent),
             composition: None,
             system_user_agent: Default::default(),
+            accelerator_handler: None,
             download_handler: None,
             views: HashMap::new(),
             registrar: None,
@@ -161,6 +165,25 @@ impl WindowsWebView2Host {
     /// Attachment fails if the target or composition controller is unavailable.
     pub fn with_composition(mut self) -> Self {
         self.composition = Some(composition::Targets::default());
+        self
+    }
+
+    /// Asks the host on the UI thread whether to consume an initial WebView2
+    /// accelerator keydown in the focused view. Works in both hosting modes.
+    ///
+    /// Return `true` to consume the press, including repeats delivered to that
+    /// controller. Return `false` to leave WebView2's default behavior intact.
+    /// Match all modifiers so a Ctrl binding leaves Ctrl+Alt (including AltGr)
+    /// available for text input.
+    ///
+    /// Decide immediately. Post actions and focus changes to the host's UI
+    /// loop for after the callback returns. Do not reenter Runtime or pump
+    /// messages here. Once focus moves, the new target owns further input.
+    pub fn with_accelerator_handler(
+        mut self,
+        handler: impl Fn(WebViewHandle, WindowsAcceleratorKey) -> bool + 'static,
+    ) -> Self {
+        self.accelerator_handler = Some(Rc::new(handler));
         self
     }
 
@@ -401,6 +424,15 @@ impl Host for WindowsWebView2Host {
         observations
             .install(&core, id, registrar, &decisions)
             .map_err(error)?;
+        if let Some(handler) = &self.accelerator_handler {
+            accelerators::install(
+                presentation.controller(),
+                id,
+                observations.clone(),
+                handler.clone(),
+            )
+            .map_err(error)?;
+        }
         let mounted = MountedPage {
             find,
             decisions,
