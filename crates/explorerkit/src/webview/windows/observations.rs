@@ -1,21 +1,25 @@
-use super::{decisions::Decisions, find, HostEvent, WebViewHandle, WebViewRegistrar};
+#[cfg(feature = "find")]
+use super::find;
+use super::{decisions::Decisions, HostEvent, WebViewHandle, WebViewRegistrar};
 use crate::LoadStatusKind;
 use std::{
     cell::{Cell, RefCell},
-    rc::{Rc, Weak},
+    rc::Rc,
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
 use windows::{core::PWSTR, Win32::Foundation::E_POINTER};
 
 #[derive(Default)]
 pub(super) struct Observations {
-    pub find: Weak<find::Document>,
+    #[cfg(feature = "find")]
+    pub find: std::rc::Weak<find::Document>,
     pub events: Rc<RefCell<Vec<HostEvent>>>,
     pub closed: Cell<bool>,
     pub loading: Cell<Option<u64>>,
 }
 
 impl Observations {
+    #[cfg(feature = "find")]
     fn retire_document(&self) {
         if let Some(find) = self.find.upgrade() {
             find.take();
@@ -35,6 +39,7 @@ impl Observations {
         decisions: Option<&Decisions>,
     ) {
         if !self.closed.replace(true) {
+            #[cfg(feature = "find")]
             self.retire_document();
             if let Some(decisions) = decisions {
                 decisions.retire();
@@ -150,6 +155,7 @@ impl Observations {
                     let mut nav = 0;
                     args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
                     if page.loading.replace(Some(nav)) != Some(nav) {
+                        #[cfg(feature = "find")]
                         if let Some(find) = page.find.upgrade() {
                             if let Some(session) = find.borrow().as_ref() {
                                 drop(session.submit(crate::FindAction::Clear));
@@ -163,23 +169,26 @@ impl Observations {
                 })),
                 &mut token,
             )?;
-            let page = self.clone();
-            // ContentLoading identifies a new top-level document even on a
-            // same-URL reload. Only a commit replaces the session owner.
-            core.add_ContentLoading(
-                &ContentLoadingEventHandler::create(Box::new(move |view, args| {
-                    if let Some(find) = page.find.upgrade() {
-                        find.take();
-                        let mut error = Default::default();
-                        args.ok_or(E_POINTER)?.IsErrorPage(&mut error)?;
-                        if !page.closed.get() && !error.as_bool() {
-                            find.replace(Some(find::session(view.ok_or(E_POINTER)?)));
+            #[cfg(feature = "find")]
+            {
+                let page = self.clone();
+                // ContentLoading identifies a new top-level document even on a
+                // same-URL reload. Only a commit replaces the session owner.
+                core.add_ContentLoading(
+                    &ContentLoadingEventHandler::create(Box::new(move |view, args| {
+                        if let Some(find) = page.find.upgrade() {
+                            find.take();
+                            let mut error = Default::default();
+                            args.ok_or(E_POINTER)?.IsErrorPage(&mut error)?;
+                            if !page.closed.get() && !error.as_bool() {
+                                find.replace(Some(find::session(view.ok_or(E_POINTER)?)));
+                            }
                         }
-                    }
-                    Ok(())
-                })),
-                &mut token,
-            )?;
+                        Ok(())
+                    })),
+                    &mut token,
+                )?;
+            }
             let page = self.clone();
             core.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
@@ -211,6 +220,7 @@ impl Observations {
                             state.reset_pending();
                         }
                         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                            #[cfg(feature = "find")]
                             page.retire_document();
                             if page.loading.take().is_some() {
                                 page.push(HostEvent::LoadStatusChanged {

@@ -43,13 +43,13 @@ use crate::{input::KeyboardEvent, surface::SurfaceHost};
 
 #[cfg(feature = "system-webview")]
 pub(in crate::webview) mod appkit;
-// macOS-only: WebKit's favicon loading delegate is a private interface.
-// Without `private-api` nothing feeds the module, and the shared WebKit core
-// still names its types.
-#[cfg(feature = "system-webview")]
-#[cfg_attr(not(feature = "private-api"), allow(dead_code, unused_imports))]
+#[cfg(all(
+    feature = "system-webview",
+    feature = "favicon",
+    feature = "private-api"
+))]
 pub(in crate::webview) mod favicon;
-#[cfg(feature = "system-webview")]
+#[cfg(all(feature = "system-webview", feature = "find"))]
 mod find;
 #[cfg(feature = "system-webview")]
 mod snapshot;
@@ -280,6 +280,7 @@ struct SystemWebViewState {
     ui_registration: Option<ui_delegate::Registration>,
     #[cfg(test)]
     test_callback_depth: Cell<usize>,
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     icon_registration: Option<favicon::IconRegistration>,
     core: apple::SystemViewState<appkit::SystemView>,
     container: Option<AppKitContainer>,
@@ -294,7 +295,8 @@ impl Drop for SystemWebViewState {
         // delegate goes before the view, and the view before its container.
         drop(self.ui_registration.take());
         drop(self.core.navigation.take());
-        self.icon_registration = None;
+        #[cfg(all(feature = "favicon", feature = "private-api"))]
+        drop(self.icon_registration.take());
         drop(self.core.observation.take());
         drop(self.core.webview.take());
         drop(self.container.take());
@@ -311,6 +313,7 @@ impl SystemWebViewState {
             ui_registration: None,
             #[cfg(test)]
             test_callback_depth: Cell::new(0),
+            #[cfg(all(feature = "favicon", feature = "private-api"))]
             icon_registration: None,
             core: apple::SystemViewState::new(generation),
             container: None,
@@ -489,7 +492,11 @@ impl SystemNewWebView {
         };
         state.ui_registration = Some(ui);
         state.core.navigation = Some(navigation);
-        state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
+        #[cfg(all(feature = "favicon", feature = "private-api"))]
+        {
+            state.icon_registration =
+                favicon::IconRegistration::attach(native.webview(), sink.clone());
+        }
         state.core.observation = Some(observation::Registration::attach(native.webview(), sink));
         state.core.webview = Some(native);
         state.container = Some(container);
@@ -1726,7 +1733,7 @@ where
         }
     }
 
-    #[cfg(feature = "system-webview")]
+    #[cfg(all(feature = "system-webview", feature = "find"))]
     fn find(
         &mut self,
         view: WebViewHandle,
@@ -2055,7 +2062,10 @@ where
     let state = system_state_mut(&mut host.views, webview)?;
     state.ui_registration = Some(ui);
     state.core.navigation = Some(navigation);
-    state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
+    {
+        state.icon_registration = favicon::IconRegistration::attach(native.webview(), sink.clone());
+    }
     state.core.observation = Some(observation::Registration::attach(
         native.webview(),
         sink.clone(),
@@ -2067,12 +2077,16 @@ where
         Err(error) => {
             let ui = state.ui_registration.take();
             let navigation = state.core.navigation.take();
+            #[cfg(all(feature = "favicon", feature = "private-api"))]
             let icon = state.icon_registration.take();
             let observation = state.core.observation.take();
             let native = state.core.webview.take();
             let container = state.container.take();
             sink.invalidate();
-            drop((ui, navigation, icon, observation, native, container));
+            drop((ui, navigation));
+            #[cfg(all(feature = "favicon", feature = "private-api"))]
+            drop(icon);
+            drop((observation, native, container));
             host.reset_system_generation(webview);
             return Err(error);
         }
@@ -2115,6 +2129,13 @@ fn build_system_webview(
         automation::native::configure(&configuration, true);
     }
     let native = appkit::SystemView::new(&container.0, viewport, &configuration)?;
+    #[cfg(all(debug_assertions, not(feature = "private-api")))]
+    {
+        static WARNED: std::sync::Once = std::sync::Once::new();
+        WARNED.call_once(|| {
+            eprintln!("ExplorerKit: built without the `private-api` feature; system web views report no favicons and no popup hint");
+        });
+    }
     if let Some(custom) = custom {
         // SAFETY: The new view is on the main thread, before its queued load.
         unsafe { native.webview().setCustomUserAgent(Some(&custom)) };
@@ -2143,6 +2164,7 @@ fn dispatch_system_command(
         target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
+    #[cfg(feature = "find")]
     if super::find::navigates(command) {
         sink.dismiss_find();
     }
@@ -2567,17 +2589,22 @@ mod tests {
         );
         sink.document_committed();
         sink.drain();
-        let icon = sink.begin_favicon().unwrap();
-        let check = published();
-        sink.complete_favicon(icon, favicon(1));
-        check();
-        sink.drain();
+        #[cfg(all(feature = "favicon", feature = "private-api"))]
+        let icon = {
+            let icon = sink.begin_favicon().unwrap();
+            let check = published();
+            sink.complete_favicon(icon, favicon(1));
+            check();
+            sink.drain();
+            icon
+        };
 
         let old_read = sink.begin_evaluation("stale").unwrap().unwrap();
         sink.document_committed();
         sink.drain();
         let before = wakes.load(Ordering::Relaxed);
         sink.complete_evaluation("stale", old_read, Ok("null".into()));
+        #[cfg(all(feature = "favicon", feature = "private-api"))]
         sink.complete_favicon(icon, favicon(2));
         assert_eq!(wakes.load(Ordering::Relaxed), before);
         sink.invalidate();
@@ -2590,6 +2617,7 @@ mod tests {
             old_read,
             Err(NativeEvaluationError::ProcessTerminated),
         );
+        #[cfg(all(feature = "favicon", feature = "private-api"))]
         sink.complete_favicon(icon, favicon(3));
         assert_eq!(wakes.load(Ordering::Relaxed), before);
         assert!(replacement.drain().is_empty());
@@ -2895,6 +2923,7 @@ mod tests {
         runtime.reload(nested).unwrap();
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     #[test]
     fn staged_child_favicon_callbacks_survive_source_close_and_retire_with_the_child() {
         let (mut runtime, host) = staging_runtime();
@@ -3628,6 +3657,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     fn favicon(marker: u8) -> explorerkit_embedder::FaviconImage {
         explorerkit_embedder::FaviconImage {
             width: 1,
@@ -3637,6 +3667,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     #[test]
     fn current_document_favicon_successes_route_only_to_their_runtime_view() {
         let mut test = EvaluationRuntime::new();
@@ -3685,6 +3716,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     #[test]
     fn favicon_commit_preserves_finalized_events_and_retires_pending_without_clear() {
         for transfer_to_runtime in [false, true] {
@@ -3721,6 +3753,7 @@ mod tests {
         }
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     #[test]
     fn favicon_process_and_lifetime_retirement_reject_late_completions() {
         let mut test = EvaluationRuntime::new();
@@ -3759,6 +3792,7 @@ mod tests {
         );
     }
 
+    #[cfg(all(feature = "favicon", feature = "private-api"))]
     #[test]
     fn favicon_url_and_load_completion_events_do_not_retire_the_document_request() {
         let callbacks = Rc::new(RefCell::new(SystemCallbacks::new(std::sync::Arc::new(
@@ -3782,6 +3816,27 @@ mod tests {
             vec![HostEvent::FaviconChanged {
                 favicon: Some(favicon(1))
             }]
+        );
+    }
+
+    #[test]
+    fn find_on_an_unattached_system_view_respects_build_features() {
+        use crate::{FindAction, FindError};
+        use std::task::{Context, Poll, Waker};
+
+        let mut test = EvaluationRuntime::new();
+        let (view, _) = test.view();
+        let mut request = test.runtime.find(view, FindAction::Next).unwrap();
+        let expected = if cfg!(feature = "find") {
+            FindError::NotReady
+        } else {
+            FindError::Unsupported
+        };
+        assert_eq!(
+            request
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Err(expected))
         );
     }
 

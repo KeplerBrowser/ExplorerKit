@@ -44,7 +44,7 @@ pub(in crate::webview) mod ui_delegate;
 use super::data_store::WebKitDataStore;
 #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
 use super::macos::automation;
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
 use super::macos::favicon;
 use configuration::SystemWebViewContext;
 use javascript::{evaluation_event, NativeEvaluationError};
@@ -106,24 +106,24 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) next_navigation: u64,
     pub(in crate::webview) app_navigations: navigation::AppNavigations,
     pub(in crate::webview) events: VecDeque<HostEvent>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "find"))]
     pub(in crate::webview) find: Option<explorerkit_embedder::find_session::Session>,
     pub(in crate::webview) document_ready: bool,
     pub(in crate::webview) document_navigation_pending: bool,
     pub(in crate::webview) next_request: u64,
     pub(in crate::webview) pending: HashMap<String, u64>,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
     pub(in crate::webview) favicon_request: u64,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
     pub(in crate::webview) favicon_selection: favicon::Selection,
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
     pub(in crate::webview) favicons: Option<favicon::IconState>,
 }
 
 impl SystemCallbackState {
     /// Ends favicon work for the current document. Only macOS loads favicons,
     /// through a private WebKit delegate; see `macos/favicon.rs`.
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
     pub(in crate::webview) fn retire_favicons(&mut self, clear: bool) -> Vec<favicon::Pending> {
         if clear {
             if let Some(favicons) = &mut self.favicons {
@@ -135,7 +135,7 @@ impl SystemCallbackState {
     }
 
     pub(in crate::webview) fn retire_evaluations(&mut self, error: JavaScriptEvaluationErrorKind) {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "find"))]
         {
             self.find = None;
         }
@@ -225,19 +225,19 @@ impl SystemCallbackSink {
     pub(in crate::webview) fn document_committed(&self) {
         #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message document changed");
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         let mut pending = Vec::new();
         self.publish(|state| {
             state.document_ready = true;
             state.document_navigation_pending = false;
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
             {
                 pending = state.retire_favicons(false);
             }
             state.events.push_back(HostEvent::LoadStatusChanged {
                 status: LoadStatusKind::HeadParsed,
             });
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
             if let Some(favicons) = &mut state.favicons {
                 let favicon = favicons.observe(true, true);
                 state
@@ -249,11 +249,11 @@ impl SystemCallbackSink {
             state.retire_evaluations(JavaScriptEvaluationErrorKind::DocumentNotFound);
             true
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         favicon::decline(pending);
     }
 
-    #[cfg(target_os = "macos")]
+    #[cfg(all(target_os = "macos", feature = "find"))]
     pub(in crate::webview) fn dismiss_find(&self) {
         if let Some(find) = self
             .callbacks
@@ -267,7 +267,7 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn load_started(&self) {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "find"))]
         self.dismiss_find();
         self.push(HostEvent::LoadStatusChanged {
             status: LoadStatusKind::Started,
@@ -311,11 +311,11 @@ impl SystemCallbackSink {
         #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message process terminated");
         dialogs::retire(self);
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         let mut pending = Vec::new();
         self.publish(|state| {
             state.document_ready = false;
-            #[cfg(target_os = "macos")]
+            #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
             {
                 pending = state.retire_favicons(true);
             }
@@ -327,7 +327,7 @@ impl SystemCallbackSink {
             state.retire_evaluations(JavaScriptEvaluationErrorKind::InternalError);
             true
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         favicon::decline(pending);
     }
 
@@ -369,7 +369,7 @@ impl SystemCallbackSink {
         token: u64,
         result: Result<String, NativeEvaluationError>,
     ) {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         let mut pending = Vec::new();
         self.publish(|state| {
             // Commit/process retirement removes every old token. Check before any
@@ -383,7 +383,7 @@ impl SystemCallbackSink {
                     | NativeEvaluationError::ViewInvalidated,
                 ) => {
                     state.document_ready = false;
-                    #[cfg(target_os = "macos")]
+                    #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
                     {
                         pending = state.retire_favicons(true);
                     }
@@ -402,7 +402,7 @@ impl SystemCallbackSink {
             }
             true
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         favicon::decline(pending);
     }
 
@@ -411,7 +411,7 @@ impl SystemCallbackSink {
     /// calls the navigation policy delegate. Preserve the departing identity.
     pub(in crate::webview) fn navigation_requested(&self) {
         // Capture silent same-document aliases before policy guards the departing page.
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         self.observe_favicon_history();
         if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
             // Do not infer same-document lineage from a list change between
@@ -426,7 +426,7 @@ impl SystemCallbackSink {
         url: Option<String>,
         navigation: (bool, bool),
     ) {
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         self.observe_favicon_history();
         self.publish(|state| {
             // A nil URL after process termination must not hide queued results.
@@ -486,11 +486,11 @@ impl SystemCallbackSink {
         automation::script_messages::retire(self, "script message view retired");
         dialogs::retire(self);
         let previous = self.callbacks.borrow_mut().views.remove(&self.target);
-        #[cfg(target_os = "macos")]
+        #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         if let Some(mut previous) = previous {
             favicon::decline(previous.favicon_selection.retire());
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(all(target_os = "macos", feature = "favicon", feature = "private-api")))]
         drop(previous);
     }
 

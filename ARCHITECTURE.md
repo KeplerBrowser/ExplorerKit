@@ -121,7 +121,10 @@ accepted design decision first.
    engine's published native interfaces. A feature may ship on the engines
    and platforms that support it, including the compatibility layer. Document
    those limits and return an explicit unavailable error on unsupported paths
-   instead of faking success. Build on Servo's published crates.io release,
+   instead of faking success. The base system web view injects no ExplorerKit
+   JavaScript into ordinary browsing documents. Give each capability that
+   needs such a script its own [Cargo opt-in](docs/reference/crates.md#optional-system-view-scripts).
+   Build on Servo's published crates.io release,
    use Servo's names for Servo concepts, and follow servoshell's embedding
    patterns. Diverge only on purpose, and say why.
 

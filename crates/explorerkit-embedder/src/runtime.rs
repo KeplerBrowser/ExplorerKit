@@ -1192,7 +1192,8 @@ impl<H: Host> Runtime<H> {
     ///
     /// Unknown or closed views and host admission failures return a
     /// [`RuntimeError`] immediately. Unsupported engines, including Servo,
-    /// resolve the request with [`FindError::Unsupported`].
+    /// resolve the request with [`FindError::Unsupported`]. Built-in system
+    /// views require the `explorerkit` crate's `find` feature for Find.
     #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
     pub fn find(
         &mut self,

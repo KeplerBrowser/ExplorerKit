@@ -30,6 +30,7 @@ use crate::{
 };
 
 mod children;
+#[cfg(feature = "find")]
 mod find;
 mod javascript;
 mod stores;
@@ -438,6 +439,7 @@ impl Host for LinuxX11ViewHost {
         command: &WebViewCommand,
     ) -> Result<Vec<HostEvent>, HostError> {
         let view = self.view(webview)?;
+        #[cfg(feature = "find")]
         if super::find::navigates(command) {
             view.evaluations.dismiss_find();
         }
@@ -460,6 +462,7 @@ impl Host for LinuxX11ViewHost {
         Ok(self.view(webview)?.page.is_loading())
     }
 
+    #[cfg(feature = "find")]
     fn find(
         &mut self,
         webview: WebViewHandle,

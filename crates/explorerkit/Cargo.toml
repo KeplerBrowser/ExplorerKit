@@ -39,6 +39,10 @@ default = ["private-api"]
 # no-op. Today that is the macOS system web view's favicons, popup hint and
 # debug-build Web Inspector tools, and `webkit-automation`.
 private-api = []
+# Optional scripts for desktop system views. Neither selects an engine.
+find = ["explorerkit-embedder/find"]
+# The macOS WebKit icon delegate also requires private-api.
+favicon = []
 # The platform's own web view: WebKit on macOS and iOS, WebKitGTK on Linux,
 # WebView2 on Windows. Every dependency below sits in a target-specific
 # table, so a build only gets the ones for its target.

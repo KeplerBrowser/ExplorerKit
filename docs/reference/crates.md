@@ -81,7 +81,7 @@ web view:
 
 | Gated by `private-api` | Without it |
 | --- | --- |
-| The [favicon](macos-system-webview.md#favicons) loading delegate | Views report no favicons |
+| The [favicon](macos-system-webview.md#favicons) loading delegate when `favicon` is enabled | Views report no favicons |
 | The [popup hint](macos-system-webview.md#popups-and-new-windows) from `_wantsPopup` | `wants_popup` is `None`, as on Servo |
 | The Web Inspector's in-page tools in debug builds | Safari's Web Inspector still attaches |
 | [`webkit-automation`](macos-webkit-automation.md), which enables it | Not available |
@@ -107,6 +107,43 @@ you used one of the pair features.
 | `macos-webkit`, `ios-webkit`, `linux-webkit`, `windows-webview2` | `system-webview` |
 | `macos-system-webview`, `linux-system-webview` | `servo` and `system-webview` |
 | `macos-webkit-automation` | `webkit-automation` |
+
+### Optional system view scripts
+
+With or without defaults, `system-webview` alone injects no ExplorerKit
+JavaScript into ordinary browsing documents. This leaves page scripts,
+explicit host evaluation and explicit automation subscriptions unchanged.
+
+To keep the previous desktop behavior, add the features you use to your
+existing `explorerkit` dependency. Keep `servo` if you use both engines.
+For example, an app beside an ExplorerKit checkout can enable both capabilities.
+
+```toml
+[dependencies.explorerkit]
+path = "../ExplorerKit/crates/explorerkit"
+features = ["system-webview", "find", "favicon"]
+```
+
+- [Find in page](capabilities.md#find-in-page) requires `find`. On Linux,
+  this also registers a private document identity script at document start.
+- [macOS WebKit icons](capabilities.md#favicons) require both `favicon` and
+  `private-api`. The latter is on by default. With defaults off, add
+  `private-api` explicitly only if you accept the private interfaces above.
+  Without it, `favicon` has no effect.
+
+Neither opt-in enables the other, an engine or private APIs. For desktop
+Find without private APIs, use this configuration instead.
+
+```toml
+[dependencies.explorerkit]
+path = "../ExplorerKit/crates/explorerkit"
+default-features = false
+features = ["system-webview", "find"]
+```
+
+Cargo combines feature requests for the same package. Check the final
+app with `cargo tree -e features -i explorerkit`. One dependency can
+enable a script for every system view that supports that capability.
 
 ## Where engine integration lives
 

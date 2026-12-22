@@ -22,10 +22,10 @@ your host:
 | `webkit-automation` | System WebKit with opt-in native automation, without Servo |
 | `servo, system-webview` | Both |
 
-The default feature set compiles in no engine: it provides the portable types
-and runtime, not a browser. Its one feature, `private-api`, is what favicons
-and the popup hint below need; see
-[Rust engine features](crates.md#rust-engine-features) for a build without it. WebKit itself comes from macOS. Cargo features add together:
+The default build provides the portable types and runtime without an engine.
+Its one feature, `private-api`, allows the popup hint. Find and favicon
+discovery each require a [separate opt-in](crates.md#optional-system-view-scripts).
+WebKit itself comes from macOS. Cargo features add together:
 another dependency enabling Servo brings it into the same build. Check the
 actual app's dependency graph rather than a workspace build that also selects
 Servo-backed Android or React Native hosts. For the names these features
@@ -138,7 +138,7 @@ and [navigator.userAgent](https://html.spec.whatwg.org/multipage/system-state.ht
 - **Page settings.** Media, audible media included, may play without a user
   gesture. Elements may enter fullscreen. Tab also moves focus to links.
   Swipe gestures do not navigate history; link previews are on. Debug builds
-  let Safari's Web Inspector attach. ExplorerKit injects no script into pages.
+  let Safari's Web Inspector attach. The base system view injects no scripts.
 - **Defaults.** WebKit applies its own defaults for permissions. New windows are denied unless explicitly enabled as described
   below. Downloads are denied: ExplorerKit cancels a navigation that WebKit
   would turn into a download.
@@ -172,7 +172,7 @@ counterpart for the error and crash rows.
 | WebKit callback | Event |
 | --- | --- |
 | `didStartProvisionalNavigation` | `LoadStatusChanged { Started }` |
-| `didCommitNavigation` | `LoadStatusChanged { HeadParsed }`, then the commit's favicon event |
+| `didCommitNavigation` | `LoadStatusChanged { HeadParsed }`, then the commit's favicon event if enabled |
 | `didFinishNavigation` | `LoadStatusChanged { Complete }` |
 | `didFailProvisionalNavigation` | `Error { url, code, message }` |
 | `webViewWebContentProcessDidTerminate` | `Crashed` |
@@ -445,7 +445,7 @@ downloader, animation playback, public candidate list, or app icon cache.
 
 The adapter uses WebKit's private icon-loading delegate alongside ExplorerKit's
 navigation and UI delegates. If the private selector is unavailable, or the
-build leaves out `private-api`, the view continues working and emits no
+build leaves out `favicon` or `private-api`, the view continues working and emits no
 favicon events. See
 [capability limits](capabilities.md#favicons) before depending on this behavior.
 
