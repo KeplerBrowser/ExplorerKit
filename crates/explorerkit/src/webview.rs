@@ -12,6 +12,20 @@ mod find;
 mod user_agent;
 pub use user_agent::UserAgent;
 
+#[cfg(all(
+    feature = "system-webview",
+    any(target_os = "linux", target_os = "windows", target_os = "macos")
+))]
+fn document_loaded(url: String, http_status: Option<u16>) -> Option<crate::HostEvent> {
+    let (scheme, _) = url.split_once(':')?;
+    (scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https")).then_some(
+        crate::HostEvent::DocumentLoaded {
+            url,
+            http_status: http_status.filter(|code| (100..=599).contains(code)),
+        },
+    )
+}
+
 #[cfg(all(feature = "system-webview", target_os = "linux"))]
 /// WebKitGTK child views for app-owned X11 windows.
 /// With `servo` and `system-webview`, the mixed host also offers composited WebKitGTK on Wayland.

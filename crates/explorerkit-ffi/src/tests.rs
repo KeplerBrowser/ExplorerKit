@@ -806,6 +806,13 @@ fn update_wraps_each_event_with_its_view_handle() {
     );
     fixture.state.queue(
         fixture.state.webview(0),
+        HostEvent::DocumentLoaded {
+            url: "https://example.com/".into(),
+            http_status: None,
+        },
+    );
+    fixture.state.queue(
+        fixture.state.webview(0),
         HostEvent::Error {
             url: None,
             code: -1,

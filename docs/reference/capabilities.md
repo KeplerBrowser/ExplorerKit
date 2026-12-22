@@ -56,6 +56,20 @@ native Rust, but its React Native wiring is incomplete and not supported.
 
 ## Details by capability
 
+### Finished documents
+
+[DocumentLoaded](../concepts/controller.md#finished-documents-in-rust) is a Rust
+event. Each supported view reports a confirmed document once. A stopped,
+superseded or failed load, an engine error page and a subframe produce no event.
+
+| Desktop system view | What the host can observe |
+| --- | --- |
+| macOS WKWebView | Finished documents, including site-provided 404 pages. HTTP status requires macOS 27 or later and a matching main-frame navigation response. Otherwise the status is `None`. |
+| Linux WebKitGTK on X11 and native Wayland | Finished documents with a main resource and HTTP response, including site-provided 404 pages. |
+| Windows WebView2 in child HWND and composition modes | A non-error document with a matching successful navigation. WebView2 can report the same unsuccessful result for a finished 404 and a cancelled 404. Both are omitted. Status is optional on runtimes without the HTTP status interface. |
+
+Servo and iOS do not emit this event. The C and Android event bridges omit it.
+
 ### Find in page
 
 Desktop Rust apps can [search the current document](../concepts/runtime.md#find-text-in-the-current-document)

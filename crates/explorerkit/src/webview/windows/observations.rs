@@ -7,7 +7,15 @@ use std::{
     rc::Rc,
 };
 use webview2_com::{Microsoft::Web::WebView2::Win32::*, *};
-use windows::{core::PWSTR, Win32::Foundation::E_POINTER};
+use windows::{
+    core::{Interface, PWSTR},
+    Win32::Foundation::E_POINTER,
+};
+
+pub(super) enum DocumentLoad {
+    Started(String),
+    Committed(String),
+}
 
 #[derive(Default)]
 pub(super) struct Observations {
@@ -16,9 +24,59 @@ pub(super) struct Observations {
     pub events: Rc<RefCell<Vec<HostEvent>>>,
     pub closed: Cell<bool>,
     pub loading: Cell<Option<u64>>,
+    pub document: Cell<Option<DocumentLoad>>,
 }
 
 impl Observations {
+    fn start(&self, nav: u64, redirected: bool, url: Option<String>) {
+        if redirected && self.loading.get() != Some(nav) {
+            return;
+        }
+        let fresh = self.loading.replace(Some(nav)) != Some(nav);
+        // A redirect updates the URL for this navigation. It must not
+        // revive a candidate cleared by a host stop.
+        if fresh || self.document.take().is_some() {
+            self.document.set(url.map(DocumentLoad::Started));
+        }
+        if fresh {
+            #[cfg(feature = "find")]
+            if let Some(find) = self.find.upgrade() {
+                if let Some(session) = find.borrow().as_ref() {
+                    drop(session.submit(crate::FindAction::Clear));
+                }
+            }
+            self.push(HostEvent::LoadStatusChanged {
+                status: LoadStatusKind::Started,
+            });
+        }
+    }
+
+    fn commit(&self, nav: u64, error_page: bool) {
+        if self.loading.get() != Some(nav) {
+            return;
+        }
+        if let (false, Some(DocumentLoad::Started(url))) = (error_page, self.document.take()) {
+            self.document.set(Some(DocumentLoad::Committed(url)));
+        }
+    }
+
+    fn complete(&self, nav: u64, success: bool, http_status: Option<u16>) {
+        if self.loading.get() != Some(nav) {
+            return;
+        }
+        self.loading.set(None);
+        // WebView2 reports the same status for a stopped 404 and a finished
+        // one. Only an explicit success can confirm a document.
+        if let (true, Some(DocumentLoad::Committed(url))) = (success, self.document.take()) {
+            if let Some(event) = super::super::document_loaded(url, http_status) {
+                self.push(event);
+            }
+        }
+        self.push(HostEvent::LoadStatusChanged {
+            status: LoadStatusKind::Complete,
+        });
+    }
+
     #[cfg(feature = "find")]
     fn retire_document(&self) {
         if let Some(find) = self.find.upgrade() {
@@ -39,6 +97,7 @@ impl Observations {
         decisions: Option<&Decisions>,
     ) {
         if !self.closed.replace(true) {
+            self.document.take();
             #[cfg(feature = "find")]
             self.retire_document();
             if let Some(decisions) = decisions {
@@ -152,54 +211,57 @@ impl Observations {
             let page = self.clone();
             core.add_NavigationStarting(
                 &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(E_POINTER)?;
                     let mut nav = 0;
-                    args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
-                    if page.loading.replace(Some(nav)) != Some(nav) {
-                        #[cfg(feature = "find")]
-                        if let Some(find) = page.find.upgrade() {
-                            if let Some(session) = find.borrow().as_ref() {
-                                drop(session.submit(crate::FindAction::Clear));
-                            }
+                    args.NavigationId(&mut nav)?;
+                    let mut redirected = Default::default();
+                    args.IsRedirected(&mut redirected)?;
+                    let mut uri = PWSTR::null();
+                    let url = args.Uri(&mut uri).ok().map(|_| take_pwstr(uri));
+                    page.start(nav, redirected.as_bool(), url);
+                    Ok(())
+                })),
+                &mut token,
+            )?;
+            let page = self.clone();
+            // ContentLoading identifies a new top-level document even on a
+            // same-URL reload. Only a commit replaces the session owner.
+            core.add_ContentLoading(
+                &ContentLoadingEventHandler::create(Box::new(move |_view, args| {
+                    let args = args.ok_or(E_POINTER)?;
+                    let mut error = Default::default();
+                    args.IsErrorPage(&mut error)?;
+                    let mut nav = 0;
+                    args.NavigationId(&mut nav)?;
+                    page.commit(nav, error.as_bool());
+                    #[cfg(feature = "find")]
+                    if let Some(find) = page.find.upgrade() {
+                        find.take();
+                        if !page.closed.get() && !error.as_bool() {
+                            find.replace(Some(find::session(_view.ok_or(E_POINTER)?)));
                         }
-                        page.push(HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Started,
-                        });
                     }
                     Ok(())
                 })),
                 &mut token,
             )?;
-            #[cfg(feature = "find")]
-            {
-                let page = self.clone();
-                // ContentLoading identifies a new top-level document even on a
-                // same-URL reload. Only a commit replaces the session owner.
-                core.add_ContentLoading(
-                    &ContentLoadingEventHandler::create(Box::new(move |view, args| {
-                        if let Some(find) = page.find.upgrade() {
-                            find.take();
-                            let mut error = Default::default();
-                            args.ok_or(E_POINTER)?.IsErrorPage(&mut error)?;
-                            if !page.closed.get() && !error.as_bool() {
-                                find.replace(Some(find::session(view.ok_or(E_POINTER)?)));
-                            }
-                        }
-                        Ok(())
-                    })),
-                    &mut token,
-                )?;
-            }
             let page = self.clone();
             core.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+                    let args = args.ok_or(E_POINTER)?;
                     let mut nav = 0;
-                    args.ok_or(E_POINTER)?.NavigationId(&mut nav)?;
-                    if page.loading.get() == Some(nav) {
-                        page.loading.set(None);
-                        page.push(HostEvent::LoadStatusChanged {
-                            status: LoadStatusKind::Complete,
+                    args.NavigationId(&mut nav)?;
+                    let mut success = Default::default();
+                    let success = args.IsSuccess(&mut success).is_ok() && success.as_bool();
+                    let status = args
+                        .cast::<ICoreWebView2NavigationCompletedEventArgs2>()
+                        .ok()
+                        .and_then(|args| {
+                            let mut code = 0;
+                            args.HttpStatusCode(&mut code).ok()?;
+                            u16::try_from(code).ok()
                         });
-                    }
+                    page.complete(nav, success, status);
                     Ok(())
                 })),
                 &mut token,
@@ -220,6 +282,7 @@ impl Observations {
                             state.reset_pending();
                         }
                         if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED {
+                            page.document.take();
                             #[cfg(feature = "find")]
                             page.retire_document();
                             if page.loading.take().is_some() {
@@ -244,5 +307,63 @@ impl Observations {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_live_navigation_can_finish_the_redirected_document() {
+        let page = Observations::default();
+        let url = "https://example.test/land";
+        page.start(1, false, Some(url.into()));
+        page.commit(1, false);
+        page.start(2, false, Some("https://example.test/slow".into()));
+        page.start(2, true, Some(url.into()));
+        page.commit(2, false);
+        page.start(1, true, Some("https://example.test/stale".into()));
+        page.complete(1, true, Some(201));
+        page.complete(2, true, Some(200));
+        page.complete(2, true, Some(200));
+        let started = HostEvent::LoadStatusChanged {
+            status: LoadStatusKind::Started,
+        };
+        assert_eq!(
+            page.events.take(),
+            [
+                started.clone(),
+                started,
+                HostEvent::DocumentLoaded {
+                    url: url.into(),
+                    http_status: Some(200)
+                },
+                HostEvent::LoadStatusChanged {
+                    status: LoadStatusKind::Complete
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn ambiguous_404s_and_error_pages_only_end_progress() {
+        for (error_page, success) in [(false, false), (true, true)] {
+            let page = Observations::default();
+            page.start(1, false, Some("https://example.test/".into()));
+            page.commit(1, error_page);
+            page.complete(1, success, Some(404));
+            assert_eq!(
+                page.events.take(),
+                [
+                    HostEvent::LoadStatusChanged {
+                        status: LoadStatusKind::Started
+                    },
+                    HostEvent::LoadStatusChanged {
+                        status: LoadStatusKind::Complete
+                    },
+                ]
+            );
+        }
     }
 }

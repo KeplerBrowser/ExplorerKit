@@ -27,6 +27,82 @@ use objc2_web_kit::{
 
 use super::{HistorySnapshot, HostError, SystemCallbackSink, WKWebView};
 
+#[cfg(target_os = "macos")]
+pub(super) struct DocumentLoad {
+    // Keep the native object alive. A later navigation can reuse the same URL.
+    navigation: Retained<NSObject>,
+    committed_url: Option<String>,
+    http_status: Option<u16>,
+}
+
+#[cfg(target_os = "macos")]
+impl SystemCallbackSink {
+    fn start_document(&self, navigation: Option<&NSObject>) {
+        use objc2::Message;
+        if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
+            state.document_load = navigation.map(|navigation| DocumentLoad {
+                navigation: navigation.retain(),
+                committed_url: None,
+                http_status: None,
+            });
+        }
+    }
+
+    fn update_document(&self, navigation: &NSObject, update: impl FnOnce(&mut DocumentLoad)) {
+        let mut registry = self.callbacks.borrow_mut();
+        if let Some(document) = registry
+            .views
+            .get_mut(&self.target)
+            .and_then(|state| state.document_load.as_mut())
+            .filter(|load| std::ptr::eq(&*load.navigation, navigation))
+        {
+            update(document);
+        }
+    }
+
+    fn document_response(&self, response: &WKNavigationResponse) {
+        // SAFETY: WebKit lends the response on the main thread. macOS 27
+        // added the nullable mainFrameNavigation property. Older versions
+        // cannot associate a response with a specific navigation.
+        if !unsafe { response.isForMainFrame() }
+            || !response.respondsToSelector(sel!(mainFrameNavigation))
+        {
+            return;
+        }
+        let navigation: Option<Retained<WKNavigation>> =
+            unsafe { msg_send![response, mainFrameNavigation] };
+        let Some(navigation) = navigation else { return };
+        let status = unsafe { response.response() }
+            .downcast::<objc2_foundation::NSHTTPURLResponse>()
+            .ok()
+            .and_then(|response| u16::try_from(response.statusCode()).ok());
+        self.update_document(&navigation, |load| load.http_status = status);
+    }
+
+    fn end_document(&self, navigation: Option<&NSObject>, finished: bool) {
+        let Some(navigation) = navigation else { return };
+        self.publish(|state| {
+            let Some(load) = state
+                .document_load
+                .take_if(|load| std::ptr::eq(&*load.navigation, navigation))
+            else {
+                return false;
+            };
+            if !finished {
+                return false;
+            }
+            let Some(event) = load
+                .committed_url
+                .and_then(|url| super::super::document_loaded(url, load.http_status))
+            else {
+                return false;
+            };
+            state.events.push_back(event);
+            true
+        });
+    }
+}
+
 pub(in crate::webview) struct NavigationState {
     sink: SystemCallbackSink,
     // WebKit can retain delegates; this object never owns the view.
@@ -104,6 +180,8 @@ define_class!(
             let _callback = self.enter();
             // SAFETY: WebKit lends the response for this callback.
             let policy = if unsafe { response.canShowMIMEType() } {
+                #[cfg(target_os = "macos")]
+                self.ivars().sink.document_response(response);
                 WKNavigationResponsePolicy::Allow
             } else {
                 // A response WebKit cannot show would become a download.
@@ -116,6 +194,8 @@ define_class!(
         fn started(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
+            #[cfg(target_os = "macos")]
+            sink.start_document(_navigation.map(|navigation| &**navigation));
             sink.load_started();
             sink.history_observed(history(view));
         }
@@ -125,6 +205,15 @@ define_class!(
             let _callback = self.enter();
             let sink = &self.ivars().sink;
             app_navigation_ended(sink, navigation.map(|navigation| &**navigation));
+            #[cfg(target_os = "macos")]
+            if let Some(navigation) = navigation {
+                // SAFETY: Capture the view URL at this main-frame commit,
+                // before a later navigation or a same-document URL change.
+                let url = unsafe { view.URL() }
+                    .and_then(|url| url.absoluteString())
+                    .map(|url| url.to_string());
+                sink.update_document(navigation, |load| load.committed_url = url);
+            }
             sink.document_committed();
             sink.history_observed(history(view));
         }
@@ -133,6 +222,8 @@ define_class!(
         fn finished(&self, view: &WKWebView, _navigation: Option<&WKNavigation>) {
             let _callback = self.enter();
             let sink = &self.ivars().sink;
+            #[cfg(target_os = "macos")]
+            sink.end_document(_navigation.map(|navigation| &**navigation), true);
             sink.load_completed();
             sink.history_observed(history(view));
         }
@@ -147,6 +238,8 @@ define_class!(
             let _callback = self.enter();
             let sink = &self.ivars().sink;
             app_navigation_ended(sink, navigation.map(|navigation| &**navigation));
+            #[cfg(target_os = "macos")]
+            sink.end_document(navigation.map(|navigation| &**navigation), false);
             if let Some((url, code, message)) = load_error(error) {
                 sink.load_failed(url, code, message);
             }
@@ -156,6 +249,8 @@ define_class!(
         #[unsafe(method(webView:didFailNavigation:withError:))]
         fn failed(&self, view: &WKWebView, _navigation: Option<&WKNavigation>, _error: &NSError) {
             let _callback = self.enter();
+            #[cfg(target_os = "macos")]
+            self.ivars().sink.end_document(_navigation.map(|navigation| &**navigation), false);
             self.ivars().sink.history_observed(history(view));
         }
 
@@ -372,6 +467,10 @@ pub(in crate::webview) fn retire(sink: &SystemCallbackSink, allow: bool) {
             return;
         };
         state.app_navigations.clear();
+        #[cfg(target_os = "macos")]
+        {
+            state.document_load = None;
+        }
         let prompts = &mut state.prompts;
         let decisions: Vec<_> = state
             .navigation_decisions
@@ -550,6 +649,59 @@ mod tests {
 
     const ALLOW: isize = WKNavigationActionPolicy::Allow.0;
     const CANCEL: isize = WKNavigationActionPolicy::Cancel.0;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_same_url_replacement_owns_its_status_and_finishes_once() {
+        let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
+        let url = "https://example.test/land";
+        let [old, new] = [(); 2].map(|_| NSObject::new());
+        for navigation in [&old, &new] {
+            sink.start_document(Some(navigation));
+            sink.update_document(navigation, |load| load.committed_url = Some(url.into()));
+        }
+        sink.update_document(&new, |load| load.http_status = Some(404));
+        sink.update_document(&old, |load| load.http_status = Some(200));
+        sink.end_document(Some(&old), false);
+        sink.end_document(Some(&old), true);
+        sink.end_document(Some(&new), true);
+        sink.end_document(Some(&new), true);
+        assert_eq!(
+            sink.drain(),
+            [HostEvent::DocumentLoaded {
+                url: url.into(),
+                http_status: Some(404)
+            }]
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_failure_discards_the_commit_and_the_next_load_needs_no_status() {
+        let sink = SystemCallbackSink::register_raw(registry(), 1, 1);
+        let failed = NSObject::new();
+        sink.start_document(Some(&failed));
+        sink.update_document(&failed, |load| {
+            load.committed_url = Some("https://example.test/failed".into());
+            load.http_status = Some(200);
+        });
+        sink.end_document(Some(&failed), false);
+        sink.end_document(Some(&failed), true);
+
+        let next = NSObject::new();
+        sink.start_document(Some(&next));
+        sink.update_document(&next, |load| {
+            load.committed_url = Some("https://example.test/".into())
+        });
+        sink.end_document(Some(&next), true);
+        assert_eq!(
+            sink.drain(),
+            [HostEvent::DocumentLoaded {
+                url: "https://example.test/".into(),
+                http_status: None
+            }]
+        );
+    }
 
     #[test]
     fn the_apps_answer_is_given_to_webkit_once() {

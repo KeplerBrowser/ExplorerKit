@@ -29,6 +29,7 @@ fn event_name(event: &HostEvent) -> &'static str {
         HostEvent::FaviconChanged { .. } => "faviconChanged",
         HostEvent::StatusTextChanged { .. } => "statusTextChanged",
         HostEvent::LoadStatusChanged { .. } => "loadStatusChanged",
+        HostEvent::DocumentLoaded { .. } => "documentLoaded",
         HostEvent::HistoryChanged { .. } => "historyChanged",
         HostEvent::NavigationStateChanged { .. } => "navigationStateChanged",
         HostEvent::Closed => "closed",
@@ -133,6 +134,10 @@ fn write_payload(output: &mut String, event: &HostEvent) {
         }
         HostEvent::LoadStatusChanged { status } => {
             write_string_field(output, &mut first, "status", status.as_str());
+        }
+        HostEvent::DocumentLoaded { url, http_status } => {
+            write_string_field(output, &mut first, "url", url);
+            write_optional_u32_field(output, &mut first, "httpStatus", http_status.map(u32::from));
         }
         HostEvent::HistoryChanged {
             entries,

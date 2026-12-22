@@ -105,6 +105,8 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) navigation_decisions: HashMap<String, navigation::Decision>,
     pub(in crate::webview) next_navigation: u64,
     pub(in crate::webview) app_navigations: navigation::AppNavigations,
+    #[cfg(target_os = "macos")]
+    document_load: Option<navigation::DocumentLoad>,
     pub(in crate::webview) events: VecDeque<HostEvent>,
     #[cfg(all(target_os = "macos", feature = "find"))]
     pub(in crate::webview) find: Option<explorerkit_embedder::find_session::Session>,
@@ -858,6 +860,10 @@ pub(in crate::webview) fn apply_system_command(
         WebViewCommand::StopLoading => {
             MainThreadMarker::new()
                 .ok_or_else(|| HostError::new("system WebView must stop on the main thread"))?;
+            #[cfg(target_os = "macos")]
+            if let Some(state) = sink.callbacks.borrow_mut().views.get_mut(&sink.target) {
+                state.document_load = None;
+            }
             // SAFETY: ExplorerKit retains this WKWebView and its delegates on the main thread.
             unsafe { native.webview().stopLoading() };
             None

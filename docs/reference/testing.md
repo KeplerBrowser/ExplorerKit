@@ -8,6 +8,28 @@ When you run a manual check, write down what you ran in the pull request: the
 platform, the device or OS version, and the test page URL. A manual check that
 was not run should be reported as "not run", not skipped silently.
 
+## Desktop document events
+
+After a change to native load callbacks, event queues or bridge filters,
+check [finished documents](capabilities.md#finished-documents) through
+`Runtime::drain_events`. Use an HTTP server on loopback. Record requests and
+have the test page report when it loads. Run on WKWebView, WebKitGTK on X11
+and native Wayland, and WebView2 with both presentation modes.
+
+- Redirect two views to the same URL. Return 200 to one and 404 to the other.
+  Check each original handle, final URL and supported status. Include a subframe.
+- Hold the response before headers and then hold an image after commit in a
+  separate load. Stop each load. Repeat the second case with `window.stop()`
+  in the test page. In the control, call Forward with no forward history,
+  release the image and check that the document still finishes.
+- Replace a stalled page by command and by a link to the same URL. Check that
+  only the winner produces a document event. Finish two loads before draining
+  the queue and check both snapshots in order.
+- Refuse a connection and truncate a response after commit. Check that neither
+  the failure nor a generated error page produces a document event.
+- Verify that Servo still reports load progress without a document event and
+  that existing language bridges omit the new variant.
+
 ## Windows WebView2 page
 
 On native Windows with WebView2 installed, run this test after changing the
