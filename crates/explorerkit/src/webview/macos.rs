@@ -53,6 +53,12 @@ pub(in crate::webview) mod favicon;
 mod find;
 #[cfg(all(feature = "system-webview", feature = "password-autofill"))]
 pub(in crate::webview) mod password_autofill;
+#[cfg(all(
+    feature = "system-webview",
+    feature = "password-save",
+    feature = "private-api"
+))]
+pub(in crate::webview) mod password_save;
 #[cfg(feature = "system-webview")]
 mod snapshot;
 
@@ -1363,6 +1369,12 @@ where
                 ))
             })?;
             native.set_visible(false);
+            #[cfg(all(feature = "password-save", feature = "private-api"))]
+            SystemCallbackSink {
+                target: (webview.raw(), state.core.generation),
+                callbacks: self.callbacks.clone(),
+            }
+            .disable_password_save();
             #[cfg(feature = "password-autofill")]
             SystemCallbackSink {
                 target: (webview.raw(), state.core.generation),
@@ -1739,6 +1751,49 @@ where
         {
             Err(system_not_compiled())
         }
+    }
+
+    #[cfg(all(
+        feature = "system-webview",
+        feature = "password-save",
+        feature = "private-api"
+    ))]
+    fn set_password_save_delegate(
+        &mut self,
+        view: WebViewHandle,
+        delegate: Option<Rc<dyn crate::PasswordSaveDelegate>>,
+    ) -> Result<(), crate::PasswordSaveError> {
+        use crate::PasswordSaveError as Error;
+        if self
+            .view_is_servo(view)
+            .map_err(|_| Error::UnknownWebView)?
+            || NSProcessInfo::processInfo()
+                .operatingSystemVersion()
+                .majorVersion
+                < 27
+        {
+            return Err(Error::Unsupported);
+        }
+        let state = system_state_mut(&mut self.views, view).map_err(|_| Error::UnknownWebView)?;
+        let sink = SystemCallbackSink {
+            target: (view.raw(), state.core.generation),
+            callbacks: self.callbacks.clone(),
+        };
+        let Some(delegate) = delegate else {
+            sink.disable_password_save();
+            return Ok(());
+        };
+        #[cfg(feature = "webkit-automation")]
+        if automation::eligible(&sink) {
+            return Err(Error::Unsupported);
+        }
+        let native = state
+            .core
+            .webview
+            .as_ref()
+            .filter(|_| state.core.viewport.is_some())
+            .ok_or(Error::NotReady)?;
+        password_save::enable(&sink, view, &native.webview(), delegate)
     }
 
     #[cfg(all(feature = "system-webview", feature = "password-autofill"))]
@@ -2224,6 +2279,8 @@ fn collect_system_updates(
         target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
+    #[cfg(all(feature = "password-save", feature = "private-api"))]
+    sink.deliver_review();
     Ok(state.core.collect_updates(&sink))
 }
 

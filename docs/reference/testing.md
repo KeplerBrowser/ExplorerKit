@@ -120,6 +120,28 @@ destinations, synchronous replacement and view retirement.
 The mixed build checks Servo rejection and WebKit automation eligibility
 without opening an automation connection.
 
+## macOS password save offers
+
+Rerun these checks after changes to submission handling, lifetime, automation
+eligibility or WebKit. The hidden native fixture checks per-view registration,
+a competing native client, opt-out, detach and unsupported hosts.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview,password-save --test macos-system-configuration -- --password-save
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-save --test macos-system-configuration -- --password-save
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features servo,system-webview,password-save,password-autofill,find,favicon,webkit-automation --test macos-system-configuration -- --password-save
+```
+
+For submission changes also exercise a disposable loopback HTTPS login in
+an isolated view with synthetic data and a test-only trust pin. Check one
+normal POST for each allowed navigation, none for denial and no credential
+contents in events or output. Check the exact origin and view, confirmation,
+dismissal and unchanged comparison after navigation. Include a result page
+with an iframe, a duplicate field removed during submit, a registration form,
+a scripted submission and an HTTP error. Hold a review across navigation,
+opt-out, detach and destruction. Verify that neither comparison nor
+confirmation can succeed afterward.
+
 ## Desktop Find
 
 Run the request and session tests when changing Find ordering or view lifetime.

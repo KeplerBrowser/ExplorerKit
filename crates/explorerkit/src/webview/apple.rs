@@ -112,6 +112,12 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) find: Option<explorerkit_embedder::find_session::Session>,
     #[cfg(all(target_os = "macos", feature = "password-autofill"))]
     pub(in crate::webview) password_autofill: Option<super::macos::password_autofill::Session>,
+    #[cfg(all(
+        target_os = "macos",
+        feature = "password-save",
+        feature = "private-api"
+    ))]
+    pub(in crate::webview) password_save: Option<super::macos::password_save::Session>,
     pub(in crate::webview) document_ready: bool,
     pub(in crate::webview) document_navigation_pending: bool,
     pub(in crate::webview) next_request: u64,
@@ -315,6 +321,12 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn process_terminated(&self) {
+        #[cfg(all(
+            target_os = "macos",
+            feature = "password-save",
+            feature = "private-api"
+        ))]
+        self.disable_password_save();
         #[cfg(all(target_os = "macos", feature = "password-autofill"))]
         self.retire_password_autofill();
         navigation::retire(self, true);
@@ -420,6 +432,24 @@ impl SystemCallbackSink {
     /// goBack/goForward may update currentItem synchronously, before WebKit
     /// calls the navigation policy delegate. Preserve the departing identity.
     pub(in crate::webview) fn navigation_requested(&self) {
+        #[cfg(all(
+            target_os = "macos",
+            feature = "password-save",
+            feature = "private-api"
+        ))]
+        if let Some(session) = self
+            .callbacks
+            .borrow_mut()
+            .views
+            .get_mut(&self.target)
+            .and_then(|s| s.password_save.as_mut())
+        {
+            session.reset();
+        }
+        self.frame_navigation_requested();
+    }
+
+    fn frame_navigation_requested(&self) {
         #[cfg(all(target_os = "macos", feature = "password-autofill"))]
         self.retire_password_autofill();
         // Capture silent same-document aliases before policy guards the departing page.
@@ -443,6 +473,14 @@ impl SystemCallbackSink {
         self.publish(|state| {
             // A nil URL after process termination must not hide queued results.
             if let Some(url) = url {
+                #[cfg(all(
+                    target_os = "macos",
+                    feature = "password-save",
+                    feature = "private-api"
+                ))]
+                if let Some(session) = state.password_save.as_mut() {
+                    session.location_changed(&url);
+                }
                 state.observed_url = Some(url);
             }
             state.observed_navigation_state = Some(navigation);
@@ -493,6 +531,12 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn invalidate(&self) {
+        #[cfg(all(
+            target_os = "macos",
+            feature = "password-save",
+            feature = "private-api"
+        ))]
+        self.disable_password_save();
         #[cfg(all(target_os = "macos", feature = "password-autofill"))]
         self.retire_password_autofill();
         navigation::retire(self, false);

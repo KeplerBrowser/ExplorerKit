@@ -39,6 +39,8 @@ use raw_window_handle::{
 
 #[path = "password_autofill.rs"]
 mod password_autofill;
+#[path = "password_save.rs"]
+mod password_save;
 
 struct Parent(Retained<NSView>);
 
@@ -1284,6 +1286,11 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
         window
     };
     let parent = window.contentView().unwrap();
+    if std::env::args().any(|arg| arg == "--password-save") {
+        password_save::run(store, parent);
+        window.close();
+        return;
+    }
     if std::env::args().any(|arg| arg == "--password-autofill") {
         password_autofill::run(store, parent);
         window.close();
@@ -1505,7 +1512,12 @@ pub(super) fn run(mtm: MainThreadMarker) {
         }
     }
     assert!(status.success(), "WebKit configuration fixture failed");
-    if !std::env::args().any(|arg| matches!(arg.as_str(), "--user-agent" | "--password-autofill")) {
+    if !std::env::args().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--user-agent" | "--password-autofill" | "--password-save"
+        )
+    }) {
         println!("WebKit inactive scheduling passed");
     }
 }

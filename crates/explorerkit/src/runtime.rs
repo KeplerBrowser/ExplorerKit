@@ -6,6 +6,7 @@ pub use explorerkit_embedder::{
     PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
     PasswordAutofillWriteError,
 };
+pub use explorerkit_embedder::{PasswordSaveDelegate, PasswordSaveError, PasswordSaveRequest};
 
 pub use explorerkit_embedder::{
     NewWebViewDecision, NewWebViewRequest, Runtime, RuntimeError, RuntimeError as ExplorerKitError,

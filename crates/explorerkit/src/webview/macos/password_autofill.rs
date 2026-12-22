@@ -334,7 +334,11 @@ pub(super) fn request(
                 &NSString::from_str(NAME),
             );
         view.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-            &NSString::from_str(include_str!("password_autofill.js")),
+            &NSString::from_str(concat!(
+                "\"use strict\";\n",
+                include_str!("login_form.js"),
+                include_str!("password_autofill.js")
+            )),
             None,
             None,
             &op.world,

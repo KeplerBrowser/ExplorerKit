@@ -78,6 +78,16 @@ This uses public WebKit APIs. Other platforms, older systems, builds without the
 Servo views and views enabled for WebKit automation return
 `PasswordAutofillError::Unsupported`. The app's deployment target stays unchanged.
 
+### Password save offers
+
+Native Rust apps can enable [automatic offers for review](macos-system-webview.md#password-save-offers)
+on individual macOS 27+ system WebKit views with `system-webview`,
+`password-save` and [`private-api`](crates.md#optional-system-view-scripts).
+This is independent of password autofill. WebKit on macOS 27.0.1 required
+a private input delegate for delivery of its public submission callback.
+Private interfaces can change. Older systems, other engines, automation
+views and missing features return `PasswordSaveError::Unsupported`.
+
 ### Find in page
 
 Desktop Rust apps can [search the current document](../concepts/runtime.md#find-text-in-the-current-document)

@@ -19,8 +19,9 @@ fn main() {
     let main_thread =
         MainThreadMarker::new().expect("native configuration test runs on main thread");
     autoreleasepool(|_| {
-        let password_autofill = std::env::args().any(|arg| arg == "--password-autofill");
-        if password_autofill || std::env::args().any(|arg| arg == "--user-agent") {
+        let password_test = std::env::args()
+            .any(|arg| matches!(arg.as_str(), "--password-autofill" | "--password-save"));
+        if password_test || std::env::args().any(|arg| arg == "--user-agent") {
             use cocoa::appkit::{NSApp, NSApplication, NSApplicationActivationPolicyProhibited};
             // SAFETY: The focused test keeps the app inactive on its main thread.
             unsafe { NSApp().setActivationPolicy_(NSApplicationActivationPolicyProhibited) };
@@ -30,7 +31,7 @@ fn main() {
             scheduling::run_child(main_thread, &args.next().expect("fixture store identifier"));
             return;
         }
-        if password_autofill {
+        if password_test {
             scheduling::run(main_thread);
             return;
         }

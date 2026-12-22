@@ -13,7 +13,9 @@ use std::sync::{Arc, Mutex, Weak};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::{FindAction, FindError, FindRequest};
-use crate::{PasswordAutofillError, PasswordAutofillFuture};
+use crate::{
+    PasswordAutofillError, PasswordAutofillFuture, PasswordSaveDelegate, PasswordSaveError,
+};
 
 use crate::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
@@ -331,6 +333,15 @@ pub trait Host {
     ) -> Result<PasswordAutofillFuture, HostError> {
         let unsupported = Err(PasswordAutofillError::Unsupported);
         Ok(Box::pin(std::future::ready(unsupported)))
+    }
+
+    /// Enable or remove the trusted password manager on a single attached view.
+    fn set_password_save_delegate(
+        &mut self,
+        _view: WebViewHandle,
+        _delegate: Option<Rc<dyn PasswordSaveDelegate>>,
+    ) -> Result<(), PasswordSaveError> {
+        Err(PasswordSaveError::Unsupported)
     }
 
     /// Reports the native store's sharing scope without creating a store.
@@ -1235,6 +1246,25 @@ impl<H: Host> Runtime<H> {
     ) -> Result<PasswordAutofillFuture, RuntimeError> {
         self.webview_state(view, |_| ())?;
         self.call_host(|host| host.request_password_autofill(view))
+    }
+
+    /// Opt one view into password save offers for the user's current profile.
+    /// Pass `None` to opt out. Replacing or removing the delegate invalidates
+    /// outstanding reviews. Do so before changing profiles or locking the vault.
+    /// New views start disabled. Detaching also disables offers.
+    ///
+    /// Use only for a trusted password manager with the user's permission.
+    /// Offers arrive during [`Self::perform_all_updates`] outside ordinary events.
+    /// The built-in host requires macOS 27+, `system-webview`, `password-save`
+    /// and `private-api`. Servo and automation views are unsupported.
+    pub fn set_password_save_delegate(
+        &mut self,
+        view: WebViewHandle,
+        delegate: Option<Rc<dyn PasswordSaveDelegate>>,
+    ) -> Result<(), PasswordSaveError> {
+        self.webview_state(view, |_| ())
+            .map_err(|_| PasswordSaveError::UnknownWebView)?;
+        self.host.set_password_save_delegate(view, delegate)
     }
 
     /// Reports the sharing scope of the store behind this live Runtime-owned view.
