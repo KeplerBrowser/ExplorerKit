@@ -37,6 +37,9 @@ use raw_window_handle::{
     AppKitWindowHandle, DisplayHandle, HandleError, HasWindowHandle, RawWindowHandle, WindowHandle,
 };
 
+#[path = "password_autofill.rs"]
+mod password_autofill;
+
 struct Parent(Retained<NSView>);
 
 impl HasWindowHandle for Parent {
@@ -1281,6 +1284,11 @@ fn exercise(store: &NSUUID, mtm: MainThreadMarker) {
         window
     };
     let parent = window.contentView().unwrap();
+    if std::env::args().any(|arg| arg == "--password-autofill") {
+        password_autofill::run(store, parent);
+        window.close();
+        return;
+    }
     let viewport = SurfaceViewport::new(SurfaceSize::new(320, 240), 1.0);
     exercise_user_agent(store, &parent, viewport);
     if std::env::args().any(|arg| arg == "--user-agent") {
@@ -1497,7 +1505,7 @@ pub(super) fn run(mtm: MainThreadMarker) {
         }
     }
     assert!(status.success(), "WebKit configuration fixture failed");
-    if !std::env::args().any(|arg| arg == "--user-agent") {
+    if !std::env::args().any(|arg| matches!(arg.as_str(), "--user-agent" | "--password-autofill")) {
         println!("WebKit inactive scheduling passed");
     }
 }

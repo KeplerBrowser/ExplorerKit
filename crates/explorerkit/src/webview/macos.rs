@@ -51,6 +51,8 @@ pub(in crate::webview) mod appkit;
 pub(in crate::webview) mod favicon;
 #[cfg(all(feature = "system-webview", feature = "find"))]
 mod find;
+#[cfg(all(feature = "system-webview", feature = "password-autofill"))]
+pub(in crate::webview) mod password_autofill;
 #[cfg(feature = "system-webview")]
 mod snapshot;
 
@@ -1361,6 +1363,12 @@ where
                 ))
             })?;
             native.set_visible(false);
+            #[cfg(feature = "password-autofill")]
+            SystemCallbackSink {
+                target: (webview.raw(), state.core.generation),
+                callbacks: self.callbacks.clone(),
+            }
+            .retire_password_autofill();
             #[cfg(feature = "webkit-automation")]
             {
                 let target = (webview.raw(), state.core.generation);
@@ -1731,6 +1739,40 @@ where
         {
             Err(system_not_compiled())
         }
+    }
+
+    #[cfg(all(feature = "system-webview", feature = "password-autofill"))]
+    fn request_password_autofill(
+        &mut self,
+        view: WebViewHandle,
+    ) -> Result<crate::PasswordAutofillFuture, HostError> {
+        use crate::PasswordAutofillError::{NotReady, Unsupported};
+        if self.view_is_servo(view)?
+            || NSProcessInfo::processInfo()
+                .operatingSystemVersion()
+                .majorVersion
+                < 27
+        {
+            return Ok(password_autofill::unavailable(Unsupported));
+        }
+        let state = system_state_mut(&mut self.views, view)?;
+        let sink = SystemCallbackSink {
+            target: (view.raw(), state.core.generation),
+            callbacks: self.callbacks.clone(),
+        };
+        #[cfg(feature = "webkit-automation")]
+        if automation::eligible(&sink) {
+            return Ok(password_autofill::unavailable(Unsupported));
+        }
+        let Some(native) = state
+            .core
+            .webview
+            .as_ref()
+            .filter(|_| state.core.viewport.is_some())
+        else {
+            return Ok(password_autofill::unavailable(NotReady));
+        };
+        Ok(password_autofill::request(view, &native.webview(), &sink))
     }
 
     #[cfg(all(feature = "system-webview", feature = "find"))]

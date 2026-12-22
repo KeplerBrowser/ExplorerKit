@@ -70,6 +70,14 @@ superseded or failed load, an engine error page and a subframe produce no event.
 
 Servo and iOS do not emit this event. The C and Android event bridges omit it.
 
+### Password autofill
+
+Native Rust apps on macOS 27 or later can [request password autofill](macos-system-webview.md#password-autofill)
+on a system WebKit view. Enable [`system-webview` and `password-autofill`](crates.md#optional-system-view-scripts).
+This uses public WebKit APIs. Other platforms, older systems, builds without the opt-in,
+Servo views and views enabled for WebKit automation return
+`PasswordAutofillError::Unsupported`. The app's deployment target stays unchanged.
+
 ### Find in page
 
 Desktop Rust apps can [search the current document](../concepts/runtime.md#find-text-in-the-current-document)

@@ -100,6 +100,26 @@ On Linux, check the document identity in the private world before searching.
 On macOS, check that only `favicon` with `private-api` produces an icon event.
 Exercise explicit host evaluation where supported in both builds.
 
+## macOS password autofill
+
+Rerun the focused Runtime test when password autofill, view lifetime or WebKit
+changes. Use macOS 27 or later to exercise writes. The same fixture checks
+the unsupported result on macOS 14 through 26.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-autofill --test macos-system-configuration -- --password-autofill
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview --test macos-system-configuration -- --password-autofill
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features servo,system-webview,password-autofill,find,favicon,webkit-automation --test macos-system-configuration -- --password-autofill
+```
+
+The test uses a hidden window, a disposable named store and local HTML
+with a synthetic base URL. It does not test TLS. The page independently
+checks the original, live and replacement fields, notifications and
+submission. Cases include same-URL views and reloads, dismissal, unsafe
+destinations, synchronous replacement and view retirement.
+The mixed build checks Servo rejection and WebKit automation eligibility
+without opening an automation connection.
+
 ## Desktop Find
 
 Run the request and session tests when changing Find ordering or view lifetime.
