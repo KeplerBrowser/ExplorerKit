@@ -222,6 +222,10 @@ impl WebKitAutomation {
         let native = {
             let mut registry = owner.callbacks.borrow_mut();
             let state = registry.views.get_mut(&target).unwrap();
+            #[cfg(feature = "password-save")]
+            if enabled && state.password_save.is_some() {
+                return Err(HostError::new("view is reserved for password save offers"));
+            }
             #[cfg(feature = "password-autofill")]
             if enabled
                 && (state.automation.credentials_released.get()

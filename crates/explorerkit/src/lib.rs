@@ -38,6 +38,7 @@ pub use runtime::{
     PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
     PasswordAutofillWriteError,
 };
+pub use runtime::{PasswordSaveDelegate, PasswordSaveError, PasswordSaveRequest};
 pub use surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
 pub use webview::WebViewHandle;
 
@@ -90,6 +91,31 @@ mod tests {
         assert_eq!(
             runtime.find(view, FindAction::Clear).err(),
             Some(crate::ExplorerKitError::UnknownWebView(view))
+        );
+    }
+
+    #[test]
+    fn password_save_rejects_unknown_views_and_unsupported_hosts_without_events() {
+        use crate::PasswordSaveError::{UnknownWebView, Unsupported};
+        let mut runtime = Runtime::new(PlaceholderHost::default());
+        let session = runtime.create_session();
+        let view = runtime.create_webview(session).unwrap();
+        let mut other = Runtime::new(PlaceholderHost::default());
+        let session = other.create_session();
+        let foreign = other.create_webview(session).unwrap();
+        assert_eq!(
+            runtime.set_password_save_delegate(foreign, None),
+            Err(UnknownWebView)
+        );
+        assert_eq!(
+            runtime.set_password_save_delegate(view, None),
+            Err(Unsupported)
+        );
+        assert!(runtime.drain_events().is_empty());
+        runtime.destroy_webview(view).unwrap();
+        assert_eq!(
+            runtime.set_password_save_delegate(view, None),
+            Err(UnknownWebView)
         );
     }
 

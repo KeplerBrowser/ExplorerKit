@@ -40,6 +40,14 @@ impl SystemCallbackSink {
     fn start_document(&self, navigation: Option<&NSObject>) {
         use objc2::Message;
         if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
+            #[cfg(all(
+                target_os = "macos",
+                feature = "password-save",
+                feature = "private-api"
+            ))]
+            if let Some(session) = &mut state.password_save {
+                session.start(navigation);
+            }
             state.document_load = navigation.map(|navigation| DocumentLoad {
                 navigation: navigation.retain(),
                 committed_url: None,
@@ -88,6 +96,17 @@ impl SystemCallbackSink {
             else {
                 return false;
             };
+            #[cfg(all(
+                target_os = "macos",
+                feature = "password-save",
+                feature = "private-api"
+            ))]
+            if let Some(session) = &mut state.password_save {
+                session.finish(
+                    navigation,
+                    finished && load.http_status.is_some_and(|s| (200..300).contains(&s)),
+                );
+            }
             if !finished {
                 return false;
             }
@@ -119,6 +138,13 @@ define_class!(
     unsafe impl NSObjectProtocol for SystemNavigationDelegate {}
 
     impl SystemNavigationDelegate {
+        #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+        #[unsafe(method(webView:willSubmitForm:submissionHandler:))]
+        fn submit_form(&self, view: &WKWebView, info: &NSObject, resume: &DynBlock<dyn Fn()>) {
+            let _callback = self.enter();
+            self.ivars().sink.submit_login(view, info, resume);
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn observe_title(
             &self,
@@ -157,7 +183,16 @@ define_class!(
                 return;
             }
             let sink = &self.ivars().sink;
-            sink.navigation_requested();
+            // A child frame loading on the result page cannot replace the
+            // document associated with a pending main-frame review.
+            // SAFETY: WebKit lends the target frame for this action.
+            if unsafe { action.targetFrame().is_some_and(|frame| frame.isMainFrame()) } {
+                sink.navigation_requested();
+                #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+                sink.save_action(_view, action);
+            } else {
+                sink.frame_navigation_requested();
+            }
             // SAFETY: WebKit lends the action's request for this callback.
             let url = unsafe { action.request().URL() }
                 .and_then(|url| url.absoluteString())
@@ -215,6 +250,8 @@ define_class!(
                 sink.update_document(navigation, |load| load.committed_url = url);
             }
             sink.document_committed();
+            #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+            sink.observe_login(view);
             sink.history_observed(history(view));
         }
 

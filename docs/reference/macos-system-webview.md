@@ -24,7 +24,7 @@ your host:
 
 The default build provides the portable types and runtime without an engine.
 Its one feature, `private-api`, allows the popup hint. Find, favicon
-discovery and password autofill each require a [separate opt-in](crates.md#optional-system-view-scripts).
+discovery, password autofill and password save offers each require a [separate opt-in](crates.md#optional-system-view-scripts).
 WebKit itself comes from macOS. Cargo features add together:
 another dependency enabling Servo brings it into the same build. Check the
 actual app's dependency graph rather than a workspace build that also selects
@@ -581,8 +581,62 @@ Page scripts can read values immediately and respond to untrusted
 Keep these views and values out of automation, logs and AI tools.
 WebKit automation cannot enroll a view with a pending choice or a view
 that has released credentials, even after a reload.
-ExplorerKit never reads back the password, submits the form, confirms
-sign-in or offers to save or update accounts.
+Filling never reads back the password, submits the form, confirms sign-in
+or enables save offers.
+
+## Password save offers
+
+Use [password save offers](capabilities.md#password-save-offers) only for a
+trusted native password manager. Once the user has enabled offers for the
+active profile, register the manager on each eligible attached view. People
+can then sign in on the website without another action before submission.
+
+```rust
+// manager is an Rc<dyn PasswordSaveDelegate>.
+runtime.set_password_save_delegate(view, Some(manager))?;
+
+// Before locking the vault, switching profiles or opting out:
+runtime.set_password_save_delegate(view, None)?;
+```
+
+During `perform_all_updates`, the delegate's `request_password_save` method
+receives one owned `PasswordSaveRequest`. This ExplorerKit API follows
+[Servo's delegate request pattern](https://docs.rs/servo/0.6.0/servo/trait.WebViewDelegate.html#method.request_permission).
+Queue the request for your UI and return without re-entering the Runtime.
+Navigation does not wait for the account decision.
+
+1. Check `view()` and `origin()` against the active view, profile and store.
+   Treat `username()` as an unverified suggestion. Never infer the record to
+   update from a prior Fill selection.
+2. For an existing record, suppress an unchanged offer when
+   `matches_password` returns `Ok(true)`. Dismiss on error. Resolve ambiguous
+   accounts with the user or drop the request.
+3. Show the site and account in trusted UI. Ask for **Save New** or **Update**
+   of the exact chosen record. Recheck the profile and record before calling
+   `request.confirm` with a storage callback. The callback receives a borrowed
+   password once. The app is responsible for consent and secure storage.
+   Never send credentials through events, logs, automation or AI tools.
+
+Drop the request to decline. A new main-frame navigation, delegate change,
+detach, process loss or view destruction invalidates the pending review.
+After invalidation, both comparison and confirmation fail with
+`PasswordSaveError::Invalidated`. Re-enable after reattaching the view.
+New views start with offers disabled. A missing attachment returns `NotReady`.
+An existing native input delegate returns `Busy` and remains in place.
+
+Only opted-in views run a main-document script in a separate WebKit content
+world. It checks the [login roles](#password-autofill), the submitting form
+and the [user-initiated navigation](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigateevent-userinitiated).
+It never reads field values. Both roles must have distinct, unambiguous names.
+The native [submission notification](https://developer.apple.com/documentation/webkit/wkforminfo)
+supplies a suggestion for the matching same-origin HTTPS POST. The SDK
+waits for that navigation to finish at its destination with a 2xx response.
+Redirects, subframe submissions, registration, password changes and
+JavaScript-only sign-ins are outside this scope.
+
+A website can change a submission and can report a failed login with HTTP
+200. A suggestion does not prove what the server received or whether the
+sign-in worked. Do not update a record automatically.
 
 ## Evaluating JavaScript
 

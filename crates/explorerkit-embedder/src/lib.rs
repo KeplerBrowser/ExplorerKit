@@ -18,6 +18,8 @@ mod host_event_bridge;
 mod javascript_evaluation;
 #[doc(hidden)]
 pub mod password_autofill;
+#[doc(hidden)]
+pub mod password_save;
 mod runtime;
 #[cfg(all(
     feature = "servo",
@@ -78,6 +80,7 @@ pub use password_autofill::{
     PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
     PasswordAutofillWriteError,
 };
+pub use password_save::{PasswordSaveDelegate, PasswordSaveError, PasswordSaveRequest};
 pub use runtime::{
     ChildWebViewRegistration, ConfigurableHost, ExplorerKitEvent, Host, HostCall, HostError,
     MockHost, NewWebViewDecision, NewWebViewRequest, PlaceholderHost, Runtime, RuntimeError,
