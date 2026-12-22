@@ -49,6 +49,7 @@ are presented. The runtime never models tabs or windows.
 
 ## Find text in the current document
 
+For built-in desktop system views, [enable `find` alongside `system-webview`](../reference/crates.md#optional-system-view-scripts).
 Your app owns the Find field, keyboard shortcuts, focus, and choice of view.
 Submit each action as it happens. You can issue a second action while the
 first is pending. Keep pumping the native event loop while awaiting results.

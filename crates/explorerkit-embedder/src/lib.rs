@@ -2,6 +2,7 @@ mod controller_command;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 mod find;
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
+#[cfg(feature = "find")]
 #[doc(hidden)]
 pub mod find_session;
 mod host_event_bridge;

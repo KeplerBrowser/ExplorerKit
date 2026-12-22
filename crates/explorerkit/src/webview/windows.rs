@@ -4,6 +4,7 @@ mod accelerators;
 mod composition;
 mod decisions;
 mod evergreen;
+#[cfg(feature = "find")]
 mod find;
 mod native;
 mod observations;
@@ -73,6 +74,7 @@ fn error(message: impl std::fmt::Display) -> HostError {
 }
 
 struct MountedPage {
+    #[cfg(feature = "find")]
     find: Rc<find::Document>,
     decisions: Rc<Decisions>,
     core: ICoreWebView2,
@@ -395,8 +397,10 @@ impl Host for WindowsWebView2Host {
             Presentation::Visual(visual) => visual.place(x, y, width, height)?,
         }
         native::install_policies(&core, self.download_handler.clone()).map_err(error)?;
+        #[cfg(feature = "find")]
         let find = Rc::new(find::Document::default());
         let observations = Rc::new(Observations {
+            #[cfg(feature = "find")]
             find: Rc::downgrade(&find),
             ..Observations::default()
         });
@@ -434,6 +438,7 @@ impl Host for WindowsWebView2Host {
             .map_err(error)?;
         }
         let mounted = MountedPage {
+            #[cfg(feature = "find")]
             find,
             decisions,
             core,
@@ -535,6 +540,7 @@ impl Host for WindowsWebView2Host {
         }
     }
 
+    #[cfg(feature = "find")]
     fn find(
         &mut self,
         id: WebViewHandle,
@@ -556,6 +562,7 @@ impl Host for WindowsWebView2Host {
         command: &WebViewCommand,
     ) -> Result<Vec<HostEvent>, HostError> {
         let page = self.page(id)?;
+        #[cfg(feature = "find")]
         if super::find::navigates(command) {
             if let Some(native) = &page.native {
                 if let Some(session) = native.find.borrow().as_ref() {

@@ -63,18 +63,34 @@ These run in a few minutes on any OS and do not compile Servo.
 > Two of the React Native unit tests exercise macOS build scripts. They fail
 > on Linux and Windows.
 
+## System view script opt-ins
+
+When a capability adds or changes automatic scripts, build `system-webview`
+with and without defaults. Repeat with `find`, `favicon` and both together.
+Inspect the library Cargo reports for each build. Check for the Find matcher,
+the WebKitGTK document identity script and the macOS icon snapshot. Only
+the requested scripts should be present. Check the combined features when
+two dependencies select different options.
+
+Load a page with text and a declared icon. Without `find`, verify that a live
+view returns `FindError::Unsupported` and a closed handle still fails immediately.
+On Linux, check the document identity in the private world before searching.
+On macOS, check that only `favicon` with `private-api` produces an icon event.
+Exercise explicit host evaluation where supported in both builds.
+
 ## Desktop Find
 
 Run the request and session tests when changing Find ordering or view lifetime.
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit-embedder -p explorerkit find
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit-embedder -p explorerkit --features explorerkit/find --lib find
 ```
 
 For changes to the matcher, native execution, or cleanup, also test
 [`Runtime::find`](../concepts/runtime.md#find-text-in-the-current-document)
-on each affected system view. Load the same URL in two views. Start with a
-selection and three visible matches, including a word split by inline markup.
+on each affected system view with `system-webview,find`. Load the same URL
+in two views. Start with a selection and three visible matches, including
+a word split by inline markup.
 Check the active and inactive pixels against the reported positions, wrap in
 both directions, replace the query, and repeat with an absent term. Drop
 intermediate requests and a Clear request.
@@ -635,7 +651,7 @@ and native lifetimes.
 Automatic regressions (macOS):
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --lib --locked
+cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview,find,favicon --lib --locked
 cargo test --manifest-path crates/Cargo.toml -p explorerkit --features servo,system-webview --test macos-system-configuration --locked
 ```
 
@@ -714,7 +730,7 @@ Servo animation pacing and does not remove the host's own AppKit/input work.
    pages, with two views at once, on hidden views, and across navigation,
    reload, history traversal, failed navigation, and single-page-app changes.
    A standalone `WKWebView` demo or a successful compile is not enough.
-6. For favicon changes, use two runtime system views with distinct declared
+6. With `favicon` and `private-api` enabled, use two runtime system views with distinct declared
    PNG/ICO icons, including relative and cross-origin URLs. Inspect the owning
    view handle, pixel channels, row order and semitransparent pixels. Exercise
    reload, failed navigation, icon-free destinations, delayed loads,

@@ -1,8 +1,9 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
-use explorerkit_embedder::{
-    find_session::Session, HostEvent, JavaScriptEvaluationErrorKind as ErrorKind,
-};
+#[cfg(feature = "find")]
+use explorerkit_embedder::find_session::Session;
+use explorerkit_embedder::{HostEvent, JavaScriptEvaluationErrorKind as ErrorKind};
+#[cfg(feature = "find")]
 use gtk::prelude::WidgetExt;
 use javascriptcore::{Value as JavaScriptValue, ValueExt};
 use serde_json::{json, Value};
@@ -11,7 +12,9 @@ use webkit2gtk::{
     glib, JavascriptError, LoadEvent, WebView, WebViewExt,
 };
 
-use crate::{host::HostError, FindAction, FindError, FindRequest};
+use crate::host::HostError;
+#[cfg(feature = "find")]
+use crate::{FindAction, FindError, FindRequest};
 
 pub(super) struct Evaluations {
     state: Rc<RefCell<State>>,
@@ -21,10 +24,12 @@ pub(super) struct Evaluations {
 #[derive(Default)]
 struct State {
     document_ready: bool,
+    #[cfg(feature = "find")]
     find: Option<Session>,
     pending: HashMap<String, Cancellable>,
 }
 
+#[cfg(feature = "find")]
 impl State {
     fn dismiss_find(&self) {
         if let Some(session) = &self.find {
@@ -35,6 +40,7 @@ impl State {
 
 impl Evaluations {
     pub(super) fn new(view: &WebView, events: Rc<RefCell<Vec<HostEvent>>>) -> Self {
+        #[cfg(feature = "find")]
         super::find::register(view);
         let state = Rc::new(RefCell::new(State::default()));
         let committed = Rc::downgrade(&state);
@@ -43,13 +49,13 @@ impl Evaluations {
             let Some(state) = committed.upgrade() else {
                 return;
             };
-            match event {
-                LoadEvent::Started => state.borrow().dismiss_find(),
-                LoadEvent::Committed => {
-                    state.borrow_mut().document_ready = true;
-                    retire(&state, &commit_events, ErrorKind::DocumentNotFound);
-                }
-                _ => {}
+            #[cfg(feature = "find")]
+            if let LoadEvent::Started = event {
+                state.borrow().dismiss_find();
+            }
+            if let LoadEvent::Committed = event {
+                state.borrow_mut().document_ready = true;
+                retire(&state, &commit_events, ErrorKind::DocumentNotFound);
             }
         });
         let terminated = Rc::downgrade(&state);
@@ -60,15 +66,19 @@ impl Evaluations {
                 retire(&state, &terminate_events, ErrorKind::InternalError);
             }
         });
-        let destroyed = Rc::downgrade(&state);
-        view.connect_destroy(move |_| {
-            if let Some(state) = destroyed.upgrade() {
-                state.borrow_mut().find = None;
-            }
-        });
+        #[cfg(feature = "find")]
+        {
+            let destroyed = Rc::downgrade(&state);
+            view.connect_destroy(move |_| {
+                if let Some(state) = destroyed.upgrade() {
+                    state.borrow_mut().find = None;
+                }
+            });
+        }
         Self { state, events }
     }
 
+    #[cfg(feature = "find")]
     pub(super) fn find(&self, view: &WebView, action: FindAction) -> FindRequest {
         let mut state = self.state.borrow_mut();
         if !state.document_ready {
@@ -80,6 +90,7 @@ impl Evaluations {
             .submit(action)
     }
 
+    #[cfg(feature = "find")]
     pub(super) fn dismiss_find(&self) {
         self.state.borrow().dismiss_find();
     }
@@ -144,7 +155,8 @@ impl Drop for Evaluations {
 }
 
 fn retire(state: &RefCell<State>, events: &RefCell<Vec<HostEvent>>, error: ErrorKind) {
-    state.borrow_mut().find = None;
+    #[cfg(feature = "find")]
+    state.borrow_mut().find.take();
     let pending = std::mem::take(&mut state.borrow_mut().pending);
     for (id, request) in pending {
         events.borrow_mut().push(evaluation_event(id, Err(error)));

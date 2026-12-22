@@ -4,6 +4,7 @@ pub use explorerkit_embedder::{NavigationError, NavigationRequest, WebViewComman
 
 #[cfg(all(
     feature = "system-webview",
+    feature = "find",
     any(target_os = "linux", target_os = "windows", target_os = "macos")
 ))]
 mod find;

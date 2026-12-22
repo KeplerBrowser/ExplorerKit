@@ -502,6 +502,7 @@ where
         self.backend(view)?.dismiss_context_menu(view, menu_id)
     }
 
+    #[cfg(feature = "find")]
     fn find(
         &mut self,
         view: WebViewHandle,

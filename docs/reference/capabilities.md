@@ -59,7 +59,8 @@ native Rust, but its React Native wiring is incomplete and not supported.
 ### Find in page
 
 Desktop Rust apps can [search the current document](../concepts/runtime.md#find-text-in-the-current-document)
-with `Runtime::find` on these system views.
+with `Runtime::find` on these system views. Enable
+[`system-webview` and `find`](crates.md#optional-system-view-scripts).
 
 | View | How ExplorerKit isolates the search |
 | --- | --- |
@@ -67,9 +68,10 @@ with `Runtime::find` on these system views.
 | Linux WebKitGTK on standalone X11, mixed X11 and mixed native Wayland | A named script world |
 | Windows WebView2 with a child window or composition | An isolated world targeted by its unique execution context ID |
 
-Servo returns `FindError::Unsupported`. Mobile and JavaScript bindings do
-not expose Find. The SDK never falls back to running the query in the page's
-script world.
+The desktop Rust API stays available in every build. On a valid view, Servo
+and built-in hosts without `find` resolve the request with `FindError::Unsupported`.
+Mobile and JavaScript bindings do not expose Find. The SDK never falls
+back to running the query in the page's script world.
 
 Find searches rendered text in the top-level HTML document. It matches
 literal text without regard to case, including words split by inline markup.
@@ -295,12 +297,13 @@ replies/events without repairing the documented engine defects.
 ### Favicons
 
 - **Native Rust with Servo:** forwards Servo's decoded first frame and pixel
-  format through `FaviconChanged`. Discovery and selection stay in Servo.
+  format through `FaviconChanged`. Discovery and selection stay in Servo
+  and work independently of the `favicon` feature.
 - **Native Rust with macOS system WebKit:** document-load icons use a private
   WebKit API and work only when that API is available and the build has the
-  `private-api` feature. Post-load changes to an
-  icon link are not reported; changing its `href` or inserting another icon
-  link does not trigger native discovery on the tested WebKit version.
+  [`favicon` and `private-api` features](crates.md#optional-system-view-scripts).
+  On the tested WebKit version, changing an icon link's `href` or inserting
+  another icon link after the page loads does not trigger native discovery.
   PNG, ICO and guarded native SVG-to-PNG pixels are validated. SVG requires an
   available public AppKit reader that exclusively identifies SVG. Ordered
   selection requires public client-world evaluation and a matchable one-shot
