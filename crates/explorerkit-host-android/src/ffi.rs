@@ -337,7 +337,9 @@ pub unsafe extern "C" fn servo_host_take_next_event_bridge_json_len(
     with_live_host_mut(host, |handle| {
         handle.last_event = loop {
             match handle.events.pop_front() {
-                Some(HostEvent::FaviconChanged { .. }) => continue,
+                Some(HostEvent::FaviconChanged { .. } | HostEvent::DocumentLoaded { .. }) => {
+                    continue
+                }
                 event => break event,
             }
         };
@@ -1105,10 +1107,14 @@ mod tests {
     }
 
     #[test]
-    fn bridge_json_skips_native_only_favicon_events() {
+    fn bridge_json_skips_rust_only_events() {
         let host = servo_host_new(0);
         unsafe {
             let handle = &mut *host;
+            handle.events.push_back(HostEvent::DocumentLoaded {
+                url: "https://example.com/".into(),
+                http_status: Some(200),
+            });
             handle.events.push_back(HostEvent::FaviconChanged {
                 favicon: Some(FaviconImage {
                     width: 1,

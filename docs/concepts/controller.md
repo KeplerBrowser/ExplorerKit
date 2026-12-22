@@ -224,6 +224,29 @@ Common events: URL, title, favicon (native Rust only), status text, load
 status, history, focus, cursor, fullscreen, crash, error, surface attach,
 resize, and detach, plus one event per page prompt.
 
+### Finished documents in Rust
+
+Use `HostEvent::DocumentLoaded { url, http_status }` to observe a finished
+top-level HTTP or HTTPS document on a [supported desktop view](../reference/capabilities.md#finished-documents).
+The event carries the final URL after redirects. A site can serve a document
+with an error status. `None` means the view confirmed the document but could
+not associate a status with it.
+
+Handle this variant in any exhaustive Rust match on `HostEvent`. For example,
+add this arm to your existing event loop.
+
+```rust
+HostEvent::DocumentLoaded { url, http_status } => {
+    println!("{:?} loaded {url} ({http_status:?})", event.webview);
+}
+```
+
+The snapshot belongs to the original view even if another page has loaded
+by the time you drain the queue. Page links can also produce the event.
+It cannot identify which `load_url` call finished. Titles arrive separately
+and can change after a load. Keep using `LoadStatusChanged` for progress.
+Its `Complete` value can follow cancellation or failure.
+
 ## JavaScript evaluation results
 
 `evaluateJavaScript` results come back as an event with your `evaluationId`.

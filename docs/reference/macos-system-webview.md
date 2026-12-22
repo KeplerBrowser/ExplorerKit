@@ -173,7 +173,7 @@ counterpart for the error and crash rows.
 | --- | --- |
 | `didStartProvisionalNavigation` | `LoadStatusChanged { Started }` |
 | `didCommitNavigation` | `LoadStatusChanged { HeadParsed }`, then the commit's favicon event if enabled |
-| `didFinishNavigation` | `LoadStatusChanged { Complete }` |
+| `didFinishNavigation` | [`DocumentLoaded`](../concepts/controller.md#finished-documents-in-rust) for confirmed desktop documents in Rust, then `LoadStatusChanged { Complete }` |
 | `didFailProvisionalNavigation` | `Error { url, code, message }` |
 | `webViewWebContentProcessDidTerminate` | `Crashed` |
 | `title` change | `PageTitleChanged`; an empty title is `None` |

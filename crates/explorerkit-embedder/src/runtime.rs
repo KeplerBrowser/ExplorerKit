@@ -3381,6 +3381,34 @@ mod tests {
     }
 
     #[test]
+    fn delayed_document_events_keep_their_view_and_status_and_reject_late_callbacks() {
+        let mut runtime = Runtime::new(JournalHost::default());
+        let session = runtime.create_session();
+        let first = runtime.create_webview(session).unwrap();
+        let second = runtime.create_webview(session).unwrap();
+        let registrar = runtime.host().registrar.clone().unwrap();
+        let document = |http_status| HostEvent::DocumentLoaded {
+            url: "https://example.org/landing".into(),
+            http_status,
+        };
+        registrar.record_event(first, document(Some(404)));
+        registrar.record_event(second, document(None));
+        registrar.record_event(first, document(Some(200)));
+        registrar.retire_webview(first);
+        registrar.record_event(first, document(Some(500)));
+        assert_eq!(
+            runtime.drain_events(),
+            vec![
+                event(first, document(Some(404))),
+                event(second, document(None)),
+                event(first, document(Some(200))),
+                event(first, HostEvent::Closed),
+            ]
+        );
+        assert!(runtime.drain_events().is_empty());
+    }
+
+    #[test]
     fn legacy_observer_failure_preserves_events_once_and_unsupported_handler_is_explicit() {
         let mut runtime = Runtime::new(JournalHost::default());
         let session = runtime.create_session();

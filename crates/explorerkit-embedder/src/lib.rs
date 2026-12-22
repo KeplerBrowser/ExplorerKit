@@ -264,6 +264,18 @@ pub enum HostEvent {
     LoadStatusChanged {
         status: LoadStatusKind,
     },
+    /// A desktop system view finished loading a top-level HTTP(S) site document.
+    ///
+    /// This snapshot belongs to the event's webview. It can follow a page link
+    /// and does not identify a load command. A site error response can supply
+    /// a document on macOS and Linux. WebView2 must confirm navigation success.
+    /// Servo and iOS do not emit this event. Progress and titles stay separate.
+    DocumentLoaded {
+        /// The document URL at commit, after server redirects.
+        url: String,
+        /// The associated HTTP status, or `None` when unavailable.
+        http_status: Option<u16>,
+    },
     HistoryChanged {
         entries: Vec<String>,
         current: usize,

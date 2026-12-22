@@ -587,6 +587,7 @@ impl Host for WindowsWebView2Host {
                 unsafe { native.core.Reload() }.map_err(error)?
             }
             (WebViewCommand::StopLoading, Some(native)) => {
+                page.observations.document.take();
                 unsafe { native.core.Stop() }.map_err(error)?
             }
             (WebViewCommand::GoBack, Some(native)) => {

@@ -9,8 +9,8 @@ use std::{
 use gtk::{gdk, glib::Propagation, prelude::*};
 use webkit2gtk::{
     AutoplayPolicy, BackForwardList, BackForwardListExt, BackForwardListItemExt, LoadEvent,
-    PermissionRequestExt, SettingsExt, URIRequestExt, WebView, WebViewBuilder, WebViewExt,
-    WebsitePolicies,
+    PermissionRequestExt, SettingsExt, URIRequestExt, URIResponseExt, WebResource, WebResourceExt,
+    WebView, WebViewBuilder, WebViewExt, WebsitePolicies,
 };
 use x11rb::{
     connection::Connection,
@@ -448,7 +448,10 @@ impl Host for LinuxX11ViewHost {
             WebViewCommand::GoBack => view.page.go_back(),
             WebViewCommand::GoForward => view.page.go_forward(),
             WebViewCommand::Reload => view.page.reload(),
-            WebViewCommand::StopLoading => view.page.stop_loading(),
+            WebViewCommand::StopLoading => {
+                view.document.set(DocumentLoad::Idle);
+                view.page.stop_loading();
+            }
             WebViewCommand::Focus | WebViewCommand::Blur => {
                 return Err(host_error(format!(
                     "{command:?} is unsupported by this host"
@@ -526,9 +529,35 @@ impl Host for LinuxX11ViewHost {
     }
 }
 
+#[derive(Default)]
+enum DocumentLoad {
+    #[default]
+    Idle,
+    Started,
+    Committed(WebResource),
+}
+
+impl DocumentLoad {
+    fn finish(self, view: &WebView) -> Option<HostEvent> {
+        let Self::Committed(resource) = self else {
+            return None;
+        };
+        if resource != view.main_resource()? {
+            return None;
+        }
+        // WebKit can run a second load cycle for its own error page at the
+        // failed URL. Only the site's main resource has an HTTP response.
+        let response = resource.response()?;
+        response.http_headers()?;
+        let status = u16::try_from(response.status_code()).ok()?;
+        super::document_loaded(resource.uri()?.into(), Some(status))
+    }
+}
+
 struct NativeView {
     // Dropped before `slot`, so destroying a page along with its slot reports no close.
     closed: Rc<Cell<bool>>,
+    document: Rc<Cell<DocumentLoad>>,
     evaluations: javascript::Evaluations,
     page: WebView,
     slot: ViewSlot,
@@ -602,11 +631,38 @@ impl NativeView {
             #[cfg(all(feature = "servo", feature = "system-webview"))]
             ViewSlot::Wayland(slot) => slot.widget.add(&page),
         }
+        let document = Rc::new(Cell::new(DocumentLoad::Idle));
+        let failed = document.clone();
+        page.connect_load_failed(move |_, _, _, _| {
+            // FINISHED follows failures, including cancellation. Leave WebKit's
+            // normal error handling in place.
+            failed.set(DocumentLoad::Idle);
+            false
+        });
+        let terminated = document.clone();
+        page.connect_web_process_terminated(move |_, _| terminated.set(DocumentLoad::Idle));
+        let load = document.clone();
         let load_events = events.clone();
-        page.connect_load_changed(move |_, event| {
+        page.connect_load_changed(move |view, event| {
             let status = match event {
-                LoadEvent::Started => LoadStatusKind::Started,
-                LoadEvent::Finished => LoadStatusKind::Complete,
+                LoadEvent::Started => {
+                    load.set(DocumentLoad::Started);
+                    LoadStatusKind::Started
+                }
+                LoadEvent::Committed => {
+                    if matches!(load.take(), DocumentLoad::Started) {
+                        if let Some(resource) = view.main_resource() {
+                            load.set(DocumentLoad::Committed(resource));
+                        }
+                    }
+                    return;
+                }
+                LoadEvent::Finished => {
+                    if let Some(event) = load.take().finish(view) {
+                        load_events.borrow_mut().push(event);
+                    }
+                    LoadStatusKind::Complete
+                }
                 _ => return,
             };
             load_events
@@ -682,6 +738,7 @@ impl NativeView {
 
         Self {
             closed,
+            document,
             evaluations: javascript::Evaluations::new(&page, events.clone()),
             page,
             slot,

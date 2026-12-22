@@ -1023,7 +1023,10 @@ impl<H: Host> FfiRuntime<H> {
         let mut closed = Vec::new();
         let mut json = String::from("[");
         for event in self.runtime.drain_events() {
-            if matches!(event.event, HostEvent::FaviconChanged { .. }) {
+            if matches!(
+                event.event,
+                HostEvent::FaviconChanged { .. } | HostEvent::DocumentLoaded { .. }
+            ) {
                 continue;
             }
             let Some(&view) = handles.get(&event.webview) else {
