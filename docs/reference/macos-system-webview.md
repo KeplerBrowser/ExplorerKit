@@ -23,8 +23,8 @@ your host:
 | `servo, system-webview` | Both |
 
 The default build provides the portable types and runtime without an engine.
-Its one feature, `private-api`, allows the popup hint. Find and favicon
-discovery each require a [separate opt-in](crates.md#optional-system-view-scripts).
+Its one feature, `private-api`, allows the popup hint. Find, favicon
+discovery and password autofill each require a [separate opt-in](crates.md#optional-system-view-scripts).
 WebKit itself comes from macOS. Cargo features add together:
 another dependency enabling Servo brings it into the same build. Check the
 actual app's dependency graph rather than a workspace build that also selects
@@ -520,6 +520,69 @@ plus vector storage, and retaining an item can extend its native metadata
 lifetime. This is not a total memory or callback-time bound. Removed items are
 pruned at the next native boundary; normal commits preserve membership, detach
 keeps it, and process invalidation or destruction releases it.
+
+## Password autofill
+
+When the user chooses **Fill Password**, request recognition on the active,
+attached [system view](capabilities.md#password-autofill). Discovery runs only
+on request. ExplorerKit installs no focus observer. Keep the AppKit event
+loop running while you await each result.
+
+In this example, your app supplies `choose_account`. Match accounts for the
+active profile and full HTTPS origin, including the port. Return credentials
+only after the user selects an account and you confirm the view is still
+active. Return `None` on dismissal or a view switch.
+
+```rust
+let pending = runtime.request_password_autofill(view)?;
+if let Some(request) = pending.await? {
+    if let Some((username, password)) = choose_account(request.view(), request.origin()).await {
+        request.fill(&username, &password).await?;
+    }
+}
+```
+
+A closed or foreign view fails immediately with `ExplorerKitError`.
+The owned `PasswordAutofillFuture` resolves to `Ok(None)` if no form qualifies
+or to `Err(PasswordAutofillError)` if recognition fails. On a match, you get
+one `PasswordAutofillRequest`. Drop it to dismiss. Your app owns storage,
+policy, presentation and authorization.
+
+ExplorerKit looks only in the main document. It requires a single password
+input and a text or email input with the same
+[form owner](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms).
+Both must be visible in the viewport, editable and explicitly marked with
+the [autocomplete tokens](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill)
+`current-password` and `username`, respectively.
+The [form destination](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attributes-for-form-submission)
+must use HTTPS POST to the [same origin](https://html.spec.whatwg.org/multipage/browsers.html#same-origin)
+in the current frame. Ambiguous forms, submitter overrides and registration
+fields are ineligible.
+
+WebKit runs a fixed function in a fresh application content world.
+The reply returns to that invocation, which checks the original document,
+form, fields and destination before each write. A new request replaces an
+unfilled choice. Navigation and detach invalidate pending choices.
+During a write, another request returns `PasswordAutofillError::Busy`.
+
+Calling `fill` consumes the request and releases the values immediately if
+the request is still valid. Dropping the future cannot cancel a write.
+Never retry automatically. The result is `Result<(), PasswordAutofillWriteError>`.
+
+| Write result | What the page may have received |
+| --- | --- |
+| `Ok(())` | Both writes and their notifications completed. The page can still change either value. |
+| `Err(Stale)` | Neither field was written. |
+| `Err(Partial)` | At least one field was written. This can include the password. |
+| `Err(Unknown)` | WebKit could not confirm the result after release. Zero, one or both writes may have occurred. |
+
+Page scripts can read values immediately and respond to untrusted
+[`input` and `change` events](https://html.spec.whatwg.org/multipage/input.html#common-input-element-events).
+Keep these views and values out of automation, logs and AI tools.
+WebKit automation cannot enroll a view with a pending choice or a view
+that has released credentials, even after a reload.
+ExplorerKit never reads back the password, submits the form, confirms
+sign-in or offers to save or update accounts.
 
 ## Evaluating JavaScript
 

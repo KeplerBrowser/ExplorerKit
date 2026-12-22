@@ -34,6 +34,10 @@ pub use runtime::{
 };
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use runtime::{FindAction, FindError, FindOutcome, FindRequest};
+pub use runtime::{
+    PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
+    PasswordAutofillWriteError,
+};
 pub use surface::{HostSurface, SurfacePoint, SurfaceSize, SurfaceViewport};
 pub use webview::WebViewHandle;
 
@@ -86,6 +90,39 @@ mod tests {
         assert_eq!(
             runtime.find(view, FindAction::Clear).err(),
             Some(crate::ExplorerKitError::UnknownWebView(view))
+        );
+    }
+
+    #[test]
+    fn password_autofill_distinguishes_unsupported_hosts_from_foreign_and_closed_views() {
+        use crate::{ExplorerKitError, PasswordAutofillError, PasswordAutofillFuture};
+        use std::task::{Context, Poll, Waker};
+
+        let mut runtime = Runtime::new(PlaceholderHost::default());
+        let session = runtime.create_session();
+        let view = runtime.create_webview(session).unwrap();
+        let mut other = Runtime::new(PlaceholderHost::default());
+        let session = other.create_session();
+        let foreign = other.create_webview(session).unwrap();
+        assert_eq!(view.raw(), foreign.raw());
+        assert_eq!(
+            runtime.request_password_autofill(foreign).err(),
+            Some(ExplorerKitError::UnknownWebView(foreign))
+        );
+
+        let mut request: PasswordAutofillFuture = runtime.request_password_autofill(view).unwrap();
+        assert!(matches!(
+            request
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Err(PasswordAutofillError::Unsupported))
+        ));
+        assert!(runtime.drain_events().is_empty());
+
+        runtime.destroy_webview(view).unwrap();
+        assert_eq!(
+            runtime.request_password_autofill(view).err(),
+            Some(ExplorerKitError::UnknownWebView(view))
         );
     }
 

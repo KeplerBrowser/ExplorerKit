@@ -2,6 +2,10 @@
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 pub use explorerkit_embedder::{FindAction, FindError, FindOutcome, FindRequest};
+pub use explorerkit_embedder::{
+    PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
+    PasswordAutofillWriteError,
+};
 
 pub use explorerkit_embedder::{
     NewWebViewDecision, NewWebViewRequest, Runtime, RuntimeError, RuntimeError as ExplorerKitError,

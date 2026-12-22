@@ -16,6 +16,8 @@ mod host_event_bridge;
     )
 ))]
 mod javascript_evaluation;
+#[doc(hidden)]
+pub mod password_autofill;
 mod runtime;
 #[cfg(all(
     feature = "servo",
@@ -72,6 +74,10 @@ pub use javascript_evaluation::{
     host_event_from_javascript_evaluation_result, serialize_javascript_value_json,
 };
 pub use keyboard_types::KeyboardEvent;
+pub use password_autofill::{
+    PasswordAutofillError, PasswordAutofillFuture, PasswordAutofillRequest,
+    PasswordAutofillWriteError,
+};
 pub use runtime::{
     ChildWebViewRegistration, ConfigurableHost, ExplorerKitEvent, Host, HostCall, HostError,
     MockHost, NewWebViewDecision, NewWebViewRequest, PlaceholderHost, Runtime, RuntimeError,

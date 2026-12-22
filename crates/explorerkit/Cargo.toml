@@ -39,8 +39,13 @@ default = ["private-api"]
 # no-op. Today that is the macOS system web view's favicons, popup hint and
 # debug-build Web Inspector tools, and `webkit-automation`.
 private-api = []
-# Optional scripts for desktop system views. Neither selects an engine.
+# Optional scripts for desktop system views. None selects an engine.
 find = ["explorerkit-embedder/find"]
+password-autofill = [
+    "objc2-web-kit?/WKUserContentController",
+    "objc2-web-kit?/WKScriptMessage",
+    "objc2-web-kit?/WKScriptMessageHandlerWithReply",
+]
 # The macOS WebKit icon delegate also requires private-api.
 favicon = []
 # The platform's own web view: WebKit on macOS and iOS, WebKitGTK on Linux,

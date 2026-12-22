@@ -208,6 +208,8 @@ impl WebKitAutomation {
     ///
     /// Opting out requires no connection. Eligibility is
     /// enumeration policy, not isolation from related native references or storage.
+    /// A pending password autofill prevents enrollment. After a fill releases
+    /// credentials the view remains ineligible, even after navigation.
     pub fn set_view_automation(
         &self,
         webview: WebViewHandle,
@@ -219,7 +221,18 @@ impl WebKitAutomation {
         let connected = owner.data.borrow().transport.is_some();
         let native = {
             let mut registry = owner.callbacks.borrow_mut();
-            let view = &mut registry.views.get_mut(&target).unwrap().automation;
+            let state = registry.views.get_mut(&target).unwrap();
+            #[cfg(feature = "password-autofill")]
+            if enabled
+                && (state.automation.credentials_released.get()
+                    || state
+                        .password_autofill
+                        .as_ref()
+                        .is_some_and(|s| s.pending_choice()))
+            {
+                return Err(HostError::new("view is reserved for password autofill"));
+            }
+            let view = &mut state.automation;
             if !enabled && connected {
                 return Err(HostError::new("cannot disable automation while connected"));
             }
@@ -279,6 +292,8 @@ pub(in crate::webview::macos) fn eligible(sink: &SystemCallbackSink) -> bool {
 #[derive(Default)]
 pub(in crate::webview) struct ViewState {
     pub(in crate::webview) born: u64,
+    #[cfg(feature = "password-autofill")]
+    pub(super) credentials_released: Rc<Cell<bool>>,
     pub(super) eligible: bool,
     pub(super) attached: bool,
     pub(super) claimed: bool,

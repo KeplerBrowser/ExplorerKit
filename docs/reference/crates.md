@@ -116,7 +116,7 @@ explicit host evaluation and explicit automation subscriptions unchanged.
 
 To keep the previous desktop behavior, add the features you use to your
 existing `explorerkit` dependency. Keep `servo` if you use both engines.
-For example, an app beside an ExplorerKit checkout can enable both capabilities.
+For example, an app beside an ExplorerKit checkout can enable Find and icons.
 
 ```toml
 [dependencies.explorerkit]
@@ -130,8 +130,10 @@ features = ["system-webview", "find", "favicon"]
   `private-api`. The latter is on by default. With defaults off, add
   `private-api` explicitly only if you accept the private interfaces above.
   Without it, `favicon` has no effect.
+- [Password autofill](capabilities.md#password-autofill) requires `password-autofill`. The host
+  must request recognition each time.
 
-Neither opt-in enables the other, an engine or private APIs. For desktop
+Each opt-in leaves the other features, engines and private APIs unchanged. For desktop
 Find without private APIs, use this configuration instead.
 
 ```toml

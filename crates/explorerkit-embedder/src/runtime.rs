@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex, Weak};
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 use crate::{FindAction, FindError, FindRequest};
+use crate::{PasswordAutofillError, PasswordAutofillFuture};
 
 use crate::site_data::{
     SiteDataError, SiteDataErrorKind, SiteDataOperation, SiteDataScope, SiteDataSelection,
@@ -319,6 +320,17 @@ pub trait Host {
         _action: FindAction,
     ) -> Result<FindRequest, HostError> {
         Ok(Box::pin(std::future::ready(Err(FindError::Unsupported))))
+    }
+
+    /// Start recognition on the live view's main document without reading passwords.
+    /// Return admission failures as [`HostError`]. Keep credentials and native
+    /// exceptions out of events and diagnostics.
+    fn request_password_autofill(
+        &mut self,
+        _view: WebViewHandle,
+    ) -> Result<PasswordAutofillFuture, HostError> {
+        let unsupported = Err(PasswordAutofillError::Unsupported);
+        Ok(Box::pin(std::future::ready(unsupported)))
     }
 
     /// Reports the native store's sharing scope without creating a store.
@@ -1206,6 +1218,23 @@ impl<H: Host> Runtime<H> {
             action => action,
         };
         self.call_host(|host| host.find(view, action))
+    }
+
+    /// On user request, look for a single visible, editable username and
+    /// current password in the same form on the active HTTPS main document.
+    /// Keep the main event loop running while awaiting the request. Drop the
+    /// returned choice on dismissal or when the user switches views.
+    ///
+    /// Foreign or closed views and host admission failures return a
+    /// [`RuntimeError`] immediately. Built-in support requires macOS 27 or
+    /// later with the `system-webview` and `password-autofill` features. Other configurations,
+    /// including Servo, resolve with [`PasswordAutofillError::Unsupported`].
+    pub fn request_password_autofill(
+        &mut self,
+        view: WebViewHandle,
+    ) -> Result<PasswordAutofillFuture, RuntimeError> {
+        self.webview_state(view, |_| ())?;
+        self.call_host(|host| host.request_password_autofill(view))
     }
 
     /// Reports the sharing scope of the store behind this live Runtime-owned view.

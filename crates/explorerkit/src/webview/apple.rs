@@ -110,6 +110,8 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) events: VecDeque<HostEvent>,
     #[cfg(all(target_os = "macos", feature = "find"))]
     pub(in crate::webview) find: Option<explorerkit_embedder::find_session::Session>,
+    #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+    pub(in crate::webview) password_autofill: Option<super::macos::password_autofill::Session>,
     pub(in crate::webview) document_ready: bool,
     pub(in crate::webview) document_navigation_pending: bool,
     pub(in crate::webview) next_request: u64,
@@ -225,6 +227,8 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn document_committed(&self) {
+        #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+        self.retire_password_autofill();
         #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message document changed");
         #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
@@ -269,6 +273,8 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn load_started(&self) {
+        #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+        self.retire_password_autofill();
         #[cfg(all(target_os = "macos", feature = "find"))]
         self.dismiss_find();
         self.push(HostEvent::LoadStatusChanged {
@@ -309,6 +315,8 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn process_terminated(&self) {
+        #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+        self.retire_password_autofill();
         navigation::retire(self, true);
         #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message process terminated");
@@ -412,6 +420,8 @@ impl SystemCallbackSink {
     /// goBack/goForward may update currentItem synchronously, before WebKit
     /// calls the navigation policy delegate. Preserve the departing identity.
     pub(in crate::webview) fn navigation_requested(&self) {
+        #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+        self.retire_password_autofill();
         // Capture silent same-document aliases before policy guards the departing page.
         #[cfg(all(target_os = "macos", feature = "favicon", feature = "private-api"))]
         self.observe_favicon_history();
@@ -483,6 +493,8 @@ impl SystemCallbackSink {
     }
 
     pub(in crate::webview) fn invalidate(&self) {
+        #[cfg(all(target_os = "macos", feature = "password-autofill"))]
+        self.retire_password_autofill();
         navigation::retire(self, false);
         #[cfg(all(target_os = "macos", feature = "webkit-automation"))]
         automation::script_messages::retire(self, "script message view retired");

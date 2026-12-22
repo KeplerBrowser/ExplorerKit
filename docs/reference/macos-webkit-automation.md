@@ -34,6 +34,7 @@ Attach the view to a host-provided surface as usual. The flag defaults to
 `automation.set_view_automation(view, true)`. It can also store eligibility for
 a logical view awaiting its first attachment. Children created through the
 native popup path inherit their source's eligibility.
+Keep [password autofill](macos-system-webview.md#password-autofill) on separate views.
 
 The control handle is weak: it does not keep the host, Runtime or views alive.
 Use it only on the AppKit thread. Methods return an error after the host is
