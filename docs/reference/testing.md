@@ -79,6 +79,14 @@ Check the active and inactive pixels against the reported positions, wrap in
 both directions, replace the query, and repeat with an absent term. Drop
 intermediate requests and a Clear request.
 
+Extend and shorten a query that still matches all three words. Pause the
+preparation reply while the view keeps drawing. Check the active and inactive
+pixels before, during and after the pause. The old marks should remain
+visible until the replacement is ready. Check that the new marks fit the
+new query and the first match becomes active. Repeat with a superseded
+zero-match query, a failed replacement and a dropped Clear followed by
+an immediate restart.
+
 Block the renderer briefly with an offscreen match. Dismiss once during
 preparation and once after dispatching the reveal. Check scroll position,
 selection events, page-visible ranges, and highlight pixels at cleanup and

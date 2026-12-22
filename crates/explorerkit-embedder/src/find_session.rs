@@ -31,7 +31,8 @@ struct State {
     pending: VecDeque<Job>,
     running: bool,
     position: Option<FindOutcome>,
-    needs_clear: bool,
+    // A dismissal must survive a replacement, even if its receiver was dropped.
+    must_clear: bool,
 }
 
 struct Document {
@@ -55,6 +56,7 @@ impl Session {
         let generation = {
             let mut state = self.0.state.borrow_mut();
             if matches!(action, FindAction::Search(_) | FindAction::Clear) {
+                state.must_clear |= matches!(action, FindAction::Clear);
                 state.generation = Rc::default();
                 state.pending.clear();
                 state.position = None;
@@ -73,7 +75,8 @@ impl Session {
 
 #[derive(Clone, Copy)]
 enum Phase {
-    Clearing,
+    // None resumes the queued search after a mandatory cleanup.
+    Clearing(Option<Result>),
     Preparing,
     Revealing { current: u32, total: u32 },
 }
@@ -102,15 +105,26 @@ impl Completion {
         };
         let mut state = document.state.borrow_mut();
         state.running = false;
+        // Only one operation can be in flight. Even a superseded Clear can
+        // discharge the cleanup obligation, but cannot deliver a newer result.
+        if matches!(self.phase, Phase::Clearing(_)) {
+            state.must_clear = value != Ok(0);
+        }
         if self.is_current() {
             match (self.phase, value) {
-                (Phase::Clearing, Ok(0)) => {
-                    state.needs_clear = false;
-                    if matches!(state.pending[0].action, FindAction::Clear) {
-                        state.complete(Ok(FindOutcome::Cleared));
+                (Phase::Clearing(outcome), Ok(0)) => {
+                    if let Some(result) = outcome {
+                        state.complete(result);
                     }
                 }
-                (Phase::Preparing, Ok(0)) => state.complete(Ok(FindOutcome::NoMatches)),
+                (Phase::Clearing(_), reply) => {
+                    state.complete(Err(reply.err().unwrap_or(FindError::Failed)));
+                }
+                (Phase::Preparing, Ok(0)) => {
+                    drop(state);
+                    document.clear_then(Ok(FindOutcome::NoMatches));
+                    return;
+                }
                 (Phase::Preparing, Ok(total)) => {
                     drop(state);
                     document.send(Operation::Reveal(1), Phase::Revealing { current: 1, total });
@@ -119,8 +133,11 @@ impl Completion {
                 (Phase::Revealing { current, total }, Ok(actual)) if actual == current => {
                     state.complete(Ok(FindOutcome::Matches { current, total }));
                 }
-                (_, Err(error)) => state.complete(Err(error)),
-                _ => state.complete(Err(FindError::Failed)),
+                (_, reply) => {
+                    drop(state);
+                    document.clear_then(Err(reply.err().unwrap_or(FindError::Failed)));
+                    return;
+                }
             }
         }
         drop(state);
@@ -145,14 +162,25 @@ impl State {
 }
 
 impl Document {
+    // Retire the previous presentation before completing an empty or failed
+    // replacement. A failed Clear is reported directly, never retried in a loop.
+    fn clear_then(self: &Rc<Self>, result: Result) {
+        self.send(Operation::Clear, Phase::Clearing(Some(result)));
+    }
+
     fn drive(self: &Rc<Self>) {
         let mut state = self.state.borrow_mut();
         while !state.running && !state.pending.is_empty() {
             let next = match &state.pending[0].action {
-                FindAction::Clear => (Operation::Clear, Phase::Clearing),
-                FindAction::Search(_) if state.needs_clear => (Operation::Clear, Phase::Clearing),
+                FindAction::Clear => {
+                    drop(state);
+                    self.clear_then(Ok(FindOutcome::Cleared));
+                    return;
+                }
+                FindAction::Search(_) if state.must_clear => {
+                    (Operation::Clear, Phase::Clearing(None))
+                }
                 FindAction::Search(_) => {
-                    state.needs_clear = true;
                     let FindAction::Search(query) = &mut state.pending[0].action else {
                         unreachable!()
                     };
@@ -279,7 +307,6 @@ mod tests {
         );
         drop(view.submit(Search("one".into())));
         let last = view.submit(Previous);
-        engine.cleared();
         engine.prepared("one", 3);
         engine.revealed(1);
         engine.revealed(3);
@@ -306,8 +333,8 @@ mod tests {
         let next = view.submit(Next);
         let prev = view.submit(Previous);
         engine.prepared("a", 1);
-        engine.cleared();
         engine.prepared("abc", 0);
+        engine.cleared();
         for request in [latest, next, prev] {
             assert_eq!(ready(request), Ok(NoMatches));
         }
@@ -345,6 +372,77 @@ mod tests {
     }
 
     #[test]
+    fn refinements_hold_the_last_presentation_until_the_new_result_is_authorized() {
+        let engine = Engine::default();
+        let view = engine.document();
+        let first = view.submit(Search("orch".into()));
+        engine.prepared("orch", 3);
+        engine.revealed(1);
+        assert_eq!(
+            ready(first),
+            Ok(Matches {
+                current: 1,
+                total: 3
+            })
+        );
+
+        // No visible clear between edits, even if a superseded query matched nothing.
+        let stale = view.submit(Search("orchx".into()));
+        let mut latest = view.submit(Search("orchi".into()));
+        engine.prepared("orchx", 0);
+        assert_eq!(ready(stale), Err(FindError::Invalidated));
+        engine.prepared("orchi", 2);
+        assert!(poll(&mut latest).is_pending());
+        engine.revealed(1);
+        assert_eq!(
+            ready(latest),
+            Ok(Matches {
+                current: 1,
+                total: 2
+            })
+        );
+
+        let mut absent = view.submit(Search("orchx".into()));
+        let step = view.submit(Previous);
+        engine.prepared("orchx", 0);
+        assert!(poll(&mut absent).is_pending());
+        engine.cleared();
+        assert_eq!(ready(absent), Ok(NoMatches));
+        assert_eq!(ready(step), Ok(NoMatches));
+    }
+
+    #[test]
+    fn failed_replacement_retires_marks_and_failed_cleanup_blocks_the_next_search() {
+        let engine = Engine::default();
+        let view = engine.document();
+        drop(view.submit(Search("first".into())));
+        engine.prepared("first", 3);
+        engine.revealed(1);
+        let mut failed = view.submit(Search("second".into()));
+        engine.take().1.finish(Err(FindError::Failed));
+        assert!(poll(&mut failed).is_pending());
+        engine.cleared();
+        assert_eq!(ready(failed), Err(FindError::Failed));
+        assert_eq!(ready(view.submit(Next)), Err(FindError::NoSession));
+
+        let empty = view.submit(Search("missing".into()));
+        engine.prepared("missing", 0);
+        engine.take().1.finish(Err(FindError::Failed));
+        assert_eq!(ready(empty), Err(FindError::Failed));
+        let restart = view.submit(Search("third".into()));
+        engine.cleared();
+        engine.prepared("third", 1);
+        engine.revealed(1);
+        assert_eq!(
+            ready(restart),
+            Ok(Matches {
+                current: 1,
+                total: 1
+            })
+        );
+    }
+
+    #[test]
     fn document_teardown_and_replacement_invalidate_even_unpolled_results() {
         let engine = Engine::default();
         let view = engine.document();
@@ -362,6 +460,7 @@ mod tests {
             assert_eq!(ready(req), Err(FindError::Invalidated));
         }
         engine.prepared("first", 0);
+        engine.cleared();
         drop(other.submit(Clear));
         assert_eq!(ready(fresh), Err(FindError::Invalidated));
         engine.cleared();
@@ -373,6 +472,7 @@ mod tests {
         let view = engine.document();
         let request = view.submit(Search("word".into()));
         drop(engine.take());
+        engine.cleared();
         assert_eq!(ready(request), Err(FindError::Invalidated));
     }
 }
