@@ -12,7 +12,8 @@
   }
 
   const root = document.documentElement;
-  const matches = [];
+  const overlay = session?.root === root ? session.layer : null;
+  let staged = [];
   const literal = new RegExp(argument.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
 
   // Search one inline run at a time. Map rendered UTF-16 offsets back to text
@@ -35,13 +36,14 @@
       range.setStart(spans[i].node, start + spans[i].base);
       while (spans[i].limit < end) i++;
       range.setEnd(spans[i].node, end + spans[i].base);
-      if (firstBox(range, clips)) matches.push({ range, clips });
+      if (firstBox(range, clips)) staged.push({ range, clips });
     }
     spans.length = 0;
     text = "";
   }
 
   function visit(element, clips) {
+    if (element === overlay) return;
     const style = getComputedStyle(element);
     if (element.hidden || style.display === "none" || style.contentVisibility === "hidden") return;
     if (element.matches("script,style,template,noscript")) return;
@@ -112,7 +114,17 @@
   visit(root, []);
   flush([]);
 
-  let active, layer, shadow;
+  // Preparing a replacement must not disturb the last committed marks.
+  // Even an empty candidate needs authorization from the document queue.
+  if (session?.root === root) return session.stage(staged);
+  session?.clear();
+
+  let committed = [], active, layer, shadow;
+  function stage(candidate) {
+    staged = candidate;
+    return candidate.length;
+  }
+
   const viewport = { element: window, x: true, y: true };
   function bounds({ element, x, y }) {
     if (element === window) return { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
@@ -129,7 +141,7 @@
     if (document.documentElement !== root || !layer.isConnected) return;
     const marks = document.createDocumentFragment();
     let activeVisible = false;
-    for (const match of matches) {
+    for (const match of committed) {
       for (const box of match.range.getClientRects()) {
         let left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
         let top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
@@ -159,7 +171,8 @@
   }
 
   function reveal(current) {
-    const match = matches[current - 1];
+    const next = staged ?? committed;
+    const match = next[current - 1];
     if (!match || document.documentElement !== root || match.range.collapsed) return invalidate();
     // Scroll inner boxes first. Re-read geometry after each instant move.
     for (const clip of [...match.clips, viewport]) {
@@ -173,8 +186,11 @@
       if (left || top) clip.element.scrollBy({ left, top, behavior: "instant" });
     }
 
+    committed = next;
+    staged = undefined;
     active = match;
-    if (!layer) {
+    if (layer?.parentNode !== root) {
+      layer?.remove();
       layer = document.createElement("div");
       layer.style.cssText = "all:initial!important;display:block!important;position:fixed!important;inset:0!important;pointer-events:none!important;contain:strict!important;z-index:2147483647!important";
       shadow = layer.attachShadow({ mode: "closed" });
@@ -194,7 +210,7 @@
     delete globalThis[key];
   }
 
-  globalThis[key] = { reveal, clear };
+  globalThis[key] = { root, get layer() { return layer; }, stage, reveal, clear };
   addEventListener("pagehide", clear, true);
-  return matches.length;
+  return staged.length;
 }
