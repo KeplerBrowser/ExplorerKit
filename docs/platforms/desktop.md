@@ -187,20 +187,21 @@ See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 Enable `system-webview` and `password-autofill` on Windows. Use this path
 to offer [existing accounts](../reference/capabilities.md#password-autofill)
 in your own picker. For accounts your app already manages, supply a trusted
-provider. A new built-in vault starts empty.
+provider. You can [add accounts manually](#manage-accounts-in-the-windows-vault)
+to the built-in vault.
 
 ```rust
 use explorerkit::passwords::PasswordProfile;
 use explorerkit::Runtime;
 
-let passwords = PasswordProfile::with_provider(store, &app_data, provider)?;
+let passwords = PasswordProfile::new(store, &app_data)?;
 let host = host.with_password_profile(passwords.clone())?;
 let mut runtime = Runtime::new(host);
 let session = runtime.create_session();
 let page = runtime.webview(session).website_store(store).create()?;
 ```
 
-For the built-in vault, use `PasswordProfile::new(store, &app_data)?`.
+For custom storage, use `PasswordProfile::with_provider(store, &app_data, provider)?`.
 Give each app a private directory outside the WebView2 data folder and
 all web content directories. Reuse that directory and the same provider
 for the same store on every launch. ExplorerKit records the choice on
@@ -229,6 +230,35 @@ denied access. Build `PasswordRecords::from_accounts` with a nonzero
 16-byte revision and unique username and `zeroize::Zeroizing<String>`
 password pairs. Change the revision whenever any record changes.
 Keep unencrypted records out of UI callbacks, automation and logs.
+
+### Manage accounts in the Windows vault
+
+Use the built-in profile from your app's settings UI. No page or Fill
+request is required. Pass a foreground top-level HWND as a
+`std::num::NonZeroIsize` and a canonical HTTPS origin without a path or
+trailing slash. Include a nondefault port. Keep pumping Win32 messages.
+
+```rust
+let accounts = passwords.accounts(window, "https://example.org").await?;
+let origin = accounts.origin();
+let usernames = accounts.labels();
+```
+
+Show the origin and usernames in trusted UI. After the user confirms one
+action, call the matching method on that list. Wrap new passwords in
+`zeroize::Zeroizing<String>`. The API never returns an existing password.
+
+| User action | Call |
+| --- | --- |
+| Add an account | `accounts.add(username, password).await?` |
+| Rename an account | `accounts.edit(username, new_username, None).await?` |
+| Change a password | `accounts.edit(username, username, Some(password)).await?` |
+| Delete an account | `accounts.delete(username).await?` |
+
+Use exact, case-sensitive usernames. Each operation consumes the list.
+Drop it to dismiss. Reload after a change or a stale result and ask the
+user to confirm any retry. If you stop awaiting a write after its final
+cancellation check, it may still complete.
 
 ### Choose a Windows password manager
 

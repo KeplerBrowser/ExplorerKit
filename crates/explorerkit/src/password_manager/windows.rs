@@ -2,13 +2,15 @@
 //! DPAPI protects the current Windows user's data. It cannot authenticate
 //! the foreground user or isolate two programs running as that same user.
 
-use super::{Error, Scope, Snapshot};
+use super::{Error, Login, Scope, Snapshot, Uuid};
 use sha2::{Digest, Sha256};
 use std::{
     fs::File,
-    io::Read,
+    io::{Read, Write},
+    os::windows::fs::OpenOptionsExt,
     path::{Path, PathBuf},
 };
+use tempfile::NamedTempFile;
 
 mod protection;
 #[cfg(test)]
@@ -55,6 +57,10 @@ impl WindowsVault {
             return Ok(Snapshot::default());
         }
         self.verification.require()?;
+        self.read()
+    }
+
+    fn read(&self) -> Result<Snapshot, Error> {
         let file = File::open(&self.path).map_err(|_| Error::Unavailable)?;
         let mut bytes = Vec::new();
         file.take(MAX_PROTECTED + 1)
@@ -66,9 +72,45 @@ impl WindowsVault {
         protection::open(&bytes, &self.binding)
     }
 
-    #[cfg(test)]
-    pub(super) fn seed(&self, snapshot: &Snapshot) {
-        let protected = protection::seal(snapshot, &self.binding).unwrap();
-        std::fs::write(&self.path, protected).unwrap();
+    pub(super) fn change(
+        &self,
+        expected: Uuid,
+        edit: impl FnOnce(&mut Vec<Login>) -> Result<(), Error>,
+        before_commit: impl FnOnce() -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        // Even an empty vault requires verification for its first write.
+        // Never hold the writer lock while waiting for Windows UI.
+        self.verification.require()?;
+        // The lock path stays stable when the encrypted file is replaced.
+        let _writer = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(self.path.with_extension("lock"))
+            .map_err(|_| Error::Unavailable)?;
+        let mut records = if self.path.try_exists().map_err(|_| Error::Unavailable)? {
+            self.read()?
+        } else {
+            Snapshot::default()
+        };
+        if records.revision != expected {
+            return Err(Error::Stale);
+        }
+        edit(&mut records.accounts)?;
+        // Keep an encrypted revision after the last deletion. An older
+        // editor opened on an empty vault must never become valid again.
+        records.revision = Uuid::new_v4();
+        let protected = protection::seal(&records, &self.binding)?;
+        drop(records);
+        let directory = self.path.parent().ok_or(Error::Unavailable)?;
+        let mut next = NamedTempFile::new_in(directory).map_err(|_| Error::Unavailable)?;
+        next.write_all(&protected)
+            .and_then(|_| next.as_file().sync_all())
+            .map_err(|_| Error::Unavailable)?;
+        self.verification.check_window()?;
+        before_commit()?;
+        next.persist(&self.path).map_err(|_| Error::Unavailable)?;
+        Ok(())
     }
 }

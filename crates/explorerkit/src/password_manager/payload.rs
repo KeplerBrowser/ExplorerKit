@@ -7,7 +7,6 @@ const VERSION: &[u8] = b"EK\x02";
 const LIMIT: usize = 4096;
 
 impl Snapshot {
-    #[cfg(test)]
     pub(super) fn encode(&self) -> Result<Zeroizing<Vec<u8>>, Error> {
         self.validate()?;
         // Reserve once so no reallocation abandons plaintext.

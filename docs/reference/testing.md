@@ -94,16 +94,20 @@ produce a review on a Runtime update. Check comparison, one-use confirmation
 and revocation after navigation or a delegate change.
 
 In both modes, the [password profile](../platforms/desktop.md#choose-password-storage-for-a-named-profile)
-cases start with an empty built-in vault or custom provider. The fixture
-then supplies synthetic accounts. It checks the verification window,
-user-selected Fill, dismissal, cross-request choices, provider denial,
-changed revisions, reload and closure. The built-in case uses real DPAPI
-and simulated authorization. It does not exercise an interactive Windows
-Hello prompt or a production path for adding records.
+cases start with an empty built-in vault or custom provider. The built-in
+case adds synthetic accounts through the public API, reopens the profile
+and fills the selected account. It deletes that account, rejects a stale
+picker, renames the other account, changes its password and fills again.
+After the last deletion, reopening must show an empty list. It uses real
+DPAPI and simulates the interactive Windows verification prompt.
+The custom case supplies synthetic accounts through the provider.
+Both cases check the verification window, dismissal, cross-request
+choices, changed revisions, reload and closure.
 
 After changing provider selection, authorization or storage, also run
-the Windows tests for conflicts on reopen, denied access, invalid records
-and encrypted data copied between profiles or origins.
+the Windows tests for conflicting edits, denied access, cancellation,
+failed file replacement, invalid records and encrypted data copied
+between profiles or origins.
 
 ```sh
 cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-autofill --lib password_manager

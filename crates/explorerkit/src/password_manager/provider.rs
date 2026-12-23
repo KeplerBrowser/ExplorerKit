@@ -4,6 +4,8 @@
 //! before creating the Runtime. Storage work runs off the browser thread.
 //! Keep the native event loop running while polling these futures.
 
+#[cfg(test)]
+use super::windows::verification::SimulatedVerification;
 use super::{windows::WindowsVault, Scope, Snapshot, Uuid};
 use crate::{site_data::WebsiteStoreId, WebViewHandle};
 use std::{
@@ -37,7 +39,9 @@ impl std::error::Error for PasswordError {}
 #[cfg(test)]
 pub(crate) mod tests;
 
+mod accounts;
 mod fill;
+pub use accounts::PasswordAccounts;
 pub use fill::PasswordPicker;
 
 /// Trusted storage on a worker thread. The provider owns authorization,
@@ -180,7 +184,7 @@ struct Access {
     scope: Scope,
     window: isize,
     #[cfg(test)]
-    simulate_verification: bool,
+    simulate_verification: Option<SimulatedVerification>,
 }
 
 impl Access {
@@ -189,11 +193,11 @@ impl Access {
         let verification =
             Verification::Interactive(::windows::Win32::Foundation::HWND(self.window as _));
         #[cfg(test)]
-        let verification = if self.simulate_verification {
-            Verification::Simulated(true)
-        } else {
-            verification
-        };
+        let verification = self
+            .simulate_verification
+            .clone()
+            .map(Verification::Simulated)
+            .unwrap_or(verification);
         WindowsVault::open(
             &self.storage.directory,
             &self.storage.owner,
@@ -218,19 +222,20 @@ impl Access {
 
     async fn read(&self) -> Result<Snapshot, Error> {
         let access = self.clone();
-        worker(move || access.load()).await
+        worker(move |_| access.load()).await
     }
 }
 
 async fn worker<T: Send + 'static>(
-    job: impl FnOnce() -> Result<T, Error> + Send + 'static,
+    job: impl FnOnce(&dyn Fn() -> bool) -> Result<T, Error> + Send + 'static,
 ) -> Result<T, Error> {
     let (reply, result) = futures_channel::oneshot::channel();
     std::thread::Builder::new()
         .name("ExplorerKit password storage".into())
         .spawn(move || {
             if !reply.is_canceled() {
-                let _ = reply.send(job());
+                let outcome = job(&|| reply.is_canceled());
+                let _ = reply.send(outcome);
             }
         })
         .map_err(|_| Error::Unavailable)?;
@@ -247,14 +252,14 @@ struct Profile {
     storage: Arc<Storage>,
     views: RefCell<HashMap<WebViewHandle, Weak<Attachment>>>,
     #[cfg(test)]
-    simulate_verification: std::cell::Cell<bool>,
+    simulate_verification: RefCell<Option<SimulatedVerification>>,
 }
 
 impl PasswordProfile {
     /// Open the built-in vault for an explicitly opted-in named store.
     /// Supply the same private application directory on each launch.
-    /// Windows reads existing records only. A new vault starts empty and
-    /// cannot be populated by a web login.
+    /// Use [Self::accounts] to manage records manually. A web login cannot
+    /// populate the vault.
     pub fn new(store: WebsiteStoreId, directory: impl AsRef<Path>) -> Result<Self, PasswordError> {
         Self::open(store, directory.as_ref(), None)
     }
@@ -279,13 +284,23 @@ impl PasswordProfile {
             storage: Arc::new(Storage::open(directory, store, provider)?),
             views: RefCell::default(),
             #[cfg(test)]
-            simulate_verification: std::cell::Cell::new(false),
+            simulate_verification: RefCell::default(),
         })))
     }
 
     /// The persistent website store this opt-in is reserved for.
     pub fn store(&self) -> WebsiteStoreId {
         self.0.store
+    }
+
+    fn access(&self, scope: Scope, window: isize) -> Access {
+        Access {
+            storage: self.0.storage.clone(),
+            scope,
+            window,
+            #[cfg(test)]
+            simulate_verification: self.0.simulate_verification.borrow().clone(),
+        }
     }
 
     pub(crate) fn attach(&self, view: WebViewHandle, target: Target) -> Rc<Attachment> {
@@ -352,13 +367,7 @@ impl Attachment {
         Ok(Operation {
             owner: Rc::downgrade(self),
             token,
-            access: Access {
-                storage: self.profile.0.storage.clone(),
-                scope,
-                window: self.target.window,
-                #[cfg(test)]
-                simulate_verification: self.profile.0.simulate_verification.get(),
-            },
+            access: self.profile.access(scope, self.target.window),
         })
     }
 }

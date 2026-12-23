@@ -3,6 +3,12 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
 };
+use std::{
+    future::Future,
+    num::NonZeroIsize,
+    task::{Context, Poll, Waker},
+    time::{Duration, Instant},
+};
 
 const ORIGIN: &str = "https://fixture.test";
 
@@ -50,18 +56,142 @@ impl PasswordProvider for Custom {
     }
 }
 
-#[cfg(feature = "password-autosave")]
-pub(crate) fn empty_profile(directory: &Path, custom: Option<Arc<Custom>>) -> PasswordProfile {
-    if let Some(provider) = custom {
-        return PasswordProfile::with_provider(scope().store, directory, provider).unwrap();
-    }
-    let profile = PasswordProfile::new(scope().store, directory).unwrap();
-    profile.0.simulate_verification.set(true);
+pub(crate) fn simulate_verification(profile: &PasswordProfile) {
     profile
+        .0
+        .simulate_verification
+        .replace(Some(Arc::new(|| true)));
+}
+
+fn wait<T>(future: impl Future<Output = T>) -> T {
+    let mut future = std::pin::pin!(future);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Poll::Ready(result) = future
+            .as_mut()
+            .poll(&mut Context::from_waker(Waker::noop()))
+        {
+            return result;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn dropping_add_while_verification_is_pending_keeps_the_vault_empty() {
+    use std::sync::mpsc::{channel, RecvTimeoutError};
+    let root = tempfile::tempdir().unwrap();
+    let window = NonZeroIsize::new(1).unwrap();
+    let profile = PasswordProfile::new(scope().store, root.path()).unwrap();
+    let timeout = Duration::from_secs(10);
+    let (prompt, started) = channel();
+    let (approve, decision) = channel();
+    let decision = Mutex::new(decision);
+    profile
+        .0
+        .simulate_verification
+        .replace(Some(Arc::new(move || {
+            prompt.send(()).unwrap();
+            decision.lock().unwrap().recv_timeout(timeout).unwrap()
+        })));
+    let accounts = wait(profile.accounts(window, ORIGIN)).unwrap();
+    drop(profile);
+    let mut add = Box::pin(accounts.add("cancelled", Zeroizing::new("synthetic".into())));
+    assert!(add
+        .as_mut()
+        .poll(&mut Context::from_waker(Waker::noop()))
+        .is_pending());
+    started.recv_timeout(timeout).unwrap();
+    drop(add);
+    approve.send(true).unwrap();
+    // The worker owns the last copy of the verifier until the write finishes.
+    assert_eq!(
+        started.recv_timeout(timeout),
+        Err(RecvTimeoutError::Disconnected)
+    );
+    let reopened = PasswordProfile::new(scope().store, root.path()).unwrap();
+    simulate_verification(&reopened);
+    assert!(wait(reopened.accounts(window, ORIGIN))
+        .unwrap()
+        .labels()
+        .is_empty());
+}
+
+#[test]
+fn manual_changes_require_the_reviewed_store_origin_and_revision() {
+    let root = tempfile::tempdir().unwrap();
+    let window = NonZeroIsize::new(1).unwrap();
+    let open = |store| {
+        let profile = PasswordProfile::new(store, root.path()).unwrap();
+        simulate_verification(&profile);
+        profile
+    };
+    let profile = open(scope().store);
+    let list = || wait(profile.accounts(window, ORIGIN)).unwrap();
+    let other = open(scope().store);
+    let password = || Zeroizing::new("synthetic".to_owned());
+    for invalid in [
+        "http://fixture.test",
+        "https://fixture.test/path",
+        "https://a@fixture.test",
+    ] {
+        assert!(wait(profile.accounts(window, invalid)).is_err());
+    }
+    let original = list();
+    assert!(original.labels().is_empty() && original.origin() == ORIGIN);
+    wait(list().add("one", password())).unwrap();
+    let stale = list();
+    wait(
+        wait(other.accounts(window, ORIGIN))
+            .unwrap()
+            .add("two", password()),
+    )
+    .unwrap();
+    assert_eq!(wait(stale.delete("one")), Err(Error::Stale));
+    assert!(wait(other.accounts(window, "https://fixture.test:8443"))
+        .unwrap()
+        .labels()
+        .is_empty());
+    assert!(
+        wait(open(WebsiteStoreId::try_from([8; 16]).unwrap()).accounts(window, ORIGIN))
+            .unwrap()
+            .labels()
+            .is_empty()
+    );
+    assert_eq!(wait(list().add("one", password())), Err(Error::Conflict));
+    assert_eq!(wait(list().edit("one", "two", None)), Err(Error::Conflict));
+    assert_eq!(wait(list().delete("missing")), Err(Error::Stale));
+    assert_eq!(wait(list().add("", password())), Err(Error::Conflict));
+    assert_eq!(
+        wait(list().edit("two", "two", Some(Zeroizing::new(String::new())))),
+        Err(Error::Conflict)
+    );
+    assert!(wait(list().add("large", Zeroizing::new("x".repeat(4096)))).is_err());
+    assert!(list().labels() == ["one", "two"]);
+    wait(list().edit("one", "renamed", None)).unwrap();
+    let records = other
+        .access(scope(), window.get())
+        .native()
+        .authorized_read()
+        .unwrap();
+    assert!(records.accounts[0].label == "renamed" && records.accounts[0].password == password());
+    drop(records);
+    wait(list().delete("renamed")).unwrap();
+    assert!(list().labels() == ["two"]);
+    wait(list().delete("two")).unwrap();
+    assert_eq!(wait(original.add("stale", password())), Err(Error::Stale));
+    assert!(list().labels().is_empty());
+    let accounts = list();
+    fs::write(profile.0.storage.directory.join("owner"), b"changed").unwrap();
+    assert_eq!(
+        wait(accounts.add("stale", password())),
+        Err(Error::Conflict)
+    );
 }
 
 #[cfg(feature = "password-autosave")]
-pub(crate) fn seed(profile: &PasswordProfile, custom: Option<&Custom>, label: &str, secret: &str) {
+pub(crate) fn supply_custom(provider: &Custom, label: &str, secret: &str) {
     let records = PasswordRecords::from_accounts(
         Uuid::new_v4().into_bytes(),
         [
@@ -70,21 +200,7 @@ pub(crate) fn seed(profile: &PasswordProfile, custom: Option<&Custom>, label: &s
         ],
     )
     .unwrap();
-    if let Some(provider) = custom {
-        *provider.records.lock().unwrap() = Some(records);
-        return;
-    }
-    let storage = &profile.0.storage;
-    let root = storage.directory.parent().unwrap().parent().unwrap();
-    let reopened = PasswordProfile::new(scope().store, root).unwrap();
-    Access {
-        storage: reopened.0.storage.clone(),
-        scope: scope(),
-        window: 0,
-        simulate_verification: true,
-    }
-    .native()
-    .seed(&records.0);
+    *provider.records.lock().unwrap() = Some(records);
 }
 
 #[cfg(feature = "password-autosave")]

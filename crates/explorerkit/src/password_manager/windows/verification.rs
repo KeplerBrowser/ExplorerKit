@@ -18,18 +18,31 @@ use ::windows::{
 };
 use windows_future::IAsyncOperation;
 
+#[cfg(test)]
+pub(crate) type SimulatedVerification = std::sync::Arc<dyn Fn() -> bool + Send + Sync>;
+
 pub(crate) enum Verification {
     Interactive(HWND),
     #[cfg(test)]
-    Simulated(bool),
+    Simulated(SimulatedVerification),
 }
 
 impl Verification {
+    pub(super) fn check_window(&self) -> Result<(), Error> {
+        match self {
+            Self::Interactive(window) => active_on_another_thread(*window)
+                .then_some(())
+                .ok_or(Error::Unavailable),
+            #[cfg(test)]
+            Self::Simulated(_) => Ok(()),
+        }
+    }
+
     pub(super) fn require(&self) -> Result<(), Error> {
         match self {
             Self::Interactive(window) => verify(*window),
             #[cfg(test)]
-            Self::Simulated(allow) => allow.then_some(()).ok_or(Error::Unavailable),
+            Self::Simulated(allow) => allow().then_some(()).ok_or(Error::Unavailable),
         }
     }
 }
