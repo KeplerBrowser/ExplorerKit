@@ -115,8 +115,11 @@ cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features 
 The test uses a hidden window, a disposable named store and local HTML
 with a synthetic base URL. It does not test TLS. The page independently
 checks the original, live and replacement fields, notifications and
-submission. Cases include same-URL views and reloads, dismissal, unsafe
-destinations, synchronous replacement and view retirement.
+submission. Check that only the login changes when registration appears
+first, including when a login field uses an explicit form owner. Cases
+also cover `username webauthn`, a second login appearing between writes,
+same-URL views and reloads, dismissal, unsafe destinations, synchronous
+replacement and view retirement.
 The mixed build checks Servo rejection and WebKit automation eligibility
 without opening an automation connection.
 
@@ -137,8 +140,11 @@ an isolated view with synthetic data and a test-only trust pin. Check one
 normal POST for each allowed navigation, none for denial and no credential
 contents in events or output. Check the exact origin and view, confirmation,
 dismissal and unchanged comparison after navigation. Include a result page
-with an iframe, a duplicate field removed during submit, a registration form,
-a scripted submission and an HTTP error. Hold a review across navigation,
+with an iframe, a duplicate field removed during submit, a scripted submission
+and an HTTP error. Give login and registration the same names and destination.
+Only the login POST should trigger a review. Repeat with `username webauthn`,
+external controls and two eligible logins. Neither login should trigger
+a review in the last case. Hold a review across navigation,
 opt-out, detach and destruction. Verify that neither comparison nor
 confirmation can succeed afterward.
 

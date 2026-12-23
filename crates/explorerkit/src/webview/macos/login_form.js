@@ -12,14 +12,27 @@ function editable(input) {
 // Form controls named "action", "method", etc. can shadow form properties.
 const property = (form, key) => Reflect.get(HTMLFormElement.prototype, key, form);
 function candidate() {
-    const passwords = [...doc.querySelectorAll("input")].filter(el => el.type === "password");
+    let login;
+    for (const form of doc.querySelectorAll("form")) {
+        if (!(form instanceof HTMLFormElement)) continue;
+        const match = loginFor(form);
+        if (!match) continue;
+        if (login) return;
+        login = match;
+    }
+    return login;
+}
+
+function loginFor(form) {
+    // The native collection includes external controls and excludes other owners.
+    const fields = [...property(form, "elements")];
+    const passwords = fields.filter(el => el instanceof HTMLInputElement && el.type === "password");
     if (passwords.length !== 1) return;
     const password = passwords[0];
-    const form = password.form;
-    if (!form || password.autocomplete !== "current-password" || !editable(password)) return;
-    const fields = [...property(form, "elements")];
+    if (password.autocomplete !== "current-password" || !editable(password)) return;
     const names = fields.filter(el => el instanceof HTMLInputElement &&
-        (el.type === "text" || el.type === "email") && el.autocomplete === "username");
+        (el.type === "text" || el.type === "email") &&
+        (el.autocomplete === "username" || el.autocomplete === "username webauthn"));
     if (names.length !== 1 || !editable(names[0])) return;
     // Accept only the two exact roles above. Other controls can declare a
     // credential role inside a token list, e.g. "section-b username".

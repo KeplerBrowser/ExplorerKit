@@ -548,12 +548,18 @@ or to `Err(PasswordAutofillError)` if recognition fails. On a match, you get
 one `PasswordAutofillRequest`. Drop it to dismiss. Your app owns storage,
 policy, presentation and authorization.
 
-ExplorerKit looks only in the main document. It requires a single password
-input and a text or email input with the same
-[form owner](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms).
-Both must be visible in the viewport, editable and explicitly marked with
-the [autocomplete tokens](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill)
-`current-password` and `username`, respectively.
+The main document must contain exactly one eligible login form. A separate
+registration form can appear alongside it. ExplorerKit groups controls by
+their [form owner](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms),
+including controls outside the form. A second password input on the same
+form disqualifies it, even if hidden.
+
+Both login fields must be visible in the viewport and editable. ExplorerKit
+uses WebKit's normalized [autocomplete tokens](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill-detail-tokens).
+The text or email input must specify `username` or `username webauthn`.
+The password input must specify `current-password`. Filling does not start
+a passkey request.
+
 The [form destination](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#attributes-for-form-submission)
 must use HTTPS POST to the [same origin](https://html.spec.whatwg.org/multipage/browsers.html#same-origin)
 in the current frame. Ambiguous forms, submitter overrides and registration
@@ -625,8 +631,8 @@ New views start with offers disabled. A missing attachment returns `NotReady`.
 An existing native input delegate returns `Busy` and remains in place.
 
 Only opted-in views run a main-document script in a separate WebKit content
-world. It checks the [login roles](#password-autofill), the submitting form
-and the [user-initiated navigation](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigateevent-userinitiated).
+world. It checks that submitting the [one eligible login form](#password-autofill)
+triggered the [user-initiated navigation](https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-navigateevent-userinitiated).
 It never reads field values. Both roles must have distinct, unambiguous names.
 The native [submission notification](https://developer.apple.com/documentation/webkit/wkforminfo)
 supplies a suggestion for the matching same-origin HTTPS POST. The SDK
