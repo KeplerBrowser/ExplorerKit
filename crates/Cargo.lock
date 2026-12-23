@@ -1850,6 +1850,7 @@ dependencies = [
  "euclid",
  "explorerkit-embedder",
  "explorerkit-host",
+ "futures-channel",
  "gdkx11",
  "gleam",
  "glow",
@@ -1871,12 +1872,16 @@ dependencies = [
  "servo",
  "sha2 0.10.9",
  "surfman",
+ "tempfile",
  "url",
+ "uuid",
  "webkit2gtk",
  "webrender_api",
  "webview2-com",
  "windows 0.62.2",
+ "windows-future 0.3.2",
  "x11rb",
+ "zeroize",
 ]
 
 [[package]]

@@ -197,6 +197,11 @@ impl Session {
         }
     }
 
+    pub(super) fn pending_choice(&self) -> bool {
+        let operation = self.operation.borrow().clone();
+        operation.is_some_and(|op| op.active() && matches!(*op.phase.borrow(), Phase::Offered(_)))
+    }
+
     pub fn request(self: &Rc<Self>) -> PasswordAutofillFuture {
         if self.operation.borrow().as_ref().is_some_and(|operation| {
             matches!(

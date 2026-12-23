@@ -42,6 +42,9 @@ private-api = []
 # Optional scripts for desktop system views. None selects an engine.
 find = ["explorerkit-embedder/find"]
 password-autofill = [
+    "dep:futures-channel", "dep:uuid", "dep:zeroize", "dep:tempfile",
+    "dep:windows-future", "windows?/Security_Credentials_UI",
+    "windows?/Win32_Security_Cryptography", "windows?/Win32_System_WinRT",
     "objc2-web-kit?/WKUserContentController",
     "objc2-web-kit?/WKScriptMessage",
     "objc2-web-kit?/WKScriptMessageHandlerWithReply",
@@ -132,6 +135,12 @@ webkit2gtk = { version = "2.0", optional = true, features = ["v2_38"] }
 x11rb = { version = "0.13", optional = true }
 
 [target.'cfg(target_os = "windows")'.dependencies]
+futures-channel = { version = "0.3", optional = true }
+uuid = { version = "1", features = ["v4"], optional = true }
+zeroize = { version = "1.9", optional = true }
+tempfile = { version = "3.27", optional = true }
+sha2 = { version = "=0.10.9", optional = true }
+windows-future = { version = "0.3.2", optional = true }
 serde_json = { version = "1", optional = true }
 webview2-com = { workspace = true, optional = true }
 windows = { version = "0.62.2", optional = true, features = ["Win32_Foundation", "Win32_Graphics_DirectComposition", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging", "Win32_System_Threading", "Win32_System_Com", "Win32_System_Registry"] }

@@ -33,6 +33,13 @@ impl Profile {
     // Use this same name for the controller options, file lock and clear helper.
     pub fn for_host(_host: &WindowsWebView2Host, id: Option<WebsiteStoreId>) -> Option<Self> {
         let suffix = id.map(|id| format!("{:032x}", u128::from_be_bytes(id.into_bytes())));
+        #[cfg(feature = "password-autofill")]
+        if let Some(id) = id.filter(|id| _host.password_profiles.contains_key(id)) {
+            return Some(Self {
+                name: format!("ekvault{:032x}", u128::from_be_bytes(id.into_bytes())),
+                root: Some(_host.folder.clone()),
+            });
+        }
         #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
         if let Some(manager) = _host.password_manager {
             let prefix = match manager {

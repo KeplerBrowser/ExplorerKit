@@ -69,6 +69,8 @@ pub struct WindowsWebView2Host {
     download_handler: Option<ICoreWebView2DownloadStartingEventHandler>,
     #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
     password_manager: Option<WindowsPasswordManager>,
+    #[cfg(feature = "password-autofill")]
+    password_profiles: HashMap<WebsiteStoreId, crate::passwords::PasswordProfile>,
     #[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
     test_core: Option<Rc<std::cell::RefCell<Option<ICoreWebView2>>>>,
     views: HashMap<WebViewHandle, Page>,
@@ -85,6 +87,8 @@ type ParentResolver = dyn Fn(&HostSurface) -> Option<NonZeroIsize>;
 #[derive(Default)]
 struct Page {
     native: Option<MountedPage>,
+    #[cfg(feature = "password-autofill")]
+    passwords: Option<crate::passwords::PasswordProfile>,
     // Drop the controller before releasing the shared store lock.
     store: Option<Store>,
     pending_url: Option<String>,
@@ -97,6 +101,8 @@ fn error(message: impl std::fmt::Display) -> HostError {
 }
 
 struct MountedPage {
+    #[cfg(feature = "password-autofill")]
+    _provider: Option<Rc<crate::passwords::Attachment>>,
     #[cfg(feature = "password-autofill")]
     password: Option<Rc<password::Session>>,
     #[cfg(feature = "find")]
@@ -179,6 +185,8 @@ impl WindowsWebView2Host {
             download_handler: None,
             #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
             password_manager: None,
+            #[cfg(feature = "password-autofill")]
+            password_profiles: HashMap::new(),
             #[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
             test_core: None,
             views: HashMap::new(),
@@ -210,6 +218,22 @@ impl WindowsWebView2Host {
     pub fn with_password_manager(mut self, manager: WindowsPasswordManager) -> Self {
         self.password_manager = Some(manager);
         self
+    }
+
+    /// Reserve an isolated WebView2 profile for an opted-in named store.
+    /// A host-wide password manager cannot be combined with per-store providers.
+    /// Keep a clone of the profile for account selection.
+    #[cfg(feature = "password-autofill")]
+    pub fn with_password_profile(
+        mut self,
+        profile: crate::passwords::PasswordProfile,
+    ) -> Result<Self, crate::passwords::PasswordError> {
+        if self.password_manager.is_some() || self.password_profiles.contains_key(&profile.store())
+        {
+            return Err(crate::passwords::PasswordError::Conflict);
+        }
+        self.password_profiles.insert(profile.store(), profile);
+        Ok(self)
     }
 
     /// Asks the host on the UI thread whether to consume an initial WebView2
@@ -323,6 +347,12 @@ impl Host for WindowsWebView2Host {
         id: WebViewHandle,
         store: Option<WebsiteStoreId>,
     ) -> Result<(), HostError> {
+        #[cfg(feature = "password-autofill")]
+        if self.password_manager.is_some() && !self.password_profiles.is_empty() {
+            return Err(error("conflicting password providers"));
+        }
+        #[cfg(feature = "password-autofill")]
+        let passwords = store.and_then(|id| self.password_profiles.get(&id).cloned());
         let store = Profile::for_host(self, store)
             .map(|profile| Store::open(self.store_environment()?, profile))
             .transpose()
@@ -332,6 +362,8 @@ impl Host for WindowsWebView2Host {
             id,
             Page {
                 store,
+                #[cfg(feature = "password-autofill")]
+                passwords,
                 ..Page::default()
             },
         );
@@ -343,6 +375,10 @@ impl Host for WindowsWebView2Host {
         store: WebsiteStoreId,
     ) -> Result<SiteDataOperation<()>, SiteDataError> {
         self.views.retain(|_, page| !page.observations.closed.get());
+        #[cfg(feature = "password-autofill")]
+        if self.password_manager.is_some() && !self.password_profiles.is_empty() {
+            return Err(SiteDataError::admission(SiteDataErrorKind::InvalidInput));
+        }
         let profile = Profile::for_host(self, Some(store)).expect("explicit store is named");
         let composition = self.composition.is_some();
         let (clear, operation) = Clear::start(self.store_environment()?, profile, composition)?;
@@ -448,6 +484,10 @@ impl Host for WindowsWebView2Host {
             if let Some(manager) = self.password_manager {
                 manager.configure(&_profile, &core)?;
             }
+            #[cfg(feature = "password-autofill")]
+            if page.passwords.is_some() {
+                WindowsPasswordManager::Host.configure(&_profile, &core)?;
+            }
         }
         native::configure_user_agent(&core, &self.system_user_agent)?;
         match &presentation {
@@ -460,7 +500,9 @@ impl Host for WindowsWebView2Host {
         #[cfg(any(feature = "find", feature = "password-autofill"))]
         let contexts = Rc::new(devtools::Contexts::default());
         #[cfg(feature = "password-autofill")]
-        let password = (self.password_manager == Some(WindowsPasswordManager::Host)).then(|| {
+        let password = (self.password_manager == Some(WindowsPasswordManager::Host)
+            || page.passwords.is_some())
+        .then(|| {
             let hwnd = match &presentation {
                 Presentation::Window(_, mount) => mount.0,
                 Presentation::Visual(_) => parent,
@@ -510,6 +552,31 @@ impl Host for WindowsWebView2Host {
             .map_err(error)?;
         }
         let mounted = MountedPage {
+            #[cfg(feature = "password-autofill")]
+            _provider: page.passwords.as_ref().map(|profile| {
+                use ::windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
+                // SAFETY: The validated parent is owned by this UI thread.
+                let window = unsafe { GetAncestor(parent, GA_ROOT) }.0 as isize;
+                let session = Rc::downgrade(password.as_ref().expect("managed session"));
+                profile.attach(
+                    id,
+                    crate::passwords::Target {
+                        window,
+                        recognize: {
+                            let weak = session.clone();
+                            Box::new(move || {
+                                Ok(weak
+                                    .upgrade()
+                                    .ok_or(crate::passwords::PasswordError::Stale)?
+                                    .request())
+                            })
+                        },
+                        pending: Box::new(move || {
+                            session.upgrade().is_some_and(|s| s.pending_choice())
+                        }),
+                    },
+                )
+            }),
             #[cfg(feature = "password-autofill")]
             password,
             #[cfg(feature = "find")]

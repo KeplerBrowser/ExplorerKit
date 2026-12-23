@@ -132,7 +132,9 @@ features = ["system-webview", "find", "favicon"]
   `private-api` explicitly only if you accept the private interfaces above.
   Without it, `favicon` has no effect.
 - [Password autofill](capabilities.md#password-autofill) requires `password-autofill`. The host
-  must request recognition each time.
+  must request recognition each time. On Windows the same feature also enables
+  [named password profiles](../platforms/desktop.md#choose-password-storage-for-a-named-profile).
+  The host opts in separately for each store.
 - [macOS password save offers](capabilities.md#password-save-offers) require
   `password-autosave`, `private-api` and a separate per-view registration.
   Registered views check submission metadata in an isolated world.

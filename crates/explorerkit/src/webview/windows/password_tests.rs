@@ -461,12 +461,94 @@ fn check_lifetime(
     });
 }
 
-fn exercise(
-    root: &Path,
-    composition: bool,
-    manager: Option<WindowsPasswordManager>,
-    profiles: &mut HashSet<String>,
+fn check_provider(
+    runtime: &mut TestRuntime,
+    view: WebViewHandle,
+    other: WebViewHandle,
+    core: &ICoreWebView2,
+    profile: &crate::passwords::PasswordProfile,
+    custom: Option<&crate::passwords::tests::Custom>,
+    parent: HWND,
 ) {
+    use crate::passwords::PasswordError as Error;
+    assert_eq!(
+        crate::passwords::tests::owner_window(profile, view),
+        parent.0 as isize
+    );
+    assert!(matches!(
+        finish(runtime, profile.request_autofill(other)),
+        Err(Error::Unavailable)
+    ));
+    let legacy = runtime.request_password_autofill(view).unwrap();
+    assert!(matches!(
+        finish(runtime, legacy),
+        Err(PasswordAutofillError::Unsupported)
+    ));
+    assert_eq!(
+        runtime.set_password_save_delegate(view, Some(Rc::new(Reviews::default()))),
+        Err(PasswordSaveError::Unsupported)
+    );
+    assert!(finish(runtime, profile.request_autofill(view))
+        .unwrap()
+        .is_none());
+    assert!(page(core, "state()") == CLEAN);
+    crate::passwords::tests::seed(profile, custom, USER, PASSWORD);
+    let select = |runtime: &mut TestRuntime| {
+        let mut picker = finish(runtime, profile.request_autofill(view))
+            .unwrap()
+            .unwrap();
+        assert_eq!(picker.view(), view);
+        assert!(picker.origin() == "https://fixture.test");
+        let choices = picker.choices().unwrap();
+        assert_eq!(choices.len(), 2);
+        let selected = choices.into_iter().find(|c| c.label() == USER).unwrap();
+        (picker, selected)
+    };
+    drop(select(runtime));
+    let (old, foreign) = select(runtime);
+    let (new, _) = select(runtime);
+    assert!(old.origin() == new.origin());
+    assert_eq!(finish(runtime, new.fill(foreign)), Err(Error::Stale));
+    drop(old);
+    if let Some(custom) = custom {
+        let (picker, choice) = select(runtime);
+        custom.revise();
+        assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
+        let (picker, choice) = select(runtime);
+        custom.deny.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            finish(runtime, picker.fill(choice)),
+            Err(Error::Unavailable)
+        );
+        custom
+            .deny
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+    let (picker, choice) = select(runtime);
+    load(runtime, view, core, URL);
+    assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
+    assert!(page(core, "state()") == CLEAN);
+    let (picker, choice) = select(runtime);
+    assert_eq!(finish(runtime, picker.fill(choice)), Ok(()));
+    assert!(page(core, "state()") == COMPLETE);
+    load(runtime, view, core, URL);
+    let (picker, choice) = select(runtime);
+    runtime.destroy_webview(view).unwrap();
+    assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
+    assert!(matches!(
+        finish(runtime, profile.request_autofill(view)),
+        Err(Error::Unavailable)
+    ));
+}
+
+#[derive(Clone, Copy)]
+enum Policy {
+    Existing(Option<WindowsPasswordManager>),
+    BuiltIn,
+    Custom,
+}
+
+fn exercise(root: &Path, composition: bool, policy: Policy, profiles: &mut HashSet<String>) {
     let parent = Mount(unsafe {
         CreateWindowExW(
             WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
@@ -486,13 +568,31 @@ fn exercise(
     });
     let HWND(raw) = parent.0;
     let hwnd = NonZeroIsize::new(raw as isize);
-    let folder = root.join("profiles");
+    let store = WebsiteStoreId::try_from([7; 16]).unwrap();
+    let (manager, folder) = match policy {
+        Policy::Existing(manager) => (manager, root.join("profiles")),
+        Policy::BuiltIn => (None, root.join("builtin")),
+        Policy::Custom => (None, root.join("custom")),
+    };
+    let custom = matches!(policy, Policy::Custom)
+        .then(|| std::sync::Arc::new(crate::passwords::tests::Custom::default()));
+    let provider = (!matches!(policy, Policy::Existing(_))).then(|| {
+        let directory = root.join(if custom.is_some() {
+            "custom-data"
+        } else {
+            "builtin-data"
+        });
+        crate::passwords::tests::empty_profile(&directory, custom.clone())
+    });
     let mut host = WindowsWebView2Host::new(move |_| hwnd, folder.clone()).unwrap();
     if composition {
         host = host.with_composition();
     }
     if let Some(manager) = manager {
         host = host.with_password_manager(manager);
+    }
+    if let Some(profile) = &provider {
+        host = host.with_password_profile(profile.clone()).unwrap();
     }
     // Policy can redirect the UDF. Verify the actual environment before any
     // profile is opened, modified, or cleared, including the default path.
@@ -511,7 +611,6 @@ fn exercise(
     host.test_core = Some(slot.clone());
     let mut runtime = Runtime::new(host);
     let session = runtime.create_session();
-    let store = WebsiteStoreId::try_from([7; 16]).unwrap();
     let attach = |runtime: &mut TestRuntime, named: bool| {
         let builder = runtime.webview(session);
         let view = if named {
@@ -561,6 +660,21 @@ fn exercise(
     let (other, sibling, unnamed) = attach(&mut runtime, false);
     let (view, core, named) = attach(&mut runtime, true);
     assert!(profiles.insert(unnamed) && profiles.insert(named.clone()));
+    if let Some(profile) = &provider {
+        assert!(named.starts_with("ekvault"));
+        check_provider(
+            &mut runtime,
+            view,
+            other,
+            &core,
+            profile,
+            custom.as_deref(),
+            parent.0,
+        );
+        assert!(page(&sibling, "state()") == CLEAN);
+        runtime.destroy_webview(other).unwrap();
+        return;
+    }
     if manager != Some(WindowsPasswordManager::Host) {
         for id in [other, view] {
             let request = runtime.request_password_autofill(id).unwrap();
@@ -623,6 +737,40 @@ fn exercise(
 
 struct Scratch(PathBuf);
 
+#[test]
+fn reject_conflicting_profile_owners_in_both_builder_orders() {
+    let root = tempfile::tempdir().unwrap();
+    let store = WebsiteStoreId::try_from([7; 16]).unwrap();
+    let profile = crate::passwords::PasswordProfile::new(store, root.path()).unwrap();
+    let host = || WindowsWebView2Host::new(|_| None, root.path().join("unused")).unwrap();
+    assert!(host()
+        .with_password_profile(profile.clone())
+        .unwrap()
+        .with_password_profile(profile.clone())
+        .is_err());
+    for legacy in [
+        WindowsPasswordManager::Host,
+        WindowsPasswordManager::WebView2,
+    ] {
+        assert!(host()
+            .with_password_manager(legacy)
+            .with_password_profile(profile.clone())
+            .is_err());
+        let mixed = host()
+            .with_password_profile(profile.clone())
+            .unwrap()
+            .with_password_manager(legacy);
+        let mut runtime = Runtime::new(mixed);
+        let session = runtime.create_session();
+        assert!(runtime
+            .webview(session)
+            .website_store(store)
+            .create()
+            .is_err());
+        assert!(runtime.clear_website_data(store).is_err());
+    }
+}
+
 impl Drop for Scratch {
     fn drop(&mut self) {
         // WebView2 releases profile files asynchronously after the last controller closes.
@@ -654,7 +802,15 @@ fn password_managers() {
             Some(WindowsPasswordManager::WebView2),
             Some(WindowsPasswordManager::Host),
         ] {
-            exercise(&scratch.0, composition, manager, &mut profiles);
+            exercise(
+                &scratch.0,
+                composition,
+                Policy::Existing(manager),
+                &mut profiles,
+            );
+        }
+        for policy in [Policy::BuiltIn, Policy::Custom] {
+            exercise(&scratch.0, composition, policy, &mut HashSet::new());
         }
     }
 }

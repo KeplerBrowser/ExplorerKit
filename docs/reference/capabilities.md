@@ -83,8 +83,18 @@ Windows. Enable [`system-webview` and `password-autofill`](crates.md#optional-sy
   context, `navigation.currentEntry`, `URL.parse()` and `Element.checkVisibility()`.
   Older runtimes can attach a view and still fail recognition.
 
-Other configurations, including Servo, WebKit automation and WebView2's
-native password manager, return `PasswordAutofillError::Unsupported`.
+For [Windows password profiles](../platforms/desktop.md#choose-password-storage-for-a-named-profile),
+use `PasswordProfile::request_autofill` in either HWND or DirectComposition
+mode. The legacy Runtime call returns `PasswordAutofillError::Unsupported`
+on these views, Servo, WebKit automation and WebView2's native manager.
+
+A trusted custom provider can supply existing accounts. The built-in
+reader uses [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata)
+and requests [verification for the foreground window](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
+before revealing labels and again before Fill. DPAPI alone cannot isolate
+apps running as the same Windows user. The built-in format supports up to
+4096 encoded bytes per store and origin. This release has no public way
+to populate a new built-in vault, import accounts or sync records.
 
 ### Password save offers
 
@@ -95,6 +105,12 @@ Native Rust apps can register a trusted `PasswordSaveDelegate` per view with
 | --- | --- | --- |
 | [macOS 27+ system WebKit](macos-system-webview.md#password-save-offers) | `private-api` | A native submission suggestion, independent of password autofill |
 | [Windows WebView2](../platforms/desktop.md#review-a-windows-fill) in either presentation mode | `password-autofill` and `WindowsPasswordManager::Host` | Only the account the app supplied for a completed Fill. ExplorerKit never reads credentials typed into the page. |
+
+**Direct-login Save and Update are unsupported on Windows.** A login
+cannot populate an empty built-in vault or update an existing password
+with either provider. Provider-managed views reject the Runtime save
+delegate. The separate `Host` option can review its own completed Fill.
+WebView2 manages its own native prompts separately.
 
 WebKit on macOS 27.0.1 required a private input delegate for delivery of its
 public submission callback. Private interfaces can change. Other configurations,
@@ -196,11 +212,12 @@ ExplorerKit checks the profile before navigating and never falls back to the
 default.
 
 In either presentation mode, [choosing a password manager](../platforms/desktop.md#choose-a-windows-password-manager)
-selects a separate set of profiles. `WebView2`, `Host` and the unconfigured
-host each use different cookies and site data, even with the same store ID
-or no ID. Use the same manager selection and folder when clearing a named store.
+selects a separate set of profiles. `WebView2`, `Host`, provider-managed
+stores and unconfigured stores use separate cookies and site data for
+the same store ID. Use the same manager selection and folder when clearing
+a named store. Clearing website data leaves the password vault intact.
 
-Both choices require [WebView2 Profile6](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile6#get_ispasswordautosaveenabled).
+All manager choices require [WebView2 Profile6](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile6#get_ispasswordautosaveenabled).
 Attachment fails if ExplorerKit cannot verify the profile or its shared
 password autosave setting. With autosave off, WebView2 can still suggest
 or fill previously saved passwords. Reserve `Host` profiles for your app's

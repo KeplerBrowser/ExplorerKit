@@ -18,6 +18,20 @@
 ))]
 mod surface_host;
 
+#[cfg(all(
+    target_os = "windows",
+    feature = "system-webview",
+    feature = "password-autofill"
+))]
+mod password_manager;
+
+#[cfg(all(
+    target_os = "windows",
+    feature = "system-webview",
+    feature = "password-autofill"
+))]
+pub use password_manager::provider as passwords;
+
 pub mod controls;
 pub mod events;
 pub mod host;

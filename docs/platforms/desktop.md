@@ -182,11 +182,61 @@ To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
+### Choose password storage for a named profile
+
+Enable `system-webview` and `password-autofill` on Windows. Use this path
+to offer [existing accounts](../reference/capabilities.md#password-autofill)
+in your own picker. For accounts your app already manages, supply a trusted
+provider. A new built-in vault starts empty.
+
+```rust
+use explorerkit::passwords::PasswordProfile;
+use explorerkit::Runtime;
+
+let passwords = PasswordProfile::with_provider(store, &app_data, provider)?;
+let host = host.with_password_profile(passwords.clone())?;
+let mut runtime = Runtime::new(host);
+let session = runtime.create_session();
+let page = runtime.webview(session).website_store(store).create()?;
+```
+
+For the built-in vault, use `PasswordProfile::new(store, &app_data)?`.
+Give each app a private directory outside the WebView2 data folder and
+all web content directories. Reuse that directory and the same provider
+for the same store on every launch. ExplorerKit records the choice on
+first use. A conflict, damaged marker or provider failure stops the
+operation. There is no automatic migration or fallback.
+
+Register each store once on `WindowsWebView2Host`. Leave
+`with_password_manager` unset on that host. Unregistered stores keep
+their usual settings. Keep the profile handle for your UI.
+
+1. When the user asks to fill the active page, await
+   `passwords.request_autofill(page)`. Keep pumping Win32 messages.
+   An absent picker means no eligible form or account was found.
+2. Show `picker.origin()` and the labels of `picker.choices()?` in your
+   native picker. Drop the picker on dismissal or a change of active view.
+3. Pass only the user's selection to `picker.fill(choice).await`. ExplorerKit
+   reauthorizes access and checks the saved revision and target again.
+   The page can read filled values. Never retry a partial write automatically.
+
+Supply custom storage as an `Arc<dyn PasswordProvider>`. Give each vault a
+stable `id` of 1 to 128 ASCII letters, digits, dots, hyphens or underscores.
+The provider owns authorization, encryption, keys and persistence. On each
+worker-thread `load`, authorize the named store and exact HTTPS origin,
+including its port. Return `Ok(None)` for missing records and an error for
+denied access. Build `PasswordRecords::from_accounts` with a nonzero
+16-byte revision and unique username and `zeroize::Zeroizing<String>`
+password pairs. Change the revision whenever any record changes.
+Keep unencrypted records out of UI callbacks, automation and logs.
+
 ### Choose a Windows password manager
 
 Enable [the feature for your manager](../reference/crates.md#optional-system-view-scripts)
-and choose it before creating the Runtime. Omitting `with_password_manager`
-preserves your existing [profiles and settings](../reference/capabilities.md#windows-webview2).
+and choose it before creating the Runtime. To use a built-in vault or a
+trusted provider for selected stores, [register a password profile](#choose-password-storage-for-a-named-profile).
+For a host-wide manager, use `with_password_manager` as shown below.
+Omitting both options preserves your existing [profiles and settings](../reference/capabilities.md#windows-webview2).
 
 ```rust
 use explorerkit::webview::windows::{WindowsPasswordManager, WindowsWebView2Host};

@@ -81,7 +81,7 @@ cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-defaul
 
 The test maps local HTML to `https://fixture.test` in child window and
 composition modes. It checks named and unnamed profiles, native autosave
-settings, scoped clearing and rejection of app requests outside `Host` mode.
+settings, scoped clearing and rejection of legacy requests outside `Host` mode.
 It does not exercise TLS, a live sign-in or WebView2's password prompts.
 
 With synthetic accounts, the page checks the original fields and notifications
@@ -89,9 +89,25 @@ for a login next to registration, an external form control and `username webauth
 Cases include ambiguity, dismissal, replacement between writes, reload and
 view destruction. When navigation is cancelled and the original document
 remains active, the old choice must expire and a fresh request must work.
-Only a complete Fill with a registered delegate should
+In `Host` mode, only a complete Fill with a registered delegate should
 produce a review on a Runtime update. Check comparison, one-use confirmation
 and revocation after navigation or a delegate change.
+
+In both modes, the [password profile](../platforms/desktop.md#choose-password-storage-for-a-named-profile)
+cases start with an empty built-in vault or custom provider. The fixture
+then supplies synthetic accounts. It checks the verification window,
+user-selected Fill, dismissal, cross-request choices, provider denial,
+changed revisions, reload and closure. The built-in case uses real DPAPI
+and simulated authorization. It does not exercise an interactive Windows
+Hello prompt or a production path for adding records.
+
+After changing provider selection, authorization or storage, also run
+the Windows tests for conflicts on reopen, denied access, invalid records
+and encrypted data copied between profiles or origins.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-autofill --lib password_manager
+```
 
 ## Quick checks
 
