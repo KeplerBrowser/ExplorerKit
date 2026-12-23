@@ -1,4 +1,3 @@
-use super::super::{Login, Uuid};
 use super::*;
 use crate::site_data::WebsiteStoreId;
 use std::fs;
@@ -13,21 +12,60 @@ fn verify_before_reading_and_reject_damaged_or_misplaced_records() {
             directory.path(),
             app,
             &scope,
-            Verification::Simulated(allow),
+            Verification::Simulated(std::sync::Arc::new(move || allow)),
         )
     };
     let origin = "https://fixture.test";
     let vault = open("app", 7, origin, true);
     assert!(vault.authorized_read().unwrap().accounts.is_empty());
-    let record = Snapshot {
-        revision: Uuid::new_v4(),
-        accounts: vec![Login {
+    let add = |records: &mut Vec<Login>| {
+        records.push(Login {
             label: "synthetic-user".into(),
             password: Zeroizing::new("synthetic-secret".into()),
-        }],
+        });
+        Ok(())
     };
-    vault.seed(&record);
+    assert_eq!(
+        open("app", 7, origin, false).change(Uuid::nil(), add, || Ok(())),
+        Err(Error::Unavailable)
+    );
+    assert!(!vault.path.exists());
+    vault.change(Uuid::nil(), add, || Ok(())).unwrap();
+    let record = vault.authorized_read().unwrap();
+    assert!(!record.revision.is_nil());
     let saved = fs::read(&vault.path).unwrap();
+    let clear = |accounts: &mut Vec<Login>| {
+        accounts.clear();
+        Ok(())
+    };
+    // At the commit point a competing writer must still be excluded.
+    // Cancelling here must leave the original file intact.
+    assert_eq!(
+        vault.change(record.revision, clear, || {
+            let other = open("app", 7, origin, true);
+            assert_eq!(
+                other.change(record.revision, clear, || Ok(())),
+                Err(Error::Unavailable)
+            );
+            Err(Error::Stale)
+        }),
+        Err(Error::Stale)
+    );
+    // Permit reads but deny Windows permission to replace the file.
+    let held = File::options()
+        .read(true)
+        .share_mode(1)
+        .open(&vault.path)
+        .unwrap();
+    assert_eq!(
+        vault.change(record.revision, clear, || Ok(())),
+        Err(Error::Unavailable)
+    );
+    drop(held);
+    assert_eq!(
+        open("app", 7, origin, false).change(record.revision, clear, || Ok(())),
+        Err(Error::Unavailable)
+    );
     assert!(matches!(
         open("app", 7, origin, false).authorized_read(),
         Err(Error::Unavailable)
@@ -35,7 +73,7 @@ fn verify_before_reading_and_reject_damaged_or_misplaced_records() {
     assert!(fs::read(&vault.path).unwrap() == saved);
     let reopened = open("app", 7, origin, true).authorized_read().unwrap();
     assert_eq!(reopened.revision, record.revision);
-    assert!(reopened.accounts[0].password == record.accounts[0].password);
+    assert!(reopened.accounts[0].password.as_str() == "synthetic-secret");
     for other in [
         open("app", 8, origin, true),
         open("app", 7, "https://fixture.test:8443", true),
@@ -52,6 +90,7 @@ fn verify_before_reading_and_reject_damaged_or_misplaced_records() {
     ] {
         fs::write(&vault.path, bad).unwrap();
         assert!(vault.authorized_read().is_err());
+        assert!(vault.change(record.revision, clear, || Ok(())).is_err());
     }
     fs::write(&vault.path, saved).unwrap();
     assert_eq!(vault.authorized_read().unwrap().revision, record.revision);

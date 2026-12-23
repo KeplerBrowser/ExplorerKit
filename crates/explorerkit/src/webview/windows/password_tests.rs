@@ -3,6 +3,7 @@
 //! profile policy and honor the Runtime's one-use, document-bound choice.
 use super::*;
 use crate::{
+    passwords::{PasswordAccounts, PasswordProfile},
     PasswordAutofillError, PasswordAutofillRequest,
     PasswordAutofillWriteError::{Partial, Stale},
     PasswordSaveDelegate, PasswordSaveError, PasswordSaveRequest, Runtime,
@@ -28,11 +29,13 @@ use std::{
     time::{Duration, Instant},
 };
 use webview2_com::{take_pwstr, ExecuteScriptCompletedHandler};
+use zeroize::Zeroizing;
 
 type TestRuntime = Runtime<WindowsWebView2Host>;
 const FIXTURE: &str =
     include_str!("../../../tests/macos_system_configuration/password_autofill.html");
 const URL: &str = "https://fixture.test/login.html";
+const ORIGIN: &str = "https://fixture.test";
 const USER: &str = "KKKKKKKKKKKKKKKKKKK";
 const PASSWORD: &str = "LLLLLLLLLLLLLLLLLLLL";
 const CLEAN: &str = "00/00/--/";
@@ -461,12 +464,38 @@ fn check_lifetime(
     });
 }
 
+fn open_vault(store: WebsiteStoreId, directory: &Path) -> PasswordProfile {
+    let profile = PasswordProfile::new(store, directory).unwrap();
+    // Only the interactive verification prompt is simulated.
+    crate::passwords::tests::simulate_verification(&profile);
+    profile
+}
+
+fn populate_and_reopen(
+    store: WebsiteStoreId,
+    directory: &Path,
+    window: NonZeroIsize,
+) -> PasswordProfile {
+    let profile = open_vault(store, directory);
+    let accounts = poll_until_ready(profile.accounts(window, ORIGIN), || {}).unwrap();
+    assert!(accounts.labels().is_empty());
+    poll_until_ready(
+        accounts.add("other", Zeroizing::new("initial".into())),
+        || {},
+    )
+    .unwrap();
+    let accounts = poll_until_ready(profile.accounts(window, ORIGIN), || {}).unwrap();
+    poll_until_ready(accounts.add(USER, Zeroizing::new(PASSWORD.into())), || {}).unwrap();
+    drop(profile);
+    open_vault(store, directory)
+}
+
 fn check_provider(
     runtime: &mut TestRuntime,
     view: WebViewHandle,
     other: WebViewHandle,
     core: &ICoreWebView2,
-    profile: &crate::passwords::PasswordProfile,
+    profile: &PasswordProfile,
     custom: Option<&crate::passwords::tests::Custom>,
     parent: HWND,
 ) {
@@ -488,11 +517,18 @@ fn check_provider(
         runtime.set_password_save_delegate(view, Some(Rc::new(Reviews::default()))),
         Err(PasswordSaveError::Unsupported)
     );
-    assert!(finish(runtime, profile.request_autofill(view))
-        .unwrap()
-        .is_none());
+    let window = NonZeroIsize::new(parent.0 as isize).unwrap();
+    if let Some(custom) = custom {
+        assert!(matches!(
+            finish(runtime, profile.accounts(window, ORIGIN)),
+            Err(Error::Unsupported)
+        ));
+        assert!(finish(runtime, profile.request_autofill(view))
+            .unwrap()
+            .is_none());
+        crate::passwords::tests::supply_custom(custom, USER, PASSWORD);
+    }
     assert!(page(core, "state()") == CLEAN);
-    crate::passwords::tests::seed(profile, custom, USER, PASSWORD);
     let select = |runtime: &mut TestRuntime| {
         let mut picker = finish(runtime, profile.request_autofill(view))
             .unwrap()
@@ -500,21 +536,21 @@ fn check_provider(
         assert_eq!(picker.view(), view);
         assert!(picker.origin() == "https://fixture.test");
         let choices = picker.choices().unwrap();
-        assert_eq!(choices.len(), 2);
+        let count = choices.len();
         let selected = choices.into_iter().find(|c| c.label() == USER).unwrap();
-        (picker, selected)
+        (picker, selected, count)
     };
-    drop(select(runtime));
-    let (old, foreign) = select(runtime);
-    let (new, _) = select(runtime);
+    assert_eq!(select(runtime).2, 2);
+    let (old, foreign, _) = select(runtime);
+    let (new, _, _) = select(runtime);
     assert!(old.origin() == new.origin());
     assert_eq!(finish(runtime, new.fill(foreign)), Err(Error::Stale));
     drop(old);
     if let Some(custom) = custom {
-        let (picker, choice) = select(runtime);
+        let (picker, choice, _) = select(runtime);
         custom.revise();
         assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
-        let (picker, choice) = select(runtime);
+        let (picker, choice, _) = select(runtime);
         custom.deny.store(true, std::sync::atomic::Ordering::SeqCst);
         assert_eq!(
             finish(runtime, picker.fill(choice)),
@@ -524,15 +560,40 @@ fn check_provider(
             .deny
             .store(false, std::sync::atomic::Ordering::SeqCst);
     }
-    let (picker, choice) = select(runtime);
+    let (picker, choice, _) = select(runtime);
     load(runtime, view, core, URL);
     assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
     assert!(page(core, "state()") == CLEAN);
-    let (picker, choice) = select(runtime);
+    let (picker, choice, _) = select(runtime);
     assert_eq!(finish(runtime, picker.fill(choice)), Ok(()));
     assert!(page(core, "state()") == COMPLETE);
     load(runtime, view, core, URL);
-    let (picker, choice) = select(runtime);
+    if custom.is_none() {
+        let list = |runtime: &mut TestRuntime| -> PasswordAccounts {
+            finish(runtime, profile.accounts(window, ORIGIN)).unwrap()
+        };
+        let (picker, choice, _) = select(runtime);
+        let accounts = list(runtime);
+        finish(runtime, accounts.delete(USER)).unwrap();
+        assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
+        assert!(page(core, "state()") == CLEAN);
+        let accounts = list(runtime);
+        assert!(accounts.labels() == ["other"]);
+        finish(runtime, accounts.edit("other", "renamed", None)).unwrap();
+        let accounts = list(runtime);
+        assert!(accounts.labels() == ["renamed"]);
+        finish(
+            runtime,
+            accounts.edit("renamed", USER, Some(Zeroizing::new(PASSWORD.into()))),
+        )
+        .unwrap();
+        let (picker, choice, count) = select(runtime);
+        assert_eq!(count, 1);
+        finish(runtime, picker.fill(choice)).unwrap();
+        assert!(page(core, "state()") == COMPLETE);
+        load(runtime, view, core, URL);
+    }
+    let (picker, choice, _) = select(runtime);
     runtime.destroy_webview(view).unwrap();
     assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
     assert!(matches!(
@@ -576,14 +637,19 @@ fn exercise(root: &Path, composition: bool, policy: Policy, profiles: &mut HashS
     };
     let custom = matches!(policy, Policy::Custom)
         .then(|| std::sync::Arc::new(crate::passwords::tests::Custom::default()));
-    let provider = (!matches!(policy, Policy::Existing(_))).then(|| {
-        let directory = root.join(if custom.is_some() {
-            "custom-data"
-        } else {
-            "builtin-data"
-        });
-        crate::passwords::tests::empty_profile(&directory, custom.clone())
-    });
+    let directory = root.join("builtin-data");
+    let provider = match policy {
+        Policy::Existing(_) => None,
+        Policy::BuiltIn => Some(populate_and_reopen(store, &directory, hwnd.unwrap())),
+        Policy::Custom => Some(
+            PasswordProfile::with_provider(
+                store,
+                root.join("custom-data"),
+                custom.clone().unwrap(),
+            )
+            .unwrap(),
+        ),
+    };
     let mut host = WindowsWebView2Host::new(move |_| hwnd, folder.clone()).unwrap();
     if composition {
         host = host.with_composition();
@@ -673,6 +739,19 @@ fn exercise(root: &Path, composition: bool, policy: Policy, profiles: &mut HashS
         );
         assert!(page(&sibling, "state()") == CLEAN);
         runtime.destroy_webview(other).unwrap();
+        if custom.is_none() {
+            let accounts = finish(&mut runtime, profile.accounts(hwnd.unwrap(), ORIGIN)).unwrap();
+            finish(&mut runtime, accounts.delete(USER)).unwrap();
+            let reopened = open_vault(store, &directory);
+            let accounts = finish(&mut runtime, reopened.accounts(hwnd.unwrap(), ORIGIN)).unwrap();
+            assert!(accounts.labels().is_empty());
+            let (empty, page_core, _) = attach(&mut runtime, true);
+            assert!(finish(&mut runtime, profile.request_autofill(empty))
+                .unwrap()
+                .is_none());
+            assert!(page(&page_core, "state()") == CLEAN);
+            runtime.destroy_webview(empty).unwrap();
+        }
         return;
     }
     if manager != Some(WindowsPasswordManager::Host) {

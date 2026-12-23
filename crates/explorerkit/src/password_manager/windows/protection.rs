@@ -2,9 +2,12 @@
 //! Match the vault identity on both operations. Never use machine scope.
 
 use super::{Error, Snapshot, MAX_PROTECTED};
+use ::windows::core::PCWSTR;
 use ::windows::Win32::{
     Foundation::{LocalFree, HLOCAL},
-    Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB},
+    Security::Cryptography::{
+        CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    },
 };
 use zeroize::Zeroize;
 
@@ -42,9 +45,6 @@ impl Drop for Output {
     }
 }
 
-#[cfg(test)]
-use ::windows::{core::PCWSTR, Win32::Security::Cryptography::CryptProtectData};
-#[cfg(test)]
 pub(super) fn seal(snapshot: &Snapshot, binding: &[u8; 32]) -> Result<Vec<u8>, Error> {
     let bytes = snapshot.encode()?;
     let mut result = CRYPT_INTEGER_BLOB::default();

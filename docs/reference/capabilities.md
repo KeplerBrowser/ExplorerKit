@@ -88,13 +88,15 @@ use `PasswordProfile::request_autofill` in either HWND or DirectComposition
 mode. The legacy Runtime call returns `PasswordAutofillError::Unsupported`
 on these views, Servo, WebKit automation and WebView2's native manager.
 
-A trusted custom provider can supply existing accounts. The built-in
-reader uses [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptunprotectdata)
+A trusted custom provider can supply existing accounts and manages its
+own writes. The built-in Windows vault supports [manual Add, Edit and
+Delete](../platforms/desktop.md#manage-accounts-in-the-windows-vault)
+without an attached view. It uses [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 and requests [verification for the foreground window](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
-before revealing labels and again before Fill. DPAPI alone cannot isolate
+before revealing saved labels, before Fill and for each change, including
+the first Add. DPAPI alone cannot isolate
 apps running as the same Windows user. The built-in format supports up to
-4096 encoded bytes per store and origin. This release has no public way
-to populate a new built-in vault, import accounts or sync records.
+4096 encoded bytes per store and origin. Import and sync are unsupported.
 
 ### Password save offers
 
