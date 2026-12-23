@@ -212,14 +212,29 @@ pub(super) fn run(store: &NSUUID, parent: Retained<NSView>) {
     assert_eq!(page(&native, "sessionStorage.getItem('previous')"), CLEAN);
     assert_eq!(page(&native, "state()"), CLEAN);
 
+    for (case, observation) in [
+        ("webauthn", COMPLETE),
+        ("registration-first", "11/00/00/uUpP"),
+        ("external-login", "11/00/00/uUpP"),
+    ] {
+        load(&mut runtime, view, &native, URL);
+        page(&native, &format!("changeFixture('{case}')"));
+        let result = choose(&mut runtime, view).fill(USER, PASSWORD);
+        assert_eq!(finish(&mut runtime, result), Ok(()), "{case}");
+        assert_eq!(page(&native, "state()"), observation, "{case}");
+        assert_eq!(page(&sibling, "state()"), CLEAN);
+    }
+
     for (case, expected, observation) in [
         ("form", Err(Stale), "00/00/00/"),
         ("field", Err(Stale), "00/00/-0/"),
         ("owner", Err(Stale), CLEAN),
         ("action", Err(Stale), CLEAN),
         ("duplicate", Err(Stale), "00/00/00/"),
+        ("external-extra", Err(Stale), "00/00/-0/"),
         ("input", Err(Partial), "10/10/-0/u"),
         ("change", Err(Partial), "10/10/-0/uU"),
+        ("late-duplicate", Err(Partial), "10/10/00/uU"),
         ("late-role", Err(Partial), "10/10/0-/uU"),
         ("password", Err(Partial), "11/10/-0/uUp"),
     ] {
@@ -237,6 +252,12 @@ pub(super) fn run(store: &NSUUID, parent: Retained<NSView>) {
 
     for case in [
         "duplicate",
+        "external-extra",
+        "owner",
+        "reversed",
+        "unmarked",
+        "unmarked-password",
+        "password-webauthn",
         "frame",
         "hidden",
         "disabled",
