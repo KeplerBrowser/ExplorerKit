@@ -1,7 +1,9 @@
 //! Manual account management for trusted native settings UI.
 
 use super::super::Login;
-use super::{worker, Access, Error, PasswordError, PasswordProfile, Scope, Uuid, Zeroizing};
+use super::{
+    worker, Access, Error, PasswordError, PasswordProfile, ReadAuth, Scope, Uuid, Zeroizing,
+};
 use std::num::NonZeroIsize;
 
 impl PasswordProfile {
@@ -24,8 +26,8 @@ impl PasswordProfile {
             return Err(Error::Unavailable);
         }
         let access = self.access(scope, window.get());
-        worker(move |_| {
-            let records = access.load()?;
+        worker(move |cancelled| {
+            let records = access.load(ReadAuth::Verify, cancelled)?;
             Ok(PasswordAccounts {
                 access,
                 revision: records.revision,

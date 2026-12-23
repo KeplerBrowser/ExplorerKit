@@ -3,6 +3,10 @@
 //! profile policy and honor the Runtime's one-use, document-bound choice.
 use super::*;
 use crate::{
+    passwords::tests::{
+        Prompt::{Hello, SignIn},
+        Prompts,
+    },
     passwords::{PasswordAccounts, PasswordProfile},
     PasswordAutofillError, PasswordAutofillRequest,
     PasswordAutofillWriteError::{Partial, Stale},
@@ -40,6 +44,11 @@ const USER: &str = "KKKKKKKKKKKKKKKKKKK";
 const PASSWORD: &str = "LLLLLLLLLLLLLLLLLLLL";
 const CLEAN: &str = "00/00/--/";
 const COMPLETE: &str = "11/11/--/uUpP";
+
+// Offscreen WS_EX_NOACTIVATE fixtures must not take the user's focus.
+thread_local! {
+    pub(super) static FOREGROUND: Cell<Option<HWND>> = const { Cell::new(None) };
+}
 
 fn wait<T>(step: &str, mut check: impl FnMut() -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(15);
@@ -466,8 +475,7 @@ fn check_lifetime(
 
 fn open_vault(store: WebsiteStoreId, directory: &Path) -> PasswordProfile {
     let profile = PasswordProfile::new(store, directory).unwrap();
-    // Only the interactive verification prompt is simulated.
-    crate::passwords::tests::simulate_verification(&profile);
+    Prompts::install(&profile);
     profile
 }
 
@@ -476,7 +484,26 @@ fn populate_and_reopen(
     directory: &Path,
     window: NonZeroIsize,
 ) -> PasswordProfile {
-    let profile = open_vault(store, directory);
+    let profile = PasswordProfile::new(store, directory).unwrap();
+    let prompts = Prompts::install(&profile);
+    profile.set_fill_authentication_required(false).unwrap();
+    for cancel in [Hello, SignIn] {
+        prompts.cancel_next(cancel);
+        let accounts = poll_until_ready(profile.accounts(window, ORIGIN), || {}).unwrap();
+        assert!(accounts.labels().is_empty());
+        assert_eq!(
+            poll_until_ready(accounts.add(USER, Zeroizing::new(PASSWORD.into())), || {}),
+            Err(crate::passwords::PasswordError::Unavailable)
+        );
+        assert_eq!(
+            prompts.take(),
+            if cancel == Hello {
+                vec![Hello]
+            } else {
+                vec![Hello, SignIn]
+            }
+        );
+    }
     let accounts = poll_until_ready(profile.accounts(window, ORIGIN), || {}).unwrap();
     assert!(accounts.labels().is_empty());
     poll_until_ready(
@@ -486,6 +513,7 @@ fn populate_and_reopen(
     .unwrap();
     let accounts = poll_until_ready(profile.accounts(window, ORIGIN), || {}).unwrap();
     poll_until_ready(accounts.add(USER, Zeroizing::new(PASSWORD.into())), || {}).unwrap();
+    assert_eq!(prompts.take(), [Hello, SignIn].repeat(3));
     drop(profile);
     open_vault(store, directory)
 }
@@ -519,6 +547,10 @@ fn check_provider(
     );
     let window = NonZeroIsize::new(parent.0 as isize).unwrap();
     if let Some(custom) = custom {
+        assert_eq!(
+            profile.set_fill_authentication_required(false),
+            Err(Error::Unsupported)
+        );
         assert!(matches!(
             finish(runtime, profile.accounts(window, ORIGIN)),
             Err(Error::Unsupported)
@@ -569,12 +601,98 @@ fn check_provider(
     assert!(page(core, "state()") == COMPLETE);
     load(runtime, view, core, URL);
     if custom.is_none() {
+        let prompts = Prompts::install(profile);
         let list = |runtime: &mut TestRuntime| -> PasswordAccounts {
             finish(runtime, profile.accounts(window, ORIGIN)).unwrap()
         };
+        // Reopening defaults to verification. A cancelled Hello must not
+        // cause another prompt. Cancellation in Windows sign-in is final too.
+        prompts.cancel_next(Hello);
+        assert!(matches!(
+            finish(runtime, profile.request_autofill(view)),
+            Err(Error::Unavailable)
+        ));
+        assert_eq!(prompts.take(), [Hello]);
+        let (picker, choice, _) = select(runtime);
+        prompts.cancel_next(SignIn);
+        assert_eq!(
+            finish(runtime, picker.fill(choice)),
+            Err(Error::Unavailable)
+        );
+        assert_eq!(prompts.take(), [Hello, SignIn].repeat(2));
+        assert!(page(core, "state()") == CLEAN);
+
+        let settings = profile.clone();
+        let (old, old_choice, _) = select(runtime);
+        settings.set_fill_authentication_required(false).unwrap();
+        settings.set_fill_authentication_required(true).unwrap();
+        assert_eq!(finish(runtime, old.fill(old_choice)), Err(Error::Stale));
+        assert_eq!(prompts.take(), [Hello, SignIn]);
+        settings.set_fill_authentication_required(false).unwrap();
+        let (picker, choice, _) = select(runtime);
+        finish(runtime, picker.fill(choice)).unwrap();
+        assert!(page(core, "state()") == COMPLETE);
+        assert!(prompts.take().is_empty());
+        load(runtime, view, core, URL);
+
+        let mut picker = finish(runtime, profile.request_autofill(view))
+            .unwrap()
+            .unwrap();
+        FOREGROUND.set(Some(HWND::default()));
+        assert!(matches!(picker.choices(), Err(Error::Stale)));
+        FOREGROUND.set(Some(parent));
+        assert!(matches!(picker.choices(), Err(Error::Stale)));
+        drop(picker);
+
+        // Let storage return, then interrupt WebView2's final target check
+        // before pumping the native completion.
+        let pending_write = |runtime: &mut TestRuntime| {
+            let (picker, choice, _) = select(runtime);
+            let mut write = Box::pin(picker.fill(choice));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while crate::passwords::tests::offered(profile, view) {
+                assert!(write
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending());
+                assert!(Instant::now() < deadline);
+                thread::sleep(Duration::from_millis(1));
+            }
+            write
+        };
+        let write = pending_write(runtime);
+        FOREGROUND.set(Some(HWND::default()));
+        assert_eq!(finish(runtime, write), Err(Error::Stale));
+        FOREGROUND.set(Some(parent));
+        assert!(page(core, "state()") == CLEAN);
+
+        let write = pending_write(runtime);
+        settings.set_fill_authentication_required(true).unwrap();
+        assert_eq!(finish(runtime, write), Err(Error::Stale));
+        assert!(page(core, "state()") == CLEAN);
+        assert!(prompts.take().is_empty());
+
+        settings.set_fill_authentication_required(false).unwrap();
+        let accounts = list(runtime);
+        prompts.cancel_next(Hello);
+        assert_eq!(
+            finish(runtime, accounts.delete(USER)),
+            Err(Error::Unavailable)
+        );
+        assert_eq!(prompts.take(), [Hello, SignIn, Hello]);
+        let accounts = list(runtime);
+        prompts.cancel_next(SignIn);
+        assert_eq!(
+            finish(runtime, accounts.edit(USER, "cancelled", None)),
+            Err(Error::Unavailable)
+        );
+        assert_eq!(prompts.take(), [Hello, SignIn].repeat(2));
+        assert!(list(runtime).labels() == ["other", USER]);
+        assert_eq!(prompts.take(), [Hello, SignIn]);
         let (picker, choice, _) = select(runtime);
         let accounts = list(runtime);
         finish(runtime, accounts.delete(USER)).unwrap();
+        assert_eq!(prompts.take(), [Hello, SignIn].repeat(2));
         assert_eq!(finish(runtime, picker.fill(choice)), Err(Error::Stale));
         assert!(page(core, "state()") == CLEAN);
         let accounts = list(runtime);
@@ -590,6 +708,13 @@ fn check_provider(
         let (picker, choice, count) = select(runtime);
         assert_eq!(count, 1);
         finish(runtime, picker.fill(choice)).unwrap();
+        assert_eq!(prompts.take(), [Hello, SignIn].repeat(4));
+        assert!(page(core, "state()") == COMPLETE);
+        load(runtime, view, core, URL);
+        settings.set_fill_authentication_required(true).unwrap();
+        let (picker, choice, _) = select(runtime);
+        finish(runtime, picker.fill(choice)).unwrap();
+        assert_eq!(prompts.take(), [Hello, SignIn].repeat(2));
         assert!(page(core, "state()") == COMPLETE);
         load(runtime, view, core, URL);
     }
@@ -628,6 +753,7 @@ fn exercise(root: &Path, composition: bool, policy: Policy, profiles: &mut HashS
         .unwrap()
     });
     let HWND(raw) = parent.0;
+    FOREGROUND.set(matches!(policy, Policy::BuiltIn).then_some(parent.0));
     let hwnd = NonZeroIsize::new(raw as isize);
     let store = WebsiteStoreId::try_from([7; 16]).unwrap();
     let (manager, folder) = match policy {

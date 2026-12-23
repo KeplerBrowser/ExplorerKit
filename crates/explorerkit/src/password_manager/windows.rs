@@ -21,6 +21,12 @@ use verification::Verification;
 
 const MAX_PROTECTED: u64 = 16 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReadAuth {
+    Verify,
+    ForegroundOnly,
+}
+
 pub(super) struct WindowsVault {
     binding: [u8; 32],
     path: PathBuf,
@@ -52,12 +58,21 @@ impl WindowsVault {
 
     // Only an absent file denotes an empty vault. Never replace a damaged
     // or unreadable item with a new one.
-    pub(super) fn authorized_read(&self) -> Result<Snapshot, Error> {
+    pub(super) fn authorized_read(
+        &self,
+        auth: ReadAuth,
+        current: &dyn Fn() -> Result<(), Error>,
+    ) -> Result<Snapshot, Error> {
         if !self.path.try_exists().map_err(|_| Error::Unavailable)? {
             return Ok(Snapshot::default());
         }
-        self.verification.require()?;
-        self.read()
+        match auth {
+            ReadAuth::Verify => self.verification.require(current)?,
+            ReadAuth::ForegroundOnly => self.verification.check_window()?,
+        }
+        let records = self.read()?;
+        self.verification.check_window()?;
+        Ok(records)
     }
 
     fn read(&self) -> Result<Snapshot, Error> {
@@ -76,11 +91,11 @@ impl WindowsVault {
         &self,
         expected: Uuid,
         edit: impl FnOnce(&mut Vec<Login>) -> Result<(), Error>,
-        before_commit: impl FnOnce() -> Result<(), Error>,
+        current: impl Fn() -> Result<(), Error>,
     ) -> Result<(), Error> {
         // Even an empty vault requires verification for its first write.
         // Never hold the writer lock while waiting for Windows UI.
-        self.verification.require()?;
+        self.verification.require(&current)?;
         // The lock path stays stable when the encrypted file is replaced.
         let _writer = File::options()
             .write(true)
@@ -109,7 +124,7 @@ impl WindowsVault {
             .and_then(|_| next.as_file().sync_all())
             .map_err(|_| Error::Unavailable)?;
         self.verification.check_window()?;
-        before_commit()?;
+        current()?;
         next.persist(&self.path).map_err(|_| Error::Unavailable)?;
         Ok(())
     }

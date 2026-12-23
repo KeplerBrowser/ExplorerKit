@@ -6,10 +6,13 @@
 
 #[cfg(test)]
 use super::windows::verification::SimulatedVerification;
-use super::{windows::WindowsVault, Scope, Snapshot, Uuid};
+use super::{
+    windows::{ReadAuth, WindowsVault},
+    Scope, Snapshot, Uuid,
+};
 use crate::{site_data::WebsiteStoreId, WebViewHandle};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     collections::HashMap,
     fs,
     io::Write,
@@ -206,23 +209,24 @@ impl Access {
         )
     }
 
-    fn load(&self) -> Result<Snapshot, Error> {
-        self.storage.check()?;
+    fn load(&self, auth: ReadAuth, cancelled: &dyn Fn() -> bool) -> Result<Snapshot, Error> {
+        let current = || {
+            if cancelled() {
+                return Err(Error::Stale);
+            }
+            self.storage.check()
+        };
+        current()?;
         let data = match &self.storage.provider {
             Some(provider) => provider
                 .load(self.scope.store, &self.scope.origin.serialize())?
                 .map(|r| r.0)
                 .unwrap_or_default(),
-            None => self.native().authorized_read()?,
+            None => self.native().authorized_read(auth, &current)?,
         };
         data.validate()?;
-        self.storage.check()?;
+        current()?;
         Ok(data)
-    }
-
-    async fn read(&self) -> Result<Snapshot, Error> {
-        let access = self.clone();
-        worker(move |_| access.load()).await
     }
 }
 
@@ -250,6 +254,7 @@ pub struct PasswordProfile(Rc<Profile>);
 struct Profile {
     store: WebsiteStoreId,
     storage: Arc<Storage>,
+    fill_auth: Cell<ReadAuth>,
     views: RefCell<HashMap<WebViewHandle, Weak<Attachment>>>,
     #[cfg(test)]
     simulate_verification: RefCell<Option<SimulatedVerification>>,
@@ -282,6 +287,7 @@ impl PasswordProfile {
         Ok(Self(Rc::new(Profile {
             store,
             storage: Arc::new(Storage::open(directory, store, provider)?),
+            fill_auth: Cell::new(ReadAuth::Verify),
             views: RefCell::default(),
             #[cfg(test)]
             simulate_verification: RefCell::default(),
@@ -291,6 +297,10 @@ impl PasswordProfile {
     /// The persistent website store this opt-in is reserved for.
     pub fn store(&self) -> WebsiteStoreId {
         self.0.store
+    }
+
+    pub(crate) fn uses_builtin_vault(&self) -> bool {
+        self.0.storage.provider.is_none()
     }
 
     fn access(&self, scope: Scope, window: isize) -> Access {
@@ -330,7 +340,8 @@ impl PasswordProfile {
 pub(crate) struct Target {
     pub window: isize,
     pub recognize: Box<dyn Fn() -> Result<crate::PasswordAutofillFuture, Error>>,
-    pub pending: Box<dyn Fn() -> bool>,
+    pub pending: Box<dyn Fn() -> Option<std::sync::Weak<()>>>,
+    pub retire: Box<dyn Fn()>,
 }
 
 pub(crate) struct Attachment {

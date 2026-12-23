@@ -44,6 +44,8 @@ find = ["explorerkit-embedder/find"]
 password-autofill = [
     "dep:futures-channel", "dep:uuid", "dep:zeroize", "dep:tempfile",
     "dep:windows-future", "windows?/Security_Credentials_UI",
+    "windows?/Win32_Graphics_Gdi", "windows?/Win32_Security_Authentication_Identity",
+    "windows?/Win32_Security_Credentials",
     "windows?/Win32_Security_Cryptography", "windows?/Win32_System_WinRT",
     "objc2-web-kit?/WKUserContentController",
     "objc2-web-kit?/WKScriptMessage",
