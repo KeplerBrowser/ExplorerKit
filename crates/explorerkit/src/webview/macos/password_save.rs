@@ -28,7 +28,7 @@ const PREPARE: &str = concat!(
 );
 
 /// A form submission can survive its own navigation, even on a same-URL POST.
-/// A new navigation retires the previous attempt, including any outstanding UI.
+/// Another navigation before it finishes retires the attempt.
 struct Attempt {
     navigation: Retained<WKNavigation>,
     origin: String,
@@ -45,6 +45,14 @@ pub(in crate::webview) struct Session {
     world: Retained<WKContentWorld>,
     input: Retained<NSObject>,
     attempt: Option<Attempt>,
+    /// The last review the host received, and its origin. Other pages of that origin leave
+    /// it answerable. Leaving the origin retires it, as does a form POST from any page with
+    /// a password field: the person may be correcting the password under review.
+    delivered: Option<(String, Revocation)>,
+}
+
+fn same_origin(origin: &str, location: &str) -> bool {
+    Url::parse(location).is_ok_and(|url| url.origin().ascii_serialization() == origin)
 }
 
 fn url(value: &NSURL) -> Option<Url> {
@@ -97,18 +105,17 @@ impl Session {
         }
     }
 
+    /// Retire an attempt that is still loading. A finished one ends by delivery or by
+    /// leaving its origin.
     pub(in crate::webview) fn reset(&mut self) {
-        self.attempt = None;
+        self.attempt.take_if(|a| !a.finished);
     }
 
     pub(in crate::webview) fn location_changed(&mut self, location: &str) {
-        if self
-            .attempt
-            .as_ref()
-            .is_some_and(|a| a.finished && a.destination.as_str() != location)
-        {
-            self.reset();
-        }
+        self.attempt
+            .take_if(|a| a.finished && !same_origin(&a.origin, location));
+        self.delivered
+            .take_if(|(origin, _)| !same_origin(origin, location));
     }
 
     pub(in crate::webview) fn start(&mut self, navigation: Option<&NSObject>) {
@@ -121,13 +128,15 @@ impl Session {
         }
     }
 
-    pub(in crate::webview) fn finish(&mut self, navigation: &NSObject, ok: bool) {
+    /// `loaded` is the URL a successful document committed. Anything but the submission's
+    /// own destination is a redirect, whose result says nothing about the login.
+    pub(in crate::webview) fn finish(&mut self, navigation: &NSObject, loaded: Option<&str>) {
         if let Some(a) = self
             .attempt
             .as_mut()
             .filter(|a| ptr::eq(navigation, &**a.navigation))
         {
-            if ok && a.review.is_some() {
+            if a.review.is_some() && loaded == Some(a.destination.as_str()) {
                 a.finished = true;
             } else {
                 self.reset();
@@ -138,7 +147,8 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.reset();
+        self.attempt = None;
+        self.delivered = None;
         if let Some(view) = self.view.load() {
             // SAFETY: Remove only our own delegate. Releasing a weak delegate
             // alone leaves WebKit's form notifications enabled on macOS 27.
@@ -192,6 +202,7 @@ pub(super) fn enable(
         world,
         view: Weak::new(view),
         attempt: None,
+        delivered: None,
     };
     if !session.owns(view) {
         return Err(Error::Unsupported);
@@ -308,11 +319,17 @@ impl SystemCallbackSink {
         let info = info.retain();
         let resume = resume.copy();
         let reply = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+            // SAFETY: WebKit lends the isolated world's result during completion.
+            let reply = unsafe { value.as_ref() }
+                .and_then(|v| v.downcast_ref::<NSString>())
+                .map(|v| v.to_string());
+            // Only a page that answered and holds no password leaves the last review alone.
+            if !error.is_null() || reply.is_some() {
+                sink.with_save(|s| s.delivered.take());
+            }
             if error.is_null() {
-                // SAFETY: WebKit lends the isolated world's result during completion.
-                let metadata = unsafe { value.as_ref() }
-                    .and_then(|v| v.downcast_ref::<NSString>())
-                    .and_then(|v| serde_json::from_str::<[String; 4]>(&v.to_string()).ok());
+                let metadata =
+                    reply.and_then(|reply| serde_json::from_str::<[String; 4]>(&reply).ok());
                 if let Some([origin, destination, username, password]) = metadata {
                     sink.with_save(|s| {
                         let view = s.view.load()?;
@@ -367,20 +384,46 @@ impl SystemCallbackSink {
                 return None;
             }
             let view = s.view.load()?;
+            let attempt = s.attempt.take()?;
             if !s.owns(&view) || view.isHiddenOrHasHiddenAncestor() {
-                s.reset();
                 return None;
             }
-            let a = s.attempt.as_mut()?;
-            // SAFETY: Only the original, still-attached main document may offer.
-            if unsafe { view.URL() }.and_then(|v| url(&v)).as_ref() != Some(&a.destination) {
-                s.reset();
+            // SAFETY: Only the original, still-attached view may offer, and only at the
+            // origin that received the login.
+            if !unsafe { view.URL() }
+                .and_then(|v| url(&v))
+                .is_some_and(|v| same_origin(&attempt.origin, v.as_str()))
+            {
                 return None;
             }
-            Some((s.delegate.clone(), a.review.take()?))
+            s.delivered = Some((attempt.origin, attempt.revoke?));
+            Some((s.delegate.clone(), attempt.review?))
         });
         if let Some((delegate, request)) = delivery {
             delegate.request_password_save(request);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::same_origin;
+
+    #[test]
+    fn a_review_stays_with_its_exact_origin() {
+        let origin = "https://login.fixture.invalid";
+        for page in ["/", "/account?tab=1#top"] {
+            assert!(same_origin(origin, &format!("{origin}{page}")));
+        }
+        assert!(same_origin(origin, "https://login.fixture.invalid:443/"));
+        for elsewhere in [
+            "https://fixture.invalid/",
+            "https://login.fixture.invalid:8443/",
+            "http://login.fixture.invalid/",
+            "about:blank",
+            "",
+        ] {
+            assert!(!same_origin(origin, elsewhere), "{elsewhere}");
         }
     }
 }

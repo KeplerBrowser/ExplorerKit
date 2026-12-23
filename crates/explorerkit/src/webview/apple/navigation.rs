@@ -102,10 +102,8 @@ impl SystemCallbackSink {
                 feature = "private-api"
             ))]
             if let Some(session) = &mut state.password_save {
-                session.finish(
-                    navigation,
-                    finished && load.http_status.is_some_and(|s| (200..300).contains(&s)),
-                );
+                let ok = finished && load.http_status.is_some_and(|s| (200..300).contains(&s));
+                session.finish(navigation, load.committed_url.as_deref().filter(|_| ok));
             }
             if !finished {
                 return false;

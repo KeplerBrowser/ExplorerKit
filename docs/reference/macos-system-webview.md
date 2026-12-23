@@ -623,8 +623,18 @@ Navigation does not wait for the account decision.
    password once. The app is responsible for consent and secure storage.
    Never send credentials through events, logs, automation or AI tools.
 
-Drop the request to decline. A new main-frame navigation, delegate change,
-detach, process loss or view destruction invalidates the pending review.
+Drop the request to decline. A delivered review stays answerable while the view
+moves between pages of the same origin, because many sites load another page or
+change the address straight after a login. These invalidate it:
+
+- a load of another origin, even one that fails or becomes a download
+- a main-frame form POST from a page with a password field, because the person
+  may be correcting the password under review. A field that shows its password
+  as text counts if its `autocomplete` names a password
+- a delegate change, detach, process loss or view destruction
+
+A sign-in sent any other way, such as by `fetch`, is not noticed. There is no
+time limit, so the app decides how long to ask.
 After invalidation, both comparison and confirmation fail with
 `PasswordSaveError::Invalidated`. Re-enable after reattaching the view.
 New views start with offers disabled. A missing attachment returns `NotReady`.
@@ -637,6 +647,7 @@ It never reads field values. Both roles must have distinct, unambiguous names.
 The native [submission notification](https://developer.apple.com/documentation/webkit/wkforminfo)
 supplies a suggestion for the matching same-origin HTTPS POST. The SDK
 waits for that navigation to finish at its destination with a 2xx response.
+Another navigation before then drops the attempt.
 Redirects, subframe submissions, registration, password changes and
 JavaScript-only sign-ins are outside this scope.
 
