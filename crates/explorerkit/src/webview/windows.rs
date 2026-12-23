@@ -3,11 +3,17 @@
 mod accelerators;
 mod composition;
 mod decisions;
+#[cfg(any(feature = "find", feature = "password-autofill"))]
+mod devtools;
 mod evergreen;
 #[cfg(feature = "find")]
 mod find;
 mod native;
 mod observations;
+#[cfg(feature = "password-autofill")]
+mod password;
+#[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
+mod password_tests;
 mod stores;
 
 pub use accelerators::WindowsAcceleratorKey;
@@ -27,7 +33,7 @@ use ::windows::Win32::{
 use decisions::Decisions;
 use native::{Apartment, Controller};
 use observations::Observations;
-use stores::{Clear, Store};
+use stores::{Clear, Profile, Store};
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 
 use crate::{
@@ -39,6 +45,19 @@ use crate::{
     HostEvent, HostSurface, SurfaceSize, SurfaceViewport,
 };
 
+/// Selects a password manager for every page on one WebView2 host.
+#[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsPasswordManager {
+    /// Enable native password autosave. WebView2 owns suggestions and Save or Update prompts.
+    #[cfg(feature = "password-autosave")]
+    WebView2,
+    /// Reserve a separate profile for manual Fill through `Runtime::request_password_autofill`.
+    /// The app owns account selection, storage and consent.
+    #[cfg(feature = "password-autofill")]
+    Host,
+}
+
 /// Hosts WebView2 on the thread that owns the supplied parent windows.
 /// Pages use child windows unless you opt into [composition](Self::with_composition).
 /// The application pumps Win32 messages and calls Runtime updates to drain native events.
@@ -48,6 +67,10 @@ pub struct WindowsWebView2Host {
     system_user_agent: super::UserAgent,
     accelerator_handler: Option<Rc<accelerators::Handler>>,
     download_handler: Option<ICoreWebView2DownloadStartingEventHandler>,
+    #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+    password_manager: Option<WindowsPasswordManager>,
+    #[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
+    test_core: Option<Rc<std::cell::RefCell<Option<ICoreWebView2>>>>,
     views: HashMap<WebViewHandle, Page>,
     registrar: Option<WebViewRegistrar>,
     folder: PathBuf,
@@ -74,6 +97,8 @@ fn error(message: impl std::fmt::Display) -> HostError {
 }
 
 struct MountedPage {
+    #[cfg(feature = "password-autofill")]
+    password: Option<Rc<password::Session>>,
     #[cfg(feature = "find")]
     find: Rc<find::Document>,
     decisions: Rc<Decisions>,
@@ -152,6 +177,10 @@ impl WindowsWebView2Host {
             system_user_agent: Default::default(),
             accelerator_handler: None,
             download_handler: None,
+            #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+            password_manager: None,
+            #[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
+            test_core: None,
             views: HashMap::new(),
             registrar: None,
             folder,
@@ -167,6 +196,19 @@ impl WindowsWebView2Host {
     /// Attachment fails if the target or composition controller is unavailable.
     pub fn with_composition(mut self) -> Self {
         self.composition = Some(composition::Targets::default());
+        self
+    }
+
+    /// Use separate persistent profiles for the selected password manager, including
+    /// for unnamed pages. Switching modes also switches cookies and other site data.
+    /// Omit this option to preserve existing profiles and native settings.
+    ///
+    /// Keep these profiles exclusive to this host policy. WebView2 can still suggest
+    /// previously saved passwords when autosave is off. ExplorerKit never migrates
+    /// or enumerates saved passwords and leaves general autofill unchanged.
+    #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+    pub fn with_password_manager(mut self, manager: WindowsPasswordManager) -> Self {
+        self.password_manager = Some(manager);
         self
     }
 
@@ -250,36 +292,46 @@ impl Host for WindowsWebView2Host {
     ) -> Result<Vec<(WebViewHandle, Result<Vec<HostEvent>, HostError>)>, HostError> {
         self.views.retain(|_, page| !page.observations.closed.get());
         self.clears.retain(|clear| !clear.finished());
+        #[cfg(feature = "password-autofill")]
+        for id in ids {
+            if let Some(password) = self
+                .views
+                .get(id)
+                .and_then(|page| page.native.as_ref())
+                .and_then(|native| native.password.as_ref())
+            {
+                password.update();
+            }
+        }
         Ok(ids
             .iter()
             .filter(|id| self.views.contains_key(id))
             .map(|id| (*id, Ok(self.views[id].observations.events.take())))
             .collect())
     }
-    fn create_webview(&mut self, _: SessionHandle, id: WebViewHandle) -> Result<(), HostError> {
-        self.views.retain(|_, page| !page.observations.closed.get());
-        self.views.insert(id, Page::default());
-        Ok(())
+    fn create_webview(
+        &mut self,
+        session: SessionHandle,
+        id: WebViewHandle,
+    ) -> Result<(), HostError> {
+        self.create_webview_with_store(session, id, None)
     }
 
     fn create_webview_with_store(
         &mut self,
-        session: SessionHandle,
+        _: SessionHandle,
         id: WebViewHandle,
         store: Option<WebsiteStoreId>,
     ) -> Result<(), HostError> {
-        let Some(store) = store else {
-            return self.create_webview(session, id);
-        };
-        let store = self
-            .store_environment()
-            .and_then(|env| Store::open(env, store))
+        let store = Profile::for_host(self, store)
+            .map(|profile| Store::open(self.store_environment()?, profile))
+            .transpose()
             .map_err(|e| HostError::site_data(e.kind))?;
         self.views.retain(|_, page| !page.observations.closed.get());
         self.views.insert(
             id,
             Page {
-                store: Some(store),
+                store,
                 ..Page::default()
             },
         );
@@ -291,7 +343,9 @@ impl Host for WindowsWebView2Host {
         store: WebsiteStoreId,
     ) -> Result<SiteDataOperation<()>, SiteDataError> {
         self.views.retain(|_, page| !page.observations.closed.get());
-        let (clear, operation) = Clear::start(self.store_environment()?, store)?;
+        let profile = Profile::for_host(self, Some(store)).expect("explicit store is named");
+        let composition = self.composition.is_some();
+        let (clear, operation) = Clear::start(self.store_environment()?, profile, composition)?;
         self.clears.push(clear);
         Ok(operation)
     }
@@ -387,9 +441,13 @@ impl Host for WindowsWebView2Host {
         };
         let core = unsafe { presentation.controller().CoreWebView2() }.map_err(error)?;
         if let Some(store) = &page.store {
-            store
+            let _profile = store
                 .verify(&core)
                 .map_err(|e| HostError::site_data(e.kind))?;
+            #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+            if let Some(manager) = self.password_manager {
+                manager.configure(&_profile, &core)?;
+            }
         }
         native::configure_user_agent(&core, &self.system_user_agent)?;
         match &presentation {
@@ -399,7 +457,21 @@ impl Host for WindowsWebView2Host {
         native::install_policies(&core, self.download_handler.clone()).map_err(error)?;
         #[cfg(feature = "find")]
         let find = Rc::new(find::Document::default());
+        #[cfg(any(feature = "find", feature = "password-autofill"))]
+        let contexts = Rc::new(devtools::Contexts::default());
+        #[cfg(feature = "password-autofill")]
+        let password = (self.password_manager == Some(WindowsPasswordManager::Host)).then(|| {
+            let hwnd = match &presentation {
+                Presentation::Window(_, mount) => mount.0,
+                Presentation::Visual(_) => parent,
+            };
+            password::Session::new(id, presentation.controller(), hwnd, &core, contexts.clone())
+        });
         let observations = Rc::new(Observations {
+            #[cfg(feature = "find")]
+            contexts,
+            #[cfg(feature = "password-autofill")]
+            password: password.as_ref().map(Rc::downgrade).unwrap_or_default(),
             #[cfg(feature = "find")]
             find: Rc::downgrade(&find),
             ..Observations::default()
@@ -438,6 +510,8 @@ impl Host for WindowsWebView2Host {
             .map_err(error)?;
         }
         let mounted = MountedPage {
+            #[cfg(feature = "password-autofill")]
+            password,
             #[cfg(feature = "find")]
             find,
             decisions,
@@ -445,6 +519,10 @@ impl Host for WindowsWebView2Host {
             presentation,
         };
         unsafe { mounted.presentation.controller().SetIsVisible(true) }.map_err(error)?;
+        #[cfg(all(test, feature = "password-autofill", feature = "password-autosave"))]
+        if let Some(slot) = &self.test_core {
+            slot.replace(Some(mounted.core.clone()));
+        }
         if let Some(url) = &page.pending_url {
             mounted.decisions.navigate(&mounted.core, url)?;
         }
@@ -540,6 +618,46 @@ impl Host for WindowsWebView2Host {
         }
     }
 
+    #[cfg(feature = "password-autofill")]
+    fn request_password_autofill(
+        &mut self,
+        id: WebViewHandle,
+    ) -> Result<crate::PasswordAutofillFuture, HostError> {
+        use crate::PasswordAutofillError as Error;
+        if self.password_manager != Some(WindowsPasswordManager::Host) {
+            return Ok(Box::pin(std::future::ready(Err(Error::Unsupported))));
+        }
+        let Some(session) = self
+            .page(id)?
+            .native
+            .as_ref()
+            .and_then(|page| page.password.as_ref())
+        else {
+            return Ok(Box::pin(std::future::ready(Err(Error::NotReady))));
+        };
+        Ok(session.request())
+    }
+
+    #[cfg(all(feature = "password-autofill", feature = "password-autosave"))]
+    fn set_password_save_delegate(
+        &mut self,
+        id: WebViewHandle,
+        delegate: Option<Rc<dyn crate::PasswordSaveDelegate>>,
+    ) -> Result<(), crate::PasswordSaveError> {
+        use crate::PasswordSaveError as Error;
+        if self.password_manager != Some(WindowsPasswordManager::Host) {
+            return Err(Error::Unsupported);
+        }
+        let page = self.views.get(&id).ok_or(Error::UnknownWebView)?;
+        let session = page
+            .native
+            .as_ref()
+            .and_then(|native| native.password.as_ref())
+            .ok_or(Error::NotReady)?;
+        session.set_delegate(delegate);
+        Ok(())
+    }
+
     #[cfg(feature = "find")]
     fn find(
         &mut self,
@@ -562,6 +680,12 @@ impl Host for WindowsWebView2Host {
         command: &WebViewCommand,
     ) -> Result<Vec<HostEvent>, HostError> {
         let page = self.page(id)?;
+        #[cfg(feature = "password-autofill")]
+        let navigation = page
+            .native
+            .as_ref()
+            .and_then(|native| native.password.as_ref())
+            .filter(|session| session.before_command(command));
         #[cfg(feature = "find")]
         if super::find::navigates(command) {
             if let Some(native) = &page.native {
@@ -603,6 +727,10 @@ impl Host for WindowsWebView2Host {
                     .MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC)
             }
             .map_err(error)?,
+        }
+        #[cfg(feature = "password-autofill")]
+        if let Some(session) = navigation {
+            session.navigation_queued();
         }
         Ok(vec![])
     }

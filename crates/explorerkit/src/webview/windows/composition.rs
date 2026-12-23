@@ -75,35 +75,7 @@ impl Targets {
                 target
             }
         };
-        let result = Rc::new(Cell::new(None));
-        let slot = result.clone();
-        let handler = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(
-            move |status, composition| {
-                slot.set(Some(status.and_then(|_| {
-                    let composition = composition.ok_or(E_POINTER)?;
-                    // A late completion after WM_QUIT must close its own controller.
-                    Ok((Controller(composition.cast()?), composition))
-                })));
-                Ok(())
-            },
-        ));
-        unsafe {
-            if let Some(store) = store {
-                env.cast::<ICoreWebView2Environment10>()
-                    .map_err(error)?
-                    .CreateCoreWebView2CompositionControllerWithOptions(
-                        parent,
-                        &store.options,
-                        &handler,
-                    )
-            } else {
-                env.cast::<ICoreWebView2Environment3>()
-                    .map_err(error)?
-                    .CreateCoreWebView2CompositionController(parent, &handler)
-            }
-        }
-        .map_err(error)?;
-        let (controller, composition) = wait_for_completion(&result)?;
+        let (controller, composition) = open_controller(parent, env, store)?;
         let visual = unsafe { target.device.CreateVisual() }.map_err(error)?;
         let page = Visual {
             controller,
@@ -125,6 +97,42 @@ impl Targets {
         }
         Ok(page)
     }
+}
+
+pub(super) fn open_controller(
+    parent: HWND,
+    env: &ICoreWebView2Environment,
+    store: Option<&Store>,
+) -> Result<(Controller, ICoreWebView2CompositionController), HostError> {
+    let result = Rc::new(Cell::new(None));
+    let slot = result.clone();
+    let handler = CreateCoreWebView2CompositionControllerCompletedHandler::create(Box::new(
+        move |status, composition| {
+            slot.set(Some(status.and_then(|_| {
+                let composition = composition.ok_or(E_POINTER)?;
+                // A late completion after WM_QUIT must close its own controller.
+                Ok((Controller(composition.cast()?), composition))
+            })));
+            Ok(())
+        },
+    ));
+    unsafe {
+        if let Some(store) = store {
+            env.cast::<ICoreWebView2Environment10>()
+                .map_err(error)?
+                .CreateCoreWebView2CompositionControllerWithOptions(
+                    parent,
+                    &store.options,
+                    &handler,
+                )
+        } else {
+            env.cast::<ICoreWebView2Environment3>()
+                .map_err(error)?
+                .CreateCoreWebView2CompositionController(parent, &handler)
+        }
+    }
+    .map_err(error)?;
+    wait_for_completion(&result)
 }
 
 pub(super) struct Visual {

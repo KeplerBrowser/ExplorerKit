@@ -46,7 +46,8 @@ password-autofill = [
     "objc2-web-kit?/WKScriptMessage",
     "objc2-web-kit?/WKScriptMessageHandlerWithReply",
 ]
-# Save offers also require private-api and a per-view delegate.
+# Enables the native WebView2 password manager option on Windows.
+# macOS save offers also require private-api and a per-view delegate.
 password-autosave = []
 # The macOS WebKit icon delegate also requires private-api.
 favicon = []

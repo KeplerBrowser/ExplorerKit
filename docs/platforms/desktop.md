@@ -182,6 +182,75 @@ To close the page, call `destroy_webview(page)` while the parent is alive.
 To reopen, create and attach a fresh view. Call `shutdown` at application exit.
 See [Windows capabilities](../reference/capabilities.md#windows-webview2).
 
+### Choose a Windows password manager
+
+Enable [the feature for your manager](../reference/crates.md#optional-system-view-scripts)
+and choose it before creating the Runtime. Omitting `with_password_manager`
+preserves your existing [profiles and settings](../reference/capabilities.md#windows-webview2).
+
+```rust
+use explorerkit::webview::windows::{WindowsPasswordManager, WindowsWebView2Host};
+use explorerkit::Runtime;
+
+let host = WindowsWebView2Host::new(resolve_parent, user_data_directory)?
+    .with_password_manager(WindowsPasswordManager::Host);
+let mut runtime = Runtime::new(host);
+```
+
+Choose `WindowsPasswordManager::WebView2` to enable native password autosave.
+WebView2 decides when to offer Save, Update and Fill. Your app receives no
+password records or notifications about those decisions.
+
+With `WindowsPasswordManager::Host`, your app owns storage and account selection.
+Native password autosave must be off. If you want to [review a Fill](#review-a-windows-fill),
+register your delegate before step 1.
+
+1. When the user asks to fill, call `runtime.request_password_autofill(page)?`
+   on the active view. Keep pumping Win32 messages while awaiting each result.
+   Recognition returns no field values. `Ok(None)` means there is no unique
+   match. `Ok(Some(request))` gives you a single-use choice.
+2. Offer accounts from the active profile for the exact HTTPS origin in
+   `request.origin()`, including the port. Drop the request on dismissal or
+   a change of view or profile.
+3. After the user selects or enters an account in your UI, check that
+   `request.view()` is still active and await `request.fill(&username, &password)`
+   once. The page can read the values immediately. Keep credentials out of
+   logs and automation.
+
+Exactly one login in the main HTTPS document must qualify. Both fields must
+be visible and editable, share a [form owner](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#association-of-controls-and-forms)
+and declare [autocomplete tokens](https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#autofill).
+Use `username` or `username webauthn` for the text or email field and
+`current-password` for the password field. The form must target the same
+origin and frame with POST. ExplorerKit rechecks the original document,
+form, destination and fields before each write. It never submits the form.
+
+Dropping the fill future cannot cancel a write. `Stale` means ExplorerKit wrote
+neither field. With `Partial` or `Unknown`, the page may have received the password.
+Never retry automatically, even if the result is lost.
+
+#### Review a Windows Fill
+
+With the user's permission, register your [password save delegate](../reference/capabilities.md#password-save-offers)
+on the attached view before recognition. Call
+`runtime.set_password_save_delegate(page, Some(manager))?`. After both writes
+and their notifications complete, `perform_all_updates` delivers a one-use
+`PasswordSaveRequest` while the view remains visible and current. It offers
+the pair your app supplied to Fill. The offer does not establish submission
+or a successful sign-in.
+
+Queue the request for your trusted UI and return without re-entering the Runtime.
+Check the active view, profile, store and exact origin. Use `matches_password`
+to suppress unchanged offers. Drop the request on dismissal, ambiguity or error.
+Ask the user to confirm **Save New** or **Update** for the exact record they
+choose. Recheck the record and profile before calling `request.confirm` with
+your storage callback. A Fill selection alone never authorizes an update.
+
+Pass `None` to remove the delegate before changing profiles or locking the vault.
+A delegate change, a new request, navigation or closing the view revokes
+pending reviews. After revocation, comparison and confirmation return
+`PasswordSaveError::Invalidated`.
+
 ### Handle shortcuts while a Windows page has focus
 
 Register your bindings before you create the Runtime. This example queues
