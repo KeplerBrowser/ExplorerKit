@@ -19,6 +19,10 @@ pub(super) enum DocumentLoad {
 
 #[derive(Default)]
 pub(super) struct Observations {
+    #[cfg(feature = "password-autofill")]
+    pub password: std::rc::Weak<super::password::Session>,
+    #[cfg(feature = "find")]
+    pub contexts: Rc<super::devtools::Contexts>,
     #[cfg(feature = "find")]
     pub find: std::rc::Weak<find::Document>,
     pub events: Rc<RefCell<Vec<HostEvent>>>,
@@ -28,9 +32,27 @@ pub(super) struct Observations {
 }
 
 impl Observations {
+    #[cfg(feature = "password-autofill")]
+    fn password_source_changed(&self) {
+        if let Some(session) = self.password.upgrade() {
+            session.source_changed();
+        }
+    }
+
+    #[cfg(feature = "password-autofill")]
+    fn reset_password(&self) {
+        if let Some(session) = self.password.upgrade() {
+            session.reset();
+        }
+    }
+
     fn start(&self, nav: u64, redirected: bool, url: Option<String>) {
         if redirected && self.loading.get() != Some(nav) {
             return;
+        }
+        #[cfg(feature = "password-autofill")]
+        if let Some(session) = self.password.upgrade() {
+            session.navigation_started();
         }
         let fresh = self.loading.replace(Some(nav)) != Some(nav);
         // A redirect updates the URL for this navigation. It must not
@@ -67,7 +89,14 @@ impl Observations {
         self.loading.set(None);
         // WebView2 reports the same status for a stopped 404 and a finished
         // one. Only an explicit success can confirm a document.
-        if let (true, Some(DocumentLoad::Committed(url))) = (success, self.document.take()) {
+        let document = self.document.take();
+        #[cfg(feature = "password-autofill")]
+        if let Some(session) = self.password.upgrade().filter(|_| !self.closed.get()) {
+            session.navigation_finished(
+                success && matches!(document, Some(DocumentLoad::Committed(_))),
+            );
+        }
+        if let (true, Some(DocumentLoad::Committed(url))) = (success, document) {
             if let Some(event) = super::super::document_loaded(url, http_status) {
                 self.push(event);
             }
@@ -98,6 +127,8 @@ impl Observations {
     ) {
         if !self.closed.replace(true) {
             self.document.take();
+            #[cfg(feature = "password-autofill")]
+            self.reset_password();
             #[cfg(feature = "find")]
             self.retire_document();
             if let Some(decisions) = decisions {
@@ -173,6 +204,8 @@ impl Observations {
             let page = self.clone();
             core.add_SourceChanged(
                 &SourceChangedEventHandler::create(Box::new(move |view, _| {
+                    #[cfg(feature = "password-autofill")]
+                    page.password_source_changed();
                     let mut url = PWSTR::null();
                     view.ok_or(E_POINTER)?.Source(&mut url)?;
                     page.push(HostEvent::UrlChanged {
@@ -185,6 +218,8 @@ impl Observations {
             let page = self.clone();
             core.add_HistoryChanged(
                 &HistoryChangedEventHandler::create(Box::new(move |view, _| {
+                    #[cfg(feature = "password-autofill")]
+                    page.password_source_changed();
                     let view = view.ok_or(E_POINTER)?;
                     let mut back = Default::default();
                     let mut forward = Default::default();
@@ -228,6 +263,8 @@ impl Observations {
             // same-URL reload. Only a commit replaces the session owner.
             core.add_ContentLoading(
                 &ContentLoadingEventHandler::create(Box::new(move |_view, args| {
+                    #[cfg(feature = "password-autofill")]
+                    page.reset_password();
                     let args = args.ok_or(E_POINTER)?;
                     let mut error = Default::default();
                     args.IsErrorPage(&mut error)?;
@@ -238,7 +275,10 @@ impl Observations {
                     if let Some(find) = page.find.upgrade() {
                         find.take();
                         if !page.closed.get() && !error.as_bool() {
-                            find.replace(Some(find::session(_view.ok_or(E_POINTER)?)));
+                            find.replace(Some(find::session(
+                                _view.ok_or(E_POINTER)?,
+                                page.contexts.clone(),
+                            )));
                         }
                     }
                     Ok(())
@@ -272,7 +312,23 @@ impl Observations {
             core.add_ProcessFailed(
                 &ProcessFailedEventHandler::create(Box::new(move |_, args| {
                     let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
-                    args.ok_or(E_POINTER)?.ProcessFailedKind(&mut kind)?;
+                    let result = args
+                        .ok_or_else(|| windows::core::Error::from(E_POINTER))
+                        .and_then(|args| args.ProcessFailedKind(&mut kind));
+                    #[cfg(feature = "password-autofill")]
+                    if let Some(session) = page.password.upgrade() {
+                        if result.is_err()
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+                            || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                        {
+                            session.reset();
+                        } else {
+                            // A GPU or subframe failure revokes a pending choice
+                            // without replacing the main document.
+                            session.retire();
+                        }
+                    }
+                    result?;
                     if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED {
                         page.close(id, &terminal, pending.upgrade().as_deref());
                     } else if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED

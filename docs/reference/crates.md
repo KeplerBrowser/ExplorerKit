@@ -133,12 +133,17 @@ features = ["system-webview", "find", "favicon"]
   Without it, `favicon` has no effect.
 - [Password autofill](capabilities.md#password-autofill) requires `password-autofill`. The host
   must request recognition each time.
-- [Password save offers](capabilities.md#password-save-offers) require
+- [macOS password save offers](capabilities.md#password-save-offers) require
   `password-autosave`, `private-api` and a separate per-view registration.
   Registered views check submission metadata in an isolated world.
   Only the offer is automatic. Your app must get the user's confirmation
   before saving or updating a password. If your manifest uses
   `password-save`, replace it with `password-autosave`.
+- On Windows, `password-autofill` enables the `Host` choice and
+  `password-autosave` enables the native `WebView2` choice. Enable both to
+  [choose either manager](../platforms/desktop.md#choose-a-windows-password-manager)
+  or to [review a Fill in your app](../platforms/desktop.md#review-a-windows-fill).
+  Neither needs `private-api`.
 
 Each opt-in leaves the other features, engines and private APIs unchanged. For desktop
 Find without private APIs, use this configuration instead.

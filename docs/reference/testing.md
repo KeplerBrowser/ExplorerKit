@@ -68,6 +68,31 @@ For unattended use, build with `--no-run` and
 launch the resulting test executable on a separate Win32 desktop. Check the
 process exit code as well as the shutdown message.
 
+## Windows password managers
+
+On native Windows, rerun this check after changes to WebView2,
+[password manager selection](../platforms/desktop.md#choose-a-windows-password-manager),
+profiles, Fill, save offers or view lifetime. Leave `WEBVIEW2_USER_DATA_FOLDER`
+unset so the fixture can use disposable profiles.
+
+```sh
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-autofill,password-autosave,find --lib webview::windows::password_tests::password_managers -- --ignored --exact --test-threads=1
+```
+
+The test maps local HTML to `https://fixture.test` in child window and
+composition modes. It checks named and unnamed profiles, native autosave
+settings, scoped clearing and rejection of app requests outside `Host` mode.
+It does not exercise TLS, a live sign-in or WebView2's password prompts.
+
+With synthetic accounts, the page checks the original fields and notifications
+for a login next to registration, an external form control and `username webauthn`.
+Cases include ambiguity, dismissal, replacement between writes, reload and
+view destruction. When navigation is cancelled and the original document
+remains active, the old choice must expire and a fresh request must work.
+Only a complete Fill with a registered delegate should
+produce a review on a Runtime update. Check comparison, one-use confirmation
+and revocation after navigation or a delegate change.
+
 ## Quick checks
 
 These run in a few minutes on any OS and do not compile Servo.

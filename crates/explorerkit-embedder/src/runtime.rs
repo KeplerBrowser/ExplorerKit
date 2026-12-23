@@ -1234,11 +1234,13 @@ impl<H: Host> Runtime<H> {
     /// On user request, look for a single visible, editable username and
     /// current password in the same form on the active HTTPS main document.
     /// Keep the main event loop running while awaiting the request. Drop the
-    /// returned choice on dismissal or when the user switches views.
+    /// returned choice on dismissal or when the user switches views or profiles.
+    /// Fill only after the user selects an account for that view and exact origin.
     ///
     /// Foreign or closed views and host admission failures return a
-    /// [`RuntimeError`] immediately. Built-in support requires macOS 27 or
-    /// later with the `system-webview` and `password-autofill` features. Other configurations,
+    /// [`RuntimeError`] immediately. Built-in support requires `system-webview`
+    /// and `password-autofill`. Use system WebKit on macOS 27 or later, or
+    /// WebView2 on Windows with `WindowsPasswordManager::Host`. Other configurations,
     /// including Servo, resolve with [`PasswordAutofillError::Unsupported`].
     pub fn request_password_autofill(
         &mut self,
@@ -1255,8 +1257,15 @@ impl<H: Host> Runtime<H> {
     ///
     /// Use only for a trusted password manager with the user's permission.
     /// Offers arrive during [`Self::perform_all_updates`] outside ordinary events.
-    /// The built-in host requires macOS 27+, `system-webview`, `password-autosave`
-    /// and `private-api`. Servo and automation views are unsupported.
+    /// Enable `system-webview` and `password-autosave` on built-in hosts.
+    ///
+    /// - System WebKit on macOS 27+ requires `private-api` for submission offers.
+    /// - On Windows, select `WindowsPasswordManager::Host` with `password-autofill`
+    ///   and register before [`Self::request_password_autofill`]. Only a completed
+    ///   fill can offer the credentials your app supplied. ExplorerKit never reads
+    ///   passwords typed into the page or infers sign-in success.
+    ///
+    /// Servo, automation views and WebView2's native password manager are unsupported.
     pub fn set_password_save_delegate(
         &mut self,
         view: WebViewHandle,

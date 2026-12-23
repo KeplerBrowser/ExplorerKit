@@ -72,21 +72,34 @@ Servo and iOS do not emit this event. The C and Android event bridges omit it.
 
 ### Password autofill
 
-Native Rust apps on macOS 27 or later can [request password autofill](macos-system-webview.md#password-autofill)
-on a system WebKit view. Enable [`system-webview` and `password-autofill`](crates.md#optional-system-view-scripts).
-This uses public WebKit APIs. Other platforms, older systems, builds without the opt-in,
-Servo views and views enabled for WebKit automation return
-`PasswordAutofillError::Unsupported`. The app's deployment target stays unchanged.
+Native Rust apps can call `Runtime::request_password_autofill` on macOS and
+Windows. Enable [`system-webview` and `password-autofill`](crates.md#optional-system-view-scripts).
+
+- [macOS system WebKit](macos-system-webview.md#password-autofill) on macOS 27
+  or later uses public APIs. The app's deployment target stays unchanged.
+- [Windows WebView2](../platforms/desktop.md#choose-a-windows-password-manager)
+  requires `WindowsPasswordManager::Host` in child window and composition modes.
+  Use a current Evergreen runtime. Recognition needs an isolated execution
+  context, `navigation.currentEntry`, `URL.parse()` and `Element.checkVisibility()`.
+  Older runtimes can attach a view and still fail recognition.
+
+Other configurations, including Servo, WebKit automation and WebView2's
+native password manager, return `PasswordAutofillError::Unsupported`.
 
 ### Password save offers
 
-Native Rust apps can enable [automatic offers for review](macos-system-webview.md#password-save-offers)
-on individual macOS 27+ system WebKit views with `system-webview`,
-`password-autosave` and [`private-api`](crates.md#optional-system-view-scripts).
-This is independent of password autofill. WebKit on macOS 27.0.1 required
-a private input delegate for delivery of its public submission callback.
-Private interfaces can change. Older systems, other engines, automation
-views and missing features return `PasswordSaveError::Unsupported`.
+Native Rust apps can register a trusted `PasswordSaveDelegate` per view with
+[`system-webview` and `password-autosave`](crates.md#optional-system-view-scripts).
+
+| View | Also requires | What the app can review |
+| --- | --- | --- |
+| [macOS 27+ system WebKit](macos-system-webview.md#password-save-offers) | `private-api` | A native submission suggestion, independent of password autofill |
+| [Windows WebView2](../platforms/desktop.md#review-a-windows-fill) in either presentation mode | `password-autofill` and `WindowsPasswordManager::Host` | Only the account the app supplied for a completed Fill. ExplorerKit never reads credentials typed into the page. |
+
+WebKit on macOS 27.0.1 required a private input delegate for delivery of its
+public submission callback. Private interfaces can change. Other configurations,
+including WebKit automation and WebView2's native password manager, return
+`PasswordSaveError::Unsupported` for delegate registration.
 
 ### Find in page
 
@@ -176,10 +189,22 @@ even on decline. Use each event's download operation to track progress,
 cancel the transfer and observe its outcome.
 
 Use `runtime.webview(session).website_store(id).create()` for a persistent
-WebView2 profile in the host's user data folder. Omitting the ID keeps the
-existing default profile. An explicit ID requires WebView2 multiple-profile
-support. ExplorerKit checks the profile before navigating and never falls
-back to the default.
+WebView2 profile in the host's user data folder. Without a password manager
+selection, omitting the ID keeps the existing default profile. An explicit
+ID or password manager selection requires WebView2 multiple-profile support.
+ExplorerKit checks the profile before navigating and never falls back to the
+default.
+
+In either presentation mode, [choosing a password manager](../platforms/desktop.md#choose-a-windows-password-manager)
+selects a separate set of profiles. `WebView2`, `Host` and the unconfigured
+host each use different cookies and site data, even with the same store ID
+or no ID. Use the same manager selection and folder when clearing a named store.
+
+Both choices require [WebView2 Profile6](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/icorewebview2profile6#get_ispasswordautosaveenabled).
+Attachment fails if ExplorerKit cannot verify the profile or its shared
+password autosave setting. With autosave off, WebView2 can still suggest
+or fill previously saved passwords. Reserve `Host` profiles for your app's
+password manager. ExplorerKit leaves general autofill unchanged.
 
 Call `runtime.clear_website_data(id)` for an idle named profile.
 You can clear an ID before its first use. WebView2 opens or initializes

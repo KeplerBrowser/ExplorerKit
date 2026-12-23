@@ -1,5 +1,7 @@
 //! Persistent WebView2 profiles and store-scoped native clearing.
-use super::{native::Controller, Mount};
+#[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+use super::{error, HostError, WindowsPasswordManager};
+use super::{native::Controller, Mount, WindowsWebView2Host};
 use crate::site_data::{
     SiteDataError as Error, SiteDataErrorKind as Kind, SiteDataMutation, SiteDataOperation,
     SiteDataStage, WebsiteStoreId,
@@ -22,15 +24,92 @@ use windows::{
     Win32::UI::WindowsAndMessaging::{CreateWindowExW, WS_EX_NOACTIVATE, WS_POPUP},
 };
 
-pub(super) struct Store {
+pub(super) struct Profile {
     name: String,
+    root: Option<PathBuf>,
+}
+
+impl Profile {
+    // Use this same name for the controller options, file lock and clear helper.
+    pub fn for_host(_host: &WindowsWebView2Host, id: Option<WebsiteStoreId>) -> Option<Self> {
+        let suffix = id.map(|id| format!("{:032x}", u128::from_be_bytes(id.into_bytes())));
+        #[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+        if let Some(manager) = _host.password_manager {
+            let prefix = match manager {
+                #[cfg(feature = "password-autosave")]
+                WindowsPasswordManager::WebView2 => "ekwebview2",
+                #[cfg(feature = "password-autofill")]
+                WindowsPasswordManager::Host => "ekhost",
+            };
+            return Some(Self {
+                name: format!("{prefix}{}", suffix.as_deref().unwrap_or("default")),
+                root: Some(_host.folder.clone()),
+            });
+        }
+        Some(Self {
+            name: format!("ek{}", suffix?),
+            root: None,
+        })
+    }
+}
+
+#[cfg(any(feature = "password-autosave", feature = "password-autofill"))]
+impl WindowsPasswordManager {
+    pub(super) fn configure(
+        self,
+        profile: &ICoreWebView2Profile,
+        core: &ICoreWebView2,
+    ) -> Result<(), HostError> {
+        let profile = profile.cast::<ICoreWebView2Profile6>().map_err(error)?;
+        // Disabling autosave cannot remove native suggestions saved earlier.
+        // Refuse a conflicting profile instead of changing another owner's policy.
+        #[cfg(feature = "password-autosave")]
+        if self == Self::WebView2 {
+            unsafe { profile.SetIsPasswordAutosaveEnabled(true) }.map_err(error)?;
+        }
+        self.verify(&profile, core)
+    }
+
+    pub(super) fn verify(
+        self,
+        profile: &ICoreWebView2Profile6,
+        core: &ICoreWebView2,
+    ) -> Result<(), HostError> {
+        let expected = match self {
+            #[cfg(feature = "password-autosave")]
+            Self::WebView2 => true,
+            #[cfg(feature = "password-autofill")]
+            Self::Host => false,
+        };
+        let mut saved = BOOL::default();
+        let mut setting = BOOL::default();
+        unsafe {
+            profile
+                .IsPasswordAutosaveEnabled(&mut saved)
+                .map_err(error)?;
+            core.Settings()
+                .map_err(error)?
+                .cast::<ICoreWebView2Settings4>()
+                .map_err(error)?
+                .IsPasswordAutosaveEnabled(&mut setting)
+                .map_err(error)?;
+        }
+        if saved.as_bool() != expected || setting.as_bool() != expected {
+            return Err(error("WebView2 password manager policy mismatch"));
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Store {
+    profile: Profile,
     pub options: ICoreWebView2ControllerOptions,
     guard: File,
 }
 
 impl Store {
-    pub fn open(env: &ICoreWebView2Environment, id: WebsiteStoreId) -> Result<Self, Error> {
-        Self::reserve(env, id, false)
+    pub fn open(env: &ICoreWebView2Environment, profile: Profile) -> Result<Self, Error> {
+        Self::reserve(env, profile, false)
     }
 
     // A controller closed mid-clear can lose its callback. The browser that
@@ -86,10 +165,10 @@ impl Store {
 
     fn reserve(
         env: &ICoreWebView2Environment,
-        id: WebsiteStoreId,
+        profile: Profile,
         exclusive: bool,
     ) -> Result<Self, Error> {
-        let name = format!("ek{:032x}", u128::from_be_bytes(id.into_bytes()));
+        let name = &profile.name;
         let env = env
             .cast::<ICoreWebView2Environment10>()
             .map_err(|_| Error::admission(Kind::Unavailable))?;
@@ -98,7 +177,7 @@ impl Store {
                 .CreateCoreWebView2ControllerOptions()
                 .map_err(|_| Error::admission(Kind::Unavailable))?;
             options
-                .SetProfileName(&HSTRING::from(&name))
+                .SetProfileName(&HSTRING::from(name))
                 .map_err(|_| Error::admission(Kind::InvalidInput))?;
             options
                 .SetIsInPrivateModeEnabled(false)
@@ -111,6 +190,12 @@ impl Store {
         let folder = PathBuf::from(take_pwstr(path));
         if !folder.is_absolute() {
             return Err(Error::admission(Kind::NotReady));
+        }
+        if let Some(root) = &profile.root {
+            let failed = |_| Error::admission(Kind::VerificationFailed);
+            if folder.canonicalize().map_err(failed)? != root.canonicalize().map_err(failed)? {
+                return Err(Error::admission(Kind::VerificationFailed));
+            }
         }
         // A missing guard says nothing about native data. Always open or create
         // it, and deny replacement while a view or clear holds the lock.
@@ -136,7 +221,7 @@ impl Store {
         })?;
         Self::check_previous_clear(&env, &guard)?;
         Ok(Self {
-            name,
+            profile,
             options,
             guard,
         })
@@ -155,8 +240,21 @@ impl Store {
                 .map_err(failed)?;
             let mut name = PWSTR::null();
             profile.ProfileName(&mut name).map_err(failed)?;
-            if !take_pwstr(name).eq_ignore_ascii_case(&self.name) || private.as_bool() {
+            if !take_pwstr(name).eq_ignore_ascii_case(&self.profile.name) || private.as_bool() {
                 return Err(Error::admission(Kind::VerificationFailed));
+            }
+            if let Some(root) = &self.profile.root {
+                let mut path = PWSTR::null();
+                profile.ProfilePath(&mut path).map_err(failed)?;
+                let path = PathBuf::from(take_pwstr(path));
+                let invalid = |_| Error::admission(Kind::VerificationFailed);
+                if !path
+                    .canonicalize()
+                    .map_err(invalid)?
+                    .starts_with(root.canonicalize().map_err(invalid)?)
+                {
+                    return Err(Error::admission(Kind::VerificationFailed));
+                }
             }
             Ok(profile)
         }
@@ -173,9 +271,10 @@ pub(super) struct Clear {
 impl Clear {
     pub fn start(
         env: &ICoreWebView2Environment,
-        id: WebsiteStoreId,
+        profile: Profile,
+        composition: bool,
     ) -> Result<(Self, SiteDataOperation<()>), Error> {
-        let mut store = Store::reserve(env, id, true)?;
+        let mut store = Store::reserve(env, profile, true)?;
         let mount = Mount(
             unsafe {
                 CreateWindowExW(
@@ -195,8 +294,14 @@ impl Clear {
             }
             .map_err(|_| Error::admission(Kind::NotReady))?,
         );
-        let controller = Controller::open(env, mount.0, Some(&store))
-            .map_err(|e| Error::admission(e.site_data_error_kind().unwrap_or(Kind::NotReady)))?;
+        // A live composition controller can prevent a windowed helper from
+        // opening in the same environment. The helper needs no visual.
+        let controller = if composition && store.profile.root.is_some() {
+            super::composition::open_controller(mount.0, env, Some(&store)).map(|pair| pair.0)
+        } else {
+            Controller::open(env, mount.0, Some(&store))
+        }
+        .map_err(|e| Error::admission(e.site_data_error_kind().unwrap_or(Kind::NotReady)))?;
         let core = unsafe { controller.0.CoreWebView2() }
             .map_err(|_| Error::admission(Kind::NativeRead))?;
         let profile = store

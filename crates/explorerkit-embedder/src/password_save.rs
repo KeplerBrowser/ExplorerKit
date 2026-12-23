@@ -1,4 +1,4 @@
-//! A password manager can review an engine suggestion outside the event stream.
+//! A password manager can review a submission or a completed fill outside the event stream.
 use std::{
     cell::RefCell,
     rc::{Rc, Weak},
@@ -39,7 +39,8 @@ pub trait PasswordSaveDelegate {
     fn request_password_save(&self, request: PasswordSaveRequest);
 }
 
-/// A one-use review of a login attempt. Dismiss by dropping the request.
+/// A one-use review of a WebKit login attempt or an app-supplied WebView2 fill.
+/// A completed fill does not imply submission. Dismiss by dropping the request.
 ///
 /// The original view can revoke the request while the host is showing UI.
 /// Ignore stale answers. Do not log the account suggestion or the password.
@@ -90,6 +91,13 @@ impl PasswordSaveRequest {
 #[doc(hidden)]
 pub struct Revocation(Weak<RefCell<Option<String>>>);
 
+impl Revocation {
+    /// Whether the manager still holds the review, including before delivery.
+    pub fn is_pending(&self) -> bool {
+        self.0.strong_count() != 0
+    }
+}
+
 impl Drop for Revocation {
     fn drop(&mut self) {
         if let Some(password) = self.0.upgrade() {
@@ -137,8 +145,9 @@ mod tests {
             )
         };
         let (request, revoke) = pair();
+        assert!(revoke.is_pending());
         drop(request);
-        assert!(revoke.0.upgrade().is_none());
+        assert!(!revoke.is_pending());
 
         let (request, revoke) = pair();
         assert_eq!(request.matches_password("a"), Ok(false));
