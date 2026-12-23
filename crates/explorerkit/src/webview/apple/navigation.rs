@@ -42,7 +42,7 @@ impl SystemCallbackSink {
         if let Some(state) = self.callbacks.borrow_mut().views.get_mut(&self.target) {
             #[cfg(all(
                 target_os = "macos",
-                feature = "password-save",
+                feature = "password-autosave",
                 feature = "private-api"
             ))]
             if let Some(session) = &mut state.password_save {
@@ -98,7 +98,7 @@ impl SystemCallbackSink {
             };
             #[cfg(all(
                 target_os = "macos",
-                feature = "password-save",
+                feature = "password-autosave",
                 feature = "private-api"
             ))]
             if let Some(session) = &mut state.password_save {
@@ -138,7 +138,7 @@ define_class!(
     unsafe impl NSObjectProtocol for SystemNavigationDelegate {}
 
     impl SystemNavigationDelegate {
-        #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+        #[cfg(all(target_os = "macos", feature = "password-autosave", feature = "private-api"))]
         #[unsafe(method(webView:willSubmitForm:submissionHandler:))]
         fn submit_form(&self, view: &WKWebView, info: &NSObject, resume: &DynBlock<dyn Fn()>) {
             let _callback = self.enter();
@@ -188,7 +188,7 @@ define_class!(
             // SAFETY: WebKit lends the target frame for this action.
             if unsafe { action.targetFrame().is_some_and(|frame| frame.isMainFrame()) } {
                 sink.navigation_requested();
-                #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+                #[cfg(all(target_os = "macos", feature = "password-autosave", feature = "private-api"))]
                 sink.save_action(_view, action);
             } else {
                 sink.frame_navigation_requested();
@@ -250,7 +250,7 @@ define_class!(
                 sink.update_document(navigation, |load| load.committed_url = url);
             }
             sink.document_committed();
-            #[cfg(all(target_os = "macos", feature = "password-save", feature = "private-api"))]
+            #[cfg(all(target_os = "macos", feature = "password-autosave", feature = "private-api"))]
             sink.observe_login(view);
             sink.history_observed(history(view));
         }

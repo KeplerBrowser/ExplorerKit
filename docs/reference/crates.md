@@ -82,7 +82,7 @@ web view:
 | Gated by `private-api` | Without it |
 | --- | --- |
 | The [favicon](macos-system-webview.md#favicons) loading delegate when `favicon` is enabled | Views report no favicons |
-| The [password save](macos-system-webview.md#password-save-offers) input delegate when `password-save` is enabled | Save offers are unsupported |
+| The [password save](macos-system-webview.md#password-save-offers) input delegate when `password-autosave` is enabled | Save offers are unsupported |
 | The [popup hint](macos-system-webview.md#popups-and-new-windows) from `_wantsPopup` | `wants_popup` is `None`, as on Servo |
 | The Web Inspector's in-page tools in debug builds | Safari's Web Inspector still attaches |
 | [`webkit-automation`](macos-webkit-automation.md), which enables it | Not available |
@@ -134,8 +134,11 @@ features = ["system-webview", "find", "favicon"]
 - [Password autofill](capabilities.md#password-autofill) requires `password-autofill`. The host
   must request recognition each time.
 - [Password save offers](capabilities.md#password-save-offers) require
-  `password-save`, `private-api` and a separate per-view registration.
-  Only registered views check submission metadata in an isolated world.
+  `password-autosave`, `private-api` and a separate per-view registration.
+  Registered views check submission metadata in an isolated world.
+  Only the offer is automatic. Your app must get the user's confirmation
+  before saving or updating a password. If your manifest uses
+  `password-save`, replace it with `password-autosave`.
 
 Each opt-in leaves the other features, engines and private APIs unchanged. For desktop
 Find without private APIs, use this configuration instead.

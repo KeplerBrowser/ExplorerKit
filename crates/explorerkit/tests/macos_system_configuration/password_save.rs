@@ -18,7 +18,7 @@ pub(super) fn run(store: &NSUUID, parent: Retained<NSView>) {
     let host = MacOsViewHost::new(Parent(parent.clone()), options);
     #[cfg(all(
         feature = "webkit-automation",
-        feature = "password-save",
+        feature = "password-autosave",
         feature = "private-api"
     ))]
     let automation = host.webkit_automation();
@@ -40,7 +40,7 @@ pub(super) fn run(store: &NSUUID, parent: Retained<NSView>) {
             MacOsWebViewOptions::new(MacOsWebViewKind::SystemWebView),
         )
         .unwrap();
-    let supported = cfg!(all(feature = "password-save", feature = "private-api"))
+    let supported = cfg!(all(feature = "password-autosave", feature = "private-api"))
         && NSProcessInfo::processInfo()
             .operatingSystemVersion()
             .majorVersion
@@ -67,7 +67,7 @@ pub(super) fn run(store: &NSUUID, parent: Retained<NSView>) {
         println!("WebKit password save offers unavailable as expected");
         return;
     }
-    #[cfg(all(feature = "password-save", feature = "private-api"))]
+    #[cfg(all(feature = "password-autosave", feature = "private-api"))]
     {
         use objc2::msg_send;
         use objc2_foundation::NSObject;

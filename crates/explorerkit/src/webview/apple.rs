@@ -114,7 +114,7 @@ pub(in crate::webview) struct SystemCallbackState {
     pub(in crate::webview) password_autofill: Option<super::macos::password_autofill::Session>,
     #[cfg(all(
         target_os = "macos",
-        feature = "password-save",
+        feature = "password-autosave",
         feature = "private-api"
     ))]
     pub(in crate::webview) password_save: Option<super::macos::password_save::Session>,
@@ -323,7 +323,7 @@ impl SystemCallbackSink {
     pub(in crate::webview) fn process_terminated(&self) {
         #[cfg(all(
             target_os = "macos",
-            feature = "password-save",
+            feature = "password-autosave",
             feature = "private-api"
         ))]
         self.disable_password_save();
@@ -434,7 +434,7 @@ impl SystemCallbackSink {
     pub(in crate::webview) fn navigation_requested(&self) {
         #[cfg(all(
             target_os = "macos",
-            feature = "password-save",
+            feature = "password-autosave",
             feature = "private-api"
         ))]
         if let Some(session) = self
@@ -475,7 +475,7 @@ impl SystemCallbackSink {
             if let Some(url) = url {
                 #[cfg(all(
                     target_os = "macos",
-                    feature = "password-save",
+                    feature = "password-autosave",
                     feature = "private-api"
                 ))]
                 if let Some(session) = state.password_save.as_mut() {
@@ -533,7 +533,7 @@ impl SystemCallbackSink {
     pub(in crate::webview) fn invalidate(&self) {
         #[cfg(all(
             target_os = "macos",
-            feature = "password-save",
+            feature = "password-autosave",
             feature = "private-api"
         ))]
         self.disable_password_save();

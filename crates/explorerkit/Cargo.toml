@@ -47,7 +47,7 @@ password-autofill = [
     "objc2-web-kit?/WKScriptMessageHandlerWithReply",
 ]
 # Save offers also require private-api and a per-view delegate.
-password-save = []
+password-autosave = []
 # The macOS WebKit icon delegate also requires private-api.
 favicon = []
 # The platform's own web view: WebKit on macOS and iOS, WebKitGTK on Linux,
