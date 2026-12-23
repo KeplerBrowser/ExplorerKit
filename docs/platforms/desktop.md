@@ -212,13 +212,27 @@ Register each store once on `WindowsWebView2Host`. Leave
 `with_password_manager` unset on that host. Unregistered stores keep
 their usual settings. Keep the profile handle for your UI.
 
+By default the built-in vault [verifies the Windows user](../reference/capabilities.md#password-autofill)
+before showing Fill choices and again before filling. If the user turns
+off these checks in trusted settings, call
+`passwords.set_fill_authentication_required(false)?`. Anyone at the
+unlocked desktop can then choose and fill an account. The view's original
+top-level window must still be in the foreground when you request labels
+and when ExplorerKit sends the Fill to WebView2. Pass `true` to restore
+verification. Changes apply to all clones and invalidate pending choices.
+They cannot undo a write already sent to the page.
+
+Reopening the profile restores the default. Apply the user's preference
+each time you open it. Custom providers control their own authorization
+and return `PasswordError::Unsupported` for this setting.
+
 1. When the user asks to fill the active page, await
    `passwords.request_autofill(page)`. Keep pumping Win32 messages.
    An absent picker means no eligible form or account was found.
 2. Show `picker.origin()` and the labels of `picker.choices()?` in your
    native picker. Drop the picker on dismissal or a change of active view.
 3. Pass only the user's selection to `picker.fill(choice).await`. ExplorerKit
-   reauthorizes access and checks the saved revision and target again.
+   checks the saved revision and target again under the current setting.
    The page can read filled values. Never retry a partial write automatically.
 
 Supply custom storage as an `Arc<dyn PasswordProvider>`. Give each vault a

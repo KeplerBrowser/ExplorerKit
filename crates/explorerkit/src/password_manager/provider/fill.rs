@@ -2,6 +2,41 @@ use super::*;
 use crate::{PasswordAutofillError, PasswordAutofillRequest, PasswordAutofillWriteError};
 
 impl PasswordProfile {
+    /// Choose whether the built-in vault verifies the Windows user before
+    /// listing Fill choices and again before filling. Defaults to true.
+    ///
+    /// This setting lasts for the life of this profile and is shared by
+    /// its clones. Change it only from trusted settings UI. Disabling it
+    /// permits someone at the unlocked desktop to fill saved accounts.
+    /// Account management still requires verification. Custom providers
+    /// own their authorization and return [PasswordError::Unsupported].
+    pub fn set_fill_authentication_required(&self, required: bool) -> Result<(), PasswordError> {
+        if self.0.storage.provider.is_some() {
+            return Err(Error::Unsupported);
+        }
+        let auth = if required {
+            ReadAuth::Verify
+        } else {
+            ReadAuth::ForegroundOnly
+        };
+        if self.0.fill_auth.replace(auth) != auth {
+            // Retiring a native request can wake its future. Release the
+            // registry borrow before calling back into the adapter.
+            let owners: Vec<_> = self
+                .0
+                .views
+                .borrow()
+                .values()
+                .filter_map(Weak::upgrade)
+                .collect();
+            for owner in owners {
+                owner.latest.take();
+                (owner.target.retire)();
+            }
+        }
+        Ok(())
+    }
+
     /// Recognize a login on an attached view and authorize access to its
     /// account labels. Returns None if no eligible form or account exists.
     pub async fn request_autofill(
@@ -26,12 +61,12 @@ impl PasswordProfile {
         };
         let operation = {
             let owner = owner.upgrade().ok_or(Error::Stale)?;
-            if target.view() != view || !(owner.target.pending)() {
+            if target.view() != view {
                 return Err(Error::Stale);
             }
             owner.start(target.origin(), token)?
         };
-        let records = operation.access.read().await?;
+        let records = operation.read().await?;
         operation.pending()?;
         if records.accounts.is_empty() {
             return Ok(None);
@@ -51,11 +86,18 @@ impl PasswordProfile {
 }
 
 impl Operation {
-    fn pending(&self) -> Result<(), Error> {
-        if !(self.current()?.target.pending)() {
-            return Err(Error::Stale);
-        }
-        self.current().map(|_| ())
+    fn pending(&self) -> Result<std::sync::Weak<()>, Error> {
+        let live = (self.current()?.target.pending)().ok_or(Error::Stale)?;
+        self.current()?;
+        Ok(live)
+    }
+
+    async fn read(&self) -> Result<Snapshot, Error> {
+        let live = self.pending()?;
+        let auth = self.current()?.profile.0.fill_auth.get();
+        let access = self.access.clone();
+        worker(move |cancelled| access.load(auth, &|| cancelled() || live.strong_count() == 0))
+            .await
     }
 }
 
@@ -81,12 +123,11 @@ impl PasswordPicker {
         self.operation.pending()?;
         Ok(std::mem::take(&mut self.choices))
     }
-    /// Reauthorize and fill exactly one selected account. Never resubmit
+    /// Apply the profile's authorization policy and fill one selected account. Never resubmit
     /// after a partial or unconfirmed native write.
     pub async fn fill(self, selected: PasswordChoice) -> Result<(), PasswordError> {
         self.operation.check(&selected)?;
-        self.operation.pending()?;
-        let snapshot = self.operation.access.read().await?;
+        let snapshot = self.operation.read().await?;
         self.operation.pending()?;
         if snapshot.revision != self.revision {
             return Err(Error::Stale);

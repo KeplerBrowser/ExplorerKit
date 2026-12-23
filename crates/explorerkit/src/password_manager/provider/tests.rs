@@ -1,4 +1,6 @@
+pub(crate) use super::super::windows::verification::Prompt;
 use super::*;
+use ::windows::Security::Credentials::UI::UserConsentVerificationResult as Code;
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Mutex,
@@ -60,7 +62,7 @@ pub(crate) fn simulate_verification(profile: &PasswordProfile) {
     profile
         .0
         .simulate_verification
-        .replace(Some(Arc::new(|| true)));
+        .replace(Some(Arc::new(|_| Code::Verified)));
 }
 
 fn wait<T>(future: impl Future<Output = T>) -> T {
@@ -78,6 +80,50 @@ fn wait<T>(future: impl Future<Output = T>) -> T {
     }
 }
 
+#[cfg(feature = "password-autosave")]
+#[derive(Default)]
+pub(crate) struct Prompts {
+    seen: Mutex<Vec<Prompt>>,
+    cancel: Mutex<Option<Prompt>>,
+}
+
+#[cfg(feature = "password-autosave")]
+impl Prompts {
+    pub(crate) fn install(profile: &PasswordProfile) -> Arc<Self> {
+        let prompts = Arc::new(Self::default());
+        let log = prompts.clone();
+        profile
+            .0
+            .simulate_verification
+            .replace(Some(Arc::new(move |prompt| {
+                log.seen.lock().unwrap().push(prompt);
+                let mut cancel = log.cancel.lock().unwrap();
+                if *cancel == Some(prompt) {
+                    *cancel = None;
+                    return Code::Canceled;
+                }
+                match prompt {
+                    Prompt::Hello => Code::DeviceNotPresent,
+                    Prompt::SignIn => Code::Verified,
+                }
+            })));
+        prompts
+    }
+
+    pub(crate) fn cancel_next(&self, prompt: Prompt) {
+        *self.cancel.lock().unwrap() = Some(prompt);
+    }
+
+    pub(crate) fn take(&self) -> Vec<Prompt> {
+        std::mem::take(&mut *self.seen.lock().unwrap())
+    }
+}
+
+#[cfg(feature = "password-autosave")]
+pub(crate) fn offered(profile: &PasswordProfile, view: WebViewHandle) -> bool {
+    (profile.attached(view).unwrap().target.pending)().is_some()
+}
+
 #[test]
 fn dropping_add_while_verification_is_pending_keeps_the_vault_empty() {
     use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -91,7 +137,8 @@ fn dropping_add_while_verification_is_pending_keeps_the_vault_empty() {
     profile
         .0
         .simulate_verification
-        .replace(Some(Arc::new(move || {
+        .replace(Some(Arc::new(move |kind| {
+            assert_eq!(kind, Prompt::Hello);
             prompt.send(()).unwrap();
             decision.lock().unwrap().recv_timeout(timeout).unwrap()
         })));
@@ -104,7 +151,7 @@ fn dropping_add_while_verification_is_pending_keeps_the_vault_empty() {
         .is_pending());
     started.recv_timeout(timeout).unwrap();
     drop(add);
-    approve.send(true).unwrap();
+    approve.send(Code::DeviceNotPresent).unwrap();
     // The worker owns the last copy of the verifier until the write finishes.
     assert_eq!(
         started.recv_timeout(timeout),
@@ -173,7 +220,7 @@ fn manual_changes_require_the_reviewed_store_origin_and_revision() {
     let records = other
         .access(scope(), window.get())
         .native()
-        .authorized_read()
+        .authorized_read(ReadAuth::Verify, &|| Ok(()))
         .unwrap();
     assert!(records.accounts[0].label == "renamed" && records.accounts[0].password == password());
     drop(records);

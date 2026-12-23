@@ -91,11 +91,21 @@ on these views, Servo, WebKit automation and WebView2's native manager.
 A trusted custom provider can supply existing accounts and manages its
 own writes. The built-in Windows vault supports [manual Add, Edit and
 Delete](../platforms/desktop.md#manage-accounts-in-the-windows-vault)
-without an attached view. It uses [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
-and requests [verification for the foreground window](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
-before revealing saved labels, before Fill and for each change, including
-the first Add. DPAPI alone cannot isolate
-apps running as the same Windows user. The built-in format supports up to
+without an attached view. It requires verification to list saved accounts
+in settings and for each change, including the first Add. The
+[Fill preference](../platforms/desktop.md#choose-password-storage-for-a-named-profile)
+does not affect account management.
+
+ExplorerKit first requests [Windows Hello verification](https://learn.microsoft.com/en-us/windows/win32/api/userconsentverifierinterop/nf-userconsentverifierinterop-iuserconsentverifierinterop-requestverificationforwindowasync)
+for the foreground window. If the verifier is missing, unconfigured or
+disabled by policy, ExplorerKit requests [Windows sign-in](https://learn.microsoft.com/en-us/windows/win32/api/wincred/nf-wincred-creduipromptforwindowscredentialsw)
+once and checks that the authenticated Windows user matches the app's
+user. Cancellation at either prompt ends the operation. A busy verifier,
+exhausted retries and unexpected errors also stop the operation.
+
+The vault uses [current-user DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata).
+DPAPI alone cannot isolate apps running as the same Windows user.
+The built-in format supports up to
 4096 encoded bytes per store and origin. Import and sync are unsupported.
 
 ### Password save offers

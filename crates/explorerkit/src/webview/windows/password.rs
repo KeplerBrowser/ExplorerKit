@@ -3,6 +3,7 @@ use std::{
     cell::{Cell, RefCell},
     future::{poll_fn, ready},
     rc::{Rc, Weak},
+    sync::Arc,
     task::{Poll, Waker},
 };
 
@@ -13,7 +14,9 @@ use windows::{
     core::{w, Interface, BOOL, PCWSTR, PWSTR},
     Win32::{
         Foundation::HWND,
-        UI::WindowsAndMessaging::{GetAncestor, IsIconic, IsWindowVisible, GA_ROOT},
+        UI::WindowsAndMessaging::{
+            GetAncestor, GetForegroundWindow, IsIconic, IsWindowVisible, GA_ROOT,
+        },
     },
 };
 
@@ -197,12 +200,23 @@ impl Session {
         }
     }
 
-    pub(super) fn pending_choice(&self) -> bool {
-        let operation = self.operation.borrow().clone();
-        operation.is_some_and(|op| op.active() && matches!(*op.phase.borrow(), Phase::Offered(_)))
+    pub(super) fn pending_choice(&self) -> Option<std::sync::Weak<()>> {
+        let op = self.operation.borrow().clone()?;
+        if !op.active() {
+            return None;
+        }
+        if !op.vault_window_active(self) {
+            op.retire();
+            return None;
+        }
+        let phase = op.phase.borrow();
+        match &*phase {
+            Phase::Offered(target) => Some(Arc::downgrade(&target.live)),
+            _ => None,
+        }
     }
 
-    pub fn request(self: &Rc<Self>) -> PasswordAutofillFuture {
+    pub fn request(self: &Rc<Self>, vault_window: Option<HWND>) -> PasswordAutofillFuture {
         if self.operation.borrow().as_ref().is_some_and(|operation| {
             matches!(
                 *operation.phase.borrow(),
@@ -224,6 +238,7 @@ impl Session {
         };
         let op = Rc::new(Operation {
             session: Rc::downgrade(self),
+            vault_window,
             source,
             origin,
             events: Cell::default(),
@@ -272,6 +287,8 @@ struct Frame {
 // This remote function closes over the original form and input nodes. The
 // page cannot name it. Dismissal and completion both release the reference.
 struct Target {
+    // Storage workers can observe retirement without accessing the WebView.
+    live: Arc<()>,
     session: Weak<Session>,
     frame: Frame,
     context: String,
@@ -303,6 +320,7 @@ enum Phase {
 
 struct Operation {
     session: Weak<Session>,
+    vault_window: Option<HWND>,
     source: String,
     origin: String,
     events: Cell<Option<Rc<Events>>>,
@@ -336,6 +354,23 @@ impl Operation {
             .and_then(|session| session.source())
             .as_ref()
             == Some(&self.source)
+    }
+
+    // A visible view can lose the foreground after the storage worker
+    // returns. Check at release, not during the system's own prompt.
+    fn vault_window_active(&self, session: &Session) -> bool {
+        let Some(window) = self.vault_window else {
+            return true;
+        };
+        // SAFETY: Both queries only return window handles. A missing root
+        // or a reparented view must not inherit the original authorization.
+        let root = unsafe { GetAncestor(session.parent, GA_ROOT) };
+        let foreground = unsafe { GetForegroundWindow() };
+        #[cfg(all(test, feature = "password-autosave"))]
+        let foreground = super::password_tests::FOREGROUND
+            .get()
+            .unwrap_or(foreground);
+        !window.0.is_null() && root == window && foreground == window
     }
 
     fn transition(&self, phase: Phase) {
@@ -464,6 +499,7 @@ impl Operation {
                                 .as_str()
                                 .filter(|id| !id.is_empty())
                                 .map(|id| Target {
+                                    live: Arc::new(()),
                                     session: owner,
                                     context,
                                     frame,
@@ -501,7 +537,9 @@ impl Operation {
         let Phase::Checking(target, user, pass) = self.phase.replace(Phase::Writing) else {
             return;
         };
-        if tree.as_ref().and_then(|tree| self.frame(tree)).as_ref() != Some(&target.frame) {
+        if tree.as_ref().and_then(|tree| self.frame(tree)).as_ref() != Some(&target.frame)
+            || !self.vault_window_active(&session)
+        {
             return self.transition(Phase::Done(Err(WriteError::Stale)));
         }
         let params = json!({

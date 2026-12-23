@@ -98,8 +98,15 @@ cases start with an empty built-in vault or custom provider. The built-in
 case adds synthetic accounts through the public API, reopens the profile
 and fills the selected account. It deletes that account, rejects a stale
 picker, renames the other account, changes its password and fills again.
-After the last deletion, reopening must show an empty list. It uses real
-DPAPI and simulates the interactive Windows verification prompt.
+After the last deletion, reopening must show an empty list. The test uses
+real DPAPI and simulates responses to Windows Hello and Windows sign-in.
+Check that unavailable Hello triggers one fallback and cancellation at
+either prompt stops the operation. Disabling Fill verification must leave
+account management protected. Changing the setting must invalidate an
+open picker and a Fill awaiting its final target check. Simulate a loss
+of foreground at both points and check that no labels or values reach
+the caller or page. The fixture does not validate an interactive Windows
+sign-in.
 The custom case supplies synthetic accounts through the provider.
 Both cases check the verification window, dismissal, cross-request
 choices, changed revisions, reload and closure.

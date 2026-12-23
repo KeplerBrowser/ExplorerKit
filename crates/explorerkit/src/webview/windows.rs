@@ -556,23 +556,30 @@ impl Host for WindowsWebView2Host {
             _provider: page.passwords.as_ref().map(|profile| {
                 use ::windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GA_ROOT};
                 // SAFETY: The validated parent is owned by this UI thread.
-                let window = unsafe { GetAncestor(parent, GA_ROOT) }.0 as isize;
+                let window = unsafe { GetAncestor(parent, GA_ROOT) };
+                let vault_window = profile.uses_builtin_vault().then_some(window);
                 let session = Rc::downgrade(password.as_ref().expect("managed session"));
                 profile.attach(
                     id,
                     crate::passwords::Target {
-                        window,
+                        window: window.0 as isize,
                         recognize: {
                             let weak = session.clone();
                             Box::new(move || {
                                 Ok(weak
                                     .upgrade()
                                     .ok_or(crate::passwords::PasswordError::Stale)?
-                                    .request())
+                                    .request(vault_window))
                             })
                         },
-                        pending: Box::new(move || {
-                            session.upgrade().is_some_and(|s| s.pending_choice())
+                        pending: {
+                            let weak = session.clone();
+                            Box::new(move || weak.upgrade()?.pending_choice())
+                        },
+                        retire: Box::new(move || {
+                            if let Some(session) = session.upgrade() {
+                                session.retire();
+                            }
                         }),
                     },
                 )
@@ -702,7 +709,7 @@ impl Host for WindowsWebView2Host {
         else {
             return Ok(Box::pin(std::future::ready(Err(Error::NotReady))));
         };
-        Ok(session.request())
+        Ok(session.request(None))
     }
 
     #[cfg(all(feature = "password-autofill", feature = "password-autosave"))]
