@@ -41,7 +41,8 @@ pub trait PasswordSaveDelegate {
 
 /// A one-use review of a login attempt. Dismiss by dropping the request.
 ///
-/// The original view can revoke the request while the host is showing UI.
+/// The original view can revoke the request while the host is showing UI. Moving between
+/// pages of the same origin does not.
 /// Ignore stale answers. Do not log the account suggestion or the password.
 pub struct PasswordSaveRequest {
     view: WebViewHandle,
@@ -85,7 +86,8 @@ impl PasswordSaveRequest {
     }
 }
 
-/// Held by the engine until the next attempt or the end of the view's lifetime.
+/// Held by the engine until the view leaves the login's origin, submits another password, stops
+/// offering, detaches or ends.
 /// A dismissed request releases its data even if the engine is idle.
 #[doc(hidden)]
 pub struct Revocation(Weak<RefCell<Option<String>>>);

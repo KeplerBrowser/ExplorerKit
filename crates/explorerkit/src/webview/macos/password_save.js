@@ -38,7 +38,7 @@ navigation.addEventListener("navigate", event => {
         !event.sourceElement) return;
     attempt = {...saved, navigation: event};
 }, options);
-globalThis.review = () => {
+function submitted() {
     const saved = attempt;
     reset();
     if (!saved?.navigation || saved.navigation.defaultPrevented ||
@@ -50,4 +50,9 @@ globalThis.review = () => {
         now.username.name !== u || now.password.name !== p) return;
     if (!unambiguous(now)) return;
     return JSON.stringify([origin, now.destination, u, p]);
-};
+}
+// A login this script cannot vouch for, such as one with a one-time code or sent by
+// a script, still replaces the password last reviewed. Say so with an empty string.
+// "Show password" turns the field into a text input, which only its role gives away.
+const PASSWORD = "input[type=password i], input[autocomplete*=password i]";
+globalThis.review = () => submitted() ?? (doc.querySelector(PASSWORD) ? "" : undefined);

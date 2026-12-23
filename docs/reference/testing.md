@@ -144,9 +144,14 @@ with an iframe, a duplicate field removed during submit, a scripted submission
 and an HTTP error. Give login and registration the same names and destination.
 Only the login POST should trigger a review. Repeat with `username webauthn`,
 external controls and two eligible logins. Neither login should trigger
-a review in the last case. Hold a review across navigation,
-opt-out, detach and destruction. Verify that neither comparison nor
-confirmation can succeed afterward.
+a review in the last case.
+
+Hold a review across another page of the same origin, a reload, Back and a
+same-document address change, and verify that it can still be compared and
+confirmed. Then hold one across a different origin, a second login, a second
+login with a form that does not qualify, that shows its password or that a
+script submits, opt-out, detach and destruction. Verify that neither comparison
+nor confirmation can succeed afterward.
 
 ## Desktop Find
 
