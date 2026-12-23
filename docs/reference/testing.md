@@ -130,9 +130,9 @@ eligibility or WebKit. The hidden native fixture checks per-view registration,
 a competing native client, opt-out, detach and unsupported hosts.
 
 ```sh
-cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview,password-save --test macos-system-configuration -- --password-save
-cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-save --test macos-system-configuration -- --password-save
-cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features servo,system-webview,password-save,password-autofill,find,favicon,webkit-automation --test macos-system-configuration -- --password-save
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features system-webview,password-autosave --test macos-system-configuration -- --password-save
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --no-default-features --features system-webview,password-autosave --test macos-system-configuration -- --password-save
+cargo test --manifest-path crates/Cargo.toml --locked -p explorerkit --features servo,system-webview,password-autosave,password-autofill,find,favicon,webkit-automation --test macos-system-configuration -- --password-save
 ```
 
 For submission changes also exercise a disposable loopback HTTPS login in

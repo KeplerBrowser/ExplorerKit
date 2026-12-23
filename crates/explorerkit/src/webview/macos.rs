@@ -55,7 +55,7 @@ mod find;
 pub(in crate::webview) mod password_autofill;
 #[cfg(all(
     feature = "system-webview",
-    feature = "password-save",
+    feature = "password-autosave",
     feature = "private-api"
 ))]
 pub(in crate::webview) mod password_save;
@@ -1369,7 +1369,7 @@ where
                 ))
             })?;
             native.set_visible(false);
-            #[cfg(all(feature = "password-save", feature = "private-api"))]
+            #[cfg(all(feature = "password-autosave", feature = "private-api"))]
             SystemCallbackSink {
                 target: (webview.raw(), state.core.generation),
                 callbacks: self.callbacks.clone(),
@@ -1755,7 +1755,7 @@ where
 
     #[cfg(all(
         feature = "system-webview",
-        feature = "password-save",
+        feature = "password-autosave",
         feature = "private-api"
     ))]
     fn set_password_save_delegate(
@@ -2279,7 +2279,7 @@ fn collect_system_updates(
         target: (webview.raw(), state.core.generation),
         callbacks: callbacks.clone(),
     };
-    #[cfg(all(feature = "password-save", feature = "private-api"))]
+    #[cfg(all(feature = "password-autosave", feature = "private-api"))]
     sink.deliver_review();
     Ok(state.core.collect_updates(&sink))
 }

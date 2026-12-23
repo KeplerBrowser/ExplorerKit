@@ -1255,7 +1255,7 @@ impl<H: Host> Runtime<H> {
     ///
     /// Use only for a trusted password manager with the user's permission.
     /// Offers arrive during [`Self::perform_all_updates`] outside ordinary events.
-    /// The built-in host requires macOS 27+, `system-webview`, `password-save`
+    /// The built-in host requires macOS 27+, `system-webview`, `password-autosave`
     /// and `private-api`. Servo and automation views are unsupported.
     pub fn set_password_save_delegate(
         &mut self,
